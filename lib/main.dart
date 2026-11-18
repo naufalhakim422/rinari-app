@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'core/state/rinari_state.dart';
 import 'core/theme/rinari_colors.dart';
 import 'core/theme/rinari_theme.dart';
 import 'features/shell/main_navigation_shell.dart';
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await initializeDateFormatting('id_ID', null);
 
   // Set preferensi orientasi & status bar warna
   SystemChrome.setPreferredOrientations([
