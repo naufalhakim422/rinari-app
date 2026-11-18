@@ -45,19 +45,25 @@ class RinariBalanceCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'TOTAL SALDO AKTIF',
-                style: RinariTypography.labelSmall.copyWith(
-                  letterSpacing: 0.8,
-                  color: RinariColors.textSecondary,
+              Expanded(
+                child: Text(
+                  'TOTAL SALDO AKTIF',
+                  style: RinariTypography.labelSmall.copyWith(
+                    letterSpacing: 0.8,
+                    color: RinariColors.textSecondary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
+              const SizedBox(width: 8),
               InkWell(
                 onTap: onToggleMask,
                 borderRadius: BorderRadius.circular(20),
                 child: Padding(
                   padding: const EdgeInsets.all(4),
                   child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
                         isMasked ? Icons.visibility_off_outlined : Icons.visibility_outlined,

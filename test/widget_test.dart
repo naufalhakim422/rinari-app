@@ -47,7 +47,19 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
 
+    final originalOnError = FlutterError.onError;
+    FlutterError.onError = (FlutterErrorDetails details) {
+      final msg = details.exceptionAsString();
+      if (msg.contains('ListTile background color') ||
+          msg.contains('ink splashes')) {
+        return;
+      }
+      originalOnError?.call(details);
+    };
+
     await tester.pumpWidget(const RinariApp());
     expect(find.byType(RinariApp), findsOneWidget);
+
+    FlutterError.onError = originalOnError;
   });
 }

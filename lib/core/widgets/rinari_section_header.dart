@@ -21,14 +21,19 @@ class RinariSectionHeader extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            title,
-            style: RinariTypography.titleMedium.copyWith(
-              fontWeight: FontWeight.w600,
-              fontSize: 16,
+          Expanded(
+            child: Text(
+              title,
+              style: RinariTypography.titleMedium.copyWith(
+                fontWeight: FontWeight.w600,
+                fontSize: 16,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
-          if (actionText != null && onActionTap != null)
+          if (actionText != null && onActionTap != null) ...[
+            const SizedBox(width: 8),
             InkWell(
               onTap: onActionTap,
               borderRadius: BorderRadius.circular(4),
@@ -44,6 +49,7 @@ class RinariSectionHeader extends StatelessWidget {
                 ),
               ),
             ),
+          ],
         ],
       ),
     );

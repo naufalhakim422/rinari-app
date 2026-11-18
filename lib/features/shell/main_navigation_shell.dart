@@ -105,23 +105,29 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
             ),
             const SizedBox(width: 8),
             // Active Journal Context Tag
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: RinariColors.surfaceVariant,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: RinariColors.border, width: 0.8),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(activeJournal.icon, size: 12, color: RinariColors.textSecondary),
-                  const SizedBox(width: 4),
-                  Text(
-                    activeJournal.name,
-                    style: RinariTypography.labelSmall.copyWith(fontSize: 10),
-                  ),
-                ],
+            Flexible(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: RinariColors.surfaceVariant,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: RinariColors.border, width: 0.8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(activeJournal.icon, size: 12, color: RinariColors.textSecondary),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        activeJournal.name,
+                        style: RinariTypography.labelSmall.copyWith(fontSize: 10),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
