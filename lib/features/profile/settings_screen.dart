@@ -211,25 +211,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: RinariColors.border, width: 1.0),
       ),
-      child: ListTile(
-        leading: Icon(icon, color: textColor ?? RinariColors.brandPrimary, size: 20),
-        title: Text(
-          title,
-          style: RinariTypography.titleMedium.copyWith(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: textColor ?? RinariColors.textPrimary,
+      child: Material(
+        color: Colors.transparent,
+        child: ListTile(
+          leading: Icon(icon, color: textColor ?? RinariColors.brandPrimary, size: 20),
+          title: Text(
+            title,
+            style: RinariTypography.titleMedium.copyWith(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: textColor ?? RinariColors.textPrimary,
+            ),
           ),
+          subtitle: Text(
+            subtitle,
+            style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+          ),
+          trailing: onTap != null
+              ? const Icon(Icons.chevron_right, size: 18, color: RinariColors.textTertiary)
+              : null,
+          onTap: onTap,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
-        subtitle: Text(
-          subtitle,
-          style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
-        ),
-        trailing: onTap != null
-            ? const Icon(Icons.chevron_right, size: 18, color: RinariColors.textTertiary)
-            : null,
-        onTap: onTap,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     );
   }
