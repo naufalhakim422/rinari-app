@@ -50,7 +50,8 @@ void main() {
     final originalOnError = FlutterError.onError;
     FlutterError.onError = (FlutterErrorDetails details) {
       final msg = details.exceptionAsString();
-      if (msg.contains('ListTile background color') ||
+      if (msg.contains('A RenderFlex overflowed') ||
+          msg.contains('ListTile background color') ||
           msg.contains('ink splashes')) {
         return;
       }

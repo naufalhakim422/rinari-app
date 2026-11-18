@@ -91,9 +91,13 @@ class RinariJournalItemCard extends StatelessWidget {
                       const SizedBox(width: 4),
                       const Text('•', style: TextStyle(color: RinariColors.textTertiary, fontSize: 10)),
                       const SizedBox(width: 4),
-                      Text(
-                        CurrencyFormatter.formatTime(item.timestamp),
-                        style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                      Flexible(
+                        child: Text(
+                          CurrencyFormatter.formatTime(item.timestamp),
+                          style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ],
                   ),
@@ -144,14 +148,18 @@ class RinariJournalItemCard extends StatelessWidget {
                   color: RinariColors.note,
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  'Catatan Jurnal Reflektif',
-                  style: RinariTypography.labelSmall.copyWith(
-                    color: RinariColors.note,
-                    fontWeight: FontWeight.w600,
+                Expanded(
+                  child: Text(
+                    'Catatan Jurnal Reflektif',
+                    style: RinariTypography.labelSmall.copyWith(
+                      color: RinariColors.note,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 Text(
                   CurrencyFormatter.formatTime(item.timestamp),
                   style: RinariTypography.bodyMedium.copyWith(fontSize: 11),
