@@ -1,0 +1,414 @@
+import 'package:flutter/material.dart';
+import '../../core/models/category_item.dart';
+import '../../core/models/transaction_item.dart';
+import '../../core/parser/quick_capture_parser.dart';
+import '../../core/state/rinari_state.dart';
+import '../../core/theme/rinari_colors.dart';
+import '../../core/theme/rinari_typography.dart';
+import '../../core/utils/currency_formatter.dart';
+import 'manual_entry_sheet.dart';
+
+class QuickCaptureSheet extends StatefulWidget {
+  final RinariState state;
+
+  const QuickCaptureSheet({super.key, required this.state});
+
+  @override
+  State<QuickCaptureSheet> createState() => _QuickCaptureSheetState();
+}
+
+class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
+  final TextEditingController _inputController = TextEditingController();
+  final FocusNode _focusNode = FocusNode();
+
+  List<ParsedItem> _parsedResults = [];
+  bool _isParsed = false;
+  bool _isProcessing = false;
+
+  final List<String> _exampleChips = [
+    'Beli kopi 18k',
+    'Beli nasi goreng 15 ribu dan es teh 5 ribu',
+    'Gaji masuk 5 juta',
+    'Bayar listrik 250 ribu',
+    '50000',
+    'Hari ini harus lebih hemat buat liburan',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _focusNode.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _inputController.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _triggerParse() async {
+    final text = _inputController.text.trim();
+    if (text.isEmpty) return;
+
+    setState(() {
+      _isProcessing = true;
+    });
+
+    // Simulasi proses parsing lokal mikro (< 100ms)
+    await Future.delayed(const Duration(milliseconds: 60));
+
+    final results = QuickCaptureParser.parse(text);
+
+    setState(() {
+      _isProcessing = false;
+      _isParsed = true;
+      _parsedResults = results;
+    });
+  }
+
+  void _saveAll() {
+    if (_parsedResults.isEmpty) return;
+
+    final now = DateTime.now();
+    final itemsToSave = <TransactionItem>[];
+
+    for (int i = 0; i < _parsedResults.length; i++) {
+      final p = _parsedResults[i];
+      itemsToSave.add(
+        TransactionItem(
+          id: 'tx_qc_${now.millisecondsSinceEpoch}_$i',
+          description: p.description,
+          amount: p.amount,
+          type: p.type,
+          categoryId: p.categoryId,
+          walletId: widget.state.defaultWalletId,
+          journalId: widget.state.activeJournalId,
+          timestamp: now,
+          rawInputText: p.rawSegment,
+          isNote: p.isNote,
+        ),
+      );
+    }
+
+    widget.state.addTransactions(itemsToSave);
+    Navigator.pop(context);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          itemsToSave.length == 1
+              ? 'Tersimpan: ${itemsToSave.first.description}'
+              : '${itemsToSave.length} catatan berhasil disimpan',
+        ),
+        backgroundColor: RinariColors.brandPrimary,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  void _openManualEntry() {
+    Navigator.pop(context);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => ManualEntrySheet(state: widget.state),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: RinariColors.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: EdgeInsets.only(
+        top: 14,
+        left: 20,
+        right: 20,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Top Drag Handle & Manual Switch
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                TextButton.icon(
+                  onPressed: _openManualEntry,
+                  icon: const Icon(Icons.tune, size: 16),
+                  label: const Text('Form Manual', style: TextStyle(fontSize: 13)),
+                  style: TextButton.styleFrom(
+                    foregroundColor: RinariColors.textSecondary,
+                    padding: EdgeInsets.zero,
+                  ),
+                ),
+                Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: RinariColors.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close, size: 20, color: RinariColors.textSecondary),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+
+            // Title
+            Row(
+              children: [
+                const Icon(Icons.flash_on, color: RinariColors.brandAccent, size: 20),
+                const SizedBox(width: 6),
+                Text(
+                  _isParsed ? 'Konfirmasi Catatan' : 'Quick Capture',
+                  style: RinariTypography.titleLarge,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            if (!_isParsed) ...[
+              // INPUT STATE
+              TextField(
+                controller: _inputController,
+                focusNode: _focusNode,
+                maxLines: 3,
+                minLines: 2,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _triggerParse(),
+                style: RinariTypography.bodyLarge.copyWith(fontSize: 16),
+                decoration: const InputDecoration(
+                  hintText: 'Ketik secepat bercerita...\n"Beli kopi 18k", "Warteg 25rb sama parkir 2rb"',
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // Action Trigger Button
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _isProcessing ? null : _triggerParse,
+                  icon: _isProcessing
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.auto_awesome, size: 18),
+                  label: Text(_isProcessing ? 'Menganalisis...' : 'Proses Masukan'),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Suggestion Example Chips
+              Text(
+                'CONTOH INSPIRASI CEPAT',
+                style: RinariTypography.labelSmall.copyWith(letterSpacing: 0.8),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: _exampleChips.map((chipText) {
+                  return ActionChip(
+                    label: Text(chipText, style: const TextStyle(fontSize: 12)),
+                    backgroundColor: RinariColors.surfaceVariant,
+                    side: const BorderSide(color: RinariColors.border, width: 0.8),
+                    onPressed: () {
+                      _inputController.text = chipText;
+                      _triggerParse();
+                    },
+                  );
+                }).toList(),
+              ),
+            ] else ...[
+              // PREVIEW STATE (Parsed Items List)
+              Text(
+                'Teks Asli: "${_inputController.text}"',
+                style: RinariTypography.bodyMedium.copyWith(fontStyle: FontStyle.italic),
+              ),
+              const SizedBox(height: 12),
+
+              ..._parsedResults.asMap().entries.map((entry) {
+                final index = entry.key;
+                final item = entry.value;
+                return _buildParsedItemCard(index, item);
+              }),
+
+              const SizedBox(height: 12),
+
+              // Action Buttons Row: Simpan / Edit Ulang
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        setState(() {
+                          _isParsed = false;
+                        });
+                      },
+                      child: const Text('Ketik Ulang'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: ElevatedButton(
+                      onPressed: _saveAll,
+                      child: Text(
+                        _parsedResults.length > 1
+                            ? 'Simpan ${_parsedResults.length} Catatan'
+                            : 'Simpan Catatan',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildParsedItemCard(int index, ParsedItem item) {
+    final category = CategoryItem.getById(item.categoryId);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: item.isNote ? RinariColors.surfaceParchment : RinariColors.surfaceVariant,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: item.isAmbiguous ? RinariColors.expense : RinariColors.border,
+          width: item.isAmbiguous ? 1.5 : 1.0,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Ambiguous Input Warning Banner
+          if (item.isAmbiguous) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(
+                color: RinariColors.expenseLight,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.help_outline, size: 16, color: RinariColors.expense),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Arah transaksi belum jelas. Pilih salah satu:',
+                      style: RinariTypography.labelSmall.copyWith(color: RinariColors.expense),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        _parsedResults[index] = item.copyWith(
+                          type: TransactionType.expense,
+                          isAmbiguous: false,
+                        );
+                      });
+                    },
+                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                    child: const Text('Pengeluaran', style: TextStyle(fontSize: 11)),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        _parsedResults[index] = item.copyWith(
+                          type: TransactionType.income,
+                          isAmbiguous: false,
+                        );
+                      });
+                    },
+                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                    child: const Text('Pemasukan', style: TextStyle(fontSize: 11)),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          Row(
+            children: [
+              // Icon Badge
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: item.isNote
+                      ? RinariColors.noteLight
+                      : (item.type == TransactionType.expense ? RinariColors.expenseLight : RinariColors.incomeLight),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  item.isNote ? Icons.edit_note : category.icon,
+                  size: 18,
+                  color: item.isNote
+                      ? RinariColors.note
+                      : (item.type == TransactionType.expense ? RinariColors.expense : RinariColors.income),
+                ),
+              ),
+              const SizedBox(width: 10),
+
+              // Description Title & Type
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.description,
+                      style: RinariTypography.titleMedium.copyWith(fontSize: 15),
+                    ),
+                    Text(
+                      item.isNote
+                          ? 'Financial Note'
+                          : '${category.name} • ${item.type == TransactionType.expense ? "Pengeluaran" : "Pemasukan"}',
+                      style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Amount or Note Tag
+              if (!item.isNote)
+                Text(
+                  CurrencyFormatter.format(item.amount),
+                  style: RinariTypography.financialAmount.copyWith(
+                    color: item.type == TransactionType.expense ? RinariColors.expense : RinariColors.income,
+                  ),
+                ),
+
+              // Delete parsed item if multi
+              if (_parsedResults.length > 1)
+                IconButton(
+                  icon: const Icon(Icons.close, size: 16, color: RinariColors.textTertiary),
+                  onPressed: () {
+                    setState(() {
+                      _parsedResults.removeAt(index);
+                    });
+                  },
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

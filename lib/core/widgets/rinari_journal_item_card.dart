@@ -1,0 +1,162 @@
+import 'package:flutter/material.dart';
+import '../models/category_item.dart';
+import '../models/transaction_item.dart';
+import '../theme/rinari_colors.dart';
+import '../theme/rinari_typography.dart';
+import '../utils/currency_formatter.dart';
+
+class RinariJournalItemCard extends StatelessWidget {
+  final TransactionItem item;
+  final String walletName;
+  final VoidCallback onTap;
+
+  const RinariJournalItemCard({
+    super.key,
+    required this.item,
+    required this.walletName,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (item.isNote) {
+      return _buildFinancialNoteCard();
+    }
+
+    final category = CategoryItem.getById(item.categoryId);
+    final isExpense = item.type == TransactionType.expense;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          color: RinariColors.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: RinariColors.borderLight, width: 1.0),
+        ),
+        child: Row(
+          children: [
+            // Category Icon Badge
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: isExpense ? RinariColors.expenseLight : RinariColors.incomeLight,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                category.icon,
+                size: 20,
+                color: isExpense ? RinariColors.expense : RinariColors.income,
+              ),
+            ),
+            const SizedBox(width: 12),
+
+            // Item Description & Metadata
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.description,
+                    style: RinariTypography.titleMedium.copyWith(fontSize: 15),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      Text(
+                        category.name,
+                        style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                      ),
+                      const SizedBox(width: 6),
+                      const Text('•', style: TextStyle(color: RinariColors.textTertiary, fontSize: 10)),
+                      const SizedBox(width: 6),
+                      Text(
+                        walletName,
+                        style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                      ),
+                      const SizedBox(width: 6),
+                      const Text('•', style: TextStyle(color: RinariColors.textTertiary, fontSize: 10)),
+                      const SizedBox(width: 6),
+                      Text(
+                        CurrencyFormatter.formatTime(item.timestamp),
+                        style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+
+            // Amount
+            Text(
+              CurrencyFormatter.format(item.amount, showSign: true, isExpense: isExpense),
+              style: RinariTypography.financialAmount.copyWith(
+                color: isExpense ? RinariColors.expense : RinariColors.income,
+                fontSize: 15,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFinancialNoteCard() {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(14),
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          color: RinariColors.surfaceParchment,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: RinariColors.brandAccent.withOpacity(0.25), width: 1.0),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.edit_note_outlined,
+                  size: 16,
+                  color: RinariColors.note,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'Catatan Jurnal Reflektif',
+                  style: RinariTypography.labelSmall.copyWith(
+                    color: RinariColors.note,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  CurrencyFormatter.formatTime(item.timestamp),
+                  style: RinariTypography.bodyMedium.copyWith(fontSize: 11),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              item.description,
+              style: RinariTypography.bodyLarge.copyWith(
+                fontStyle: FontStyle.italic,
+                color: RinariColors.textPrimary,
+                height: 1.4,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
