@@ -38,4 +38,16 @@ void main() {
 
     FlutterError.onError = originalOnError;
   });
+
+  testWidgets('RinariApp renders responsively on small screen (320x640)', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(320 * 2.0, 640 * 2.0);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(const RinariApp());
+    expect(find.byType(RinariApp), findsOneWidget);
+  });
 }

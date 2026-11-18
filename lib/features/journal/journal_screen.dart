@@ -154,7 +154,7 @@ class _JournalScreenState extends State<JournalScreen> {
                           : widget.onOpenQuickCapture,
                     )
                   : ListView.builder(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 96),
                       itemCount: grouped.keys.length,
                       itemBuilder: (context, index) {
                         final dateKey = grouped.keys.elementAt(index);
@@ -239,14 +239,20 @@ class _JournalScreenState extends State<JournalScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            CurrencyFormatter.formatRelativeDay(date),
-            style: RinariTypography.titleMedium.copyWith(
-              fontWeight: FontWeight.w700,
-              fontSize: 15,
+          Expanded(
+            child: Text(
+              CurrencyFormatter.formatRelativeDay(date),
+              style: RinariTypography.titleMedium.copyWith(
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
+          const SizedBox(width: 8),
           Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               if (dailyIncome > 0) ...[
                 Text(

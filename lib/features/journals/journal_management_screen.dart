@@ -65,7 +65,10 @@ class JournalManagementScreen extends StatelessWidget {
           ),
         ],
       ),
-    );
+    ).then((_) {
+      nameController.dispose();
+      descController.dispose();
+    });
   }
 
   @override

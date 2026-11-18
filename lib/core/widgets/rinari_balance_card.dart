@@ -81,11 +81,15 @@ class RinariBalanceCard extends StatelessWidget {
           const SizedBox(height: 8),
 
           // Big Display Balance
-          Text(
-            isMasked ? 'Rp •••••••••' : CurrencyFormatter.format(totalBalance),
-            style: RinariTypography.display.copyWith(
-              color: RinariColors.textPrimary,
-              fontWeight: FontWeight.w700,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              isMasked ? 'Rp •••••••••' : CurrencyFormatter.format(totalBalance),
+              style: RinariTypography.display.copyWith(
+                color: RinariColors.textPrimary,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
           const SizedBox(height: 18),
@@ -105,18 +109,26 @@ class RinariBalanceCard extends StatelessWidget {
                       children: [
                         const Icon(Icons.arrow_downward, size: 13, color: RinariColors.income),
                         const SizedBox(width: 4),
-                        Text(
-                          'Pemasukan Bulan Ini',
-                          style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                        Flexible(
+                          child: Text(
+                            'Pemasukan',
+                            style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      isMasked ? 'Rp ••••••' : CurrencyFormatter.format(monthlyIncome),
-                      style: RinariTypography.financialAmount.copyWith(
-                        color: RinariColors.income,
-                        fontSize: 15,
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        isMasked ? 'Rp ••••••' : CurrencyFormatter.format(monthlyIncome),
+                        style: RinariTypography.financialAmount.copyWith(
+                          color: RinariColors.income,
+                          fontSize: 15,
+                        ),
                       ),
                     ),
                   ],
@@ -139,18 +151,26 @@ class RinariBalanceCard extends StatelessWidget {
                       children: [
                         const Icon(Icons.arrow_upward, size: 13, color: RinariColors.expense),
                         const SizedBox(width: 4),
-                        Text(
-                          'Pengeluaran Bulan Ini',
-                          style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                        Flexible(
+                          child: Text(
+                            'Pengeluaran',
+                            style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      isMasked ? 'Rp ••••••' : CurrencyFormatter.format(monthlyExpense),
-                      style: RinariTypography.financialAmount.copyWith(
-                        color: RinariColors.expense,
-                        fontSize: 15,
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        isMasked ? 'Rp ••••••' : CurrencyFormatter.format(monthlyExpense),
+                        style: RinariTypography.financialAmount.copyWith(
+                          color: RinariColors.expense,
+                          fontSize: 15,
+                        ),
                       ),
                     ),
                   ],

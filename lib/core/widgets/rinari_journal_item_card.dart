@@ -69,20 +69,28 @@ class RinariJournalItemCard extends StatelessWidget {
                   const SizedBox(height: 3),
                   Row(
                     children: [
-                      Text(
-                        category.name,
-                        style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                      Flexible(
+                        child: Text(
+                          category.name,
+                          style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 4),
                       const Text('•', style: TextStyle(color: RinariColors.textTertiary, fontSize: 10)),
-                      const SizedBox(width: 6),
-                      Text(
-                        walletName,
-                        style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          walletName,
+                          style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 4),
                       const Text('•', style: TextStyle(color: RinariColors.textTertiary, fontSize: 10)),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 4),
                       Text(
                         CurrencyFormatter.formatTime(item.timestamp),
                         style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
@@ -92,13 +100,18 @@ class RinariJournalItemCard extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(width: 8),
 
             // Amount
-            Text(
-              CurrencyFormatter.format(item.amount, showSign: true, isExpense: isExpense),
-              style: RinariTypography.financialAmount.copyWith(
-                color: isExpense ? RinariColors.expense : RinariColors.income,
-                fontSize: 15,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                CurrencyFormatter.format(item.amount, showSign: true, isExpense: isExpense),
+                style: RinariTypography.financialAmount.copyWith(
+                  color: isExpense ? RinariColors.expense : RinariColors.income,
+                  fontSize: 15,
+                ),
               ),
             ),
           ],

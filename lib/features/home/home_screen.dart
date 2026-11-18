@@ -182,7 +182,7 @@ class HomeScreen extends StatelessWidget {
                     );
                   }),
 
-                const SizedBox(height: 32),
+                const SizedBox(height: 88),
               ],
             ),
           ),
@@ -193,7 +193,7 @@ class HomeScreen extends StatelessWidget {
 
   Widget _buildWalletsHorizontalRow(BuildContext context) {
     return SizedBox(
-      height: 76,
+      height: 84,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: state.activeWallets.length,
@@ -201,7 +201,7 @@ class HomeScreen extends StatelessWidget {
         itemBuilder: (context, index) {
           final wallet = state.activeWallets[index];
           return Container(
-            width: 150,
+            width: 156,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
               color: RinariColors.surface,
@@ -230,13 +230,17 @@ class HomeScreen extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  state.isBalanceMasked
-                      ? 'Rp ••••••'
-                      : CurrencyFormatter.format(wallet.balance),
-                  style: RinariTypography.financialAmount.copyWith(
-                    fontSize: 13,
-                    color: RinariColors.textPrimary,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    state.isBalanceMasked
+                        ? 'Rp ••••••'
+                        : CurrencyFormatter.format(wallet.balance),
+                    style: RinariTypography.financialAmount.copyWith(
+                      fontSize: 13,
+                      color: RinariColors.textPrimary,
+                    ),
                   ),
                 ),
               ],

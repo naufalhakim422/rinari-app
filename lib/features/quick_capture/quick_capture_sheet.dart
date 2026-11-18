@@ -306,39 +306,50 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                 color: RinariColors.expenseLight,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.help_outline, size: 16, color: RinariColors.expense),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'Arah transaksi belum jelas. Pilih salah satu:',
-                      style: RinariTypography.labelSmall.copyWith(color: RinariColors.expense),
-                    ),
+                  Row(
+                    children: [
+                      const Icon(Icons.help_outline, size: 16, color: RinariColors.expense),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Arah transaksi belum jelas. Pilih salah satu:',
+                          style: RinariTypography.labelSmall.copyWith(color: RinariColors.expense),
+                        ),
+                      ),
+                    ],
                   ),
-                  TextButton(
-                    onPressed: () {
-                      setState(() {
-                        _parsedResults[index] = item.copyWith(
-                          type: TransactionType.expense,
-                          isAmbiguous: false,
-                        );
-                      });
-                    },
-                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                    child: const Text('Pengeluaran', style: TextStyle(fontSize: 11)),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      setState(() {
-                        _parsedResults[index] = item.copyWith(
-                          type: TransactionType.income,
-                          isAmbiguous: false,
-                        );
-                      });
-                    },
-                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                    child: const Text('Pemasukan', style: TextStyle(fontSize: 11)),
+                  const SizedBox(height: 2),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () {
+                          setState(() {
+                            _parsedResults[index] = item.copyWith(
+                              type: TransactionType.expense,
+                              isAmbiguous: false,
+                            );
+                          });
+                        },
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                        child: const Text('Pengeluaran', style: TextStyle(fontSize: 11)),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          setState(() {
+                            _parsedResults[index] = item.copyWith(
+                              type: TransactionType.income,
+                              isAmbiguous: false,
+                            );
+                          });
+                        },
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                        child: const Text('Pemasukan', style: TextStyle(fontSize: 11)),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -375,23 +386,32 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                     Text(
                       item.description,
                       style: RinariTypography.titleMedium.copyWith(fontSize: 15),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                     Text(
                       item.isNote
                           ? 'Financial Note'
                           : '${category.name} • ${item.type == TransactionType.expense ? "Pengeluaran" : "Pemasukan"}',
                       style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
               ),
+              const SizedBox(width: 8),
 
               // Amount or Note Tag
               if (!item.isNote)
-                Text(
-                  CurrencyFormatter.format(item.amount),
-                  style: RinariTypography.financialAmount.copyWith(
-                    color: item.type == TransactionType.expense ? RinariColors.expense : RinariColors.income,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    CurrencyFormatter.format(item.amount),
+                    style: RinariTypography.financialAmount.copyWith(
+                      color: item.type == TransactionType.expense ? RinariColors.expense : RinariColors.income,
+                    ),
                   ),
                 ),
 

@@ -112,19 +112,28 @@ class WalletsScreen extends StatelessWidget {
                             Text(
                               wallet.name,
                               style: RinariTypography.titleMedium.copyWith(fontSize: 15),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                             Text(
                               wallet.typeLabel,
                               style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ],
                         ),
                       ),
-                      Text(
-                        CurrencyFormatter.format(wallet.balance),
-                        style: RinariTypography.financialAmount.copyWith(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
+                      const SizedBox(width: 8),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          CurrencyFormatter.format(wallet.balance),
+                          style: RinariTypography.financialAmount.copyWith(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ],

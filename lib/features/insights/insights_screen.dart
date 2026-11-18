@@ -150,7 +150,7 @@ class InsightsScreen extends StatelessWidget {
                   ),
                 ),
 
-              const SizedBox(height: 32),
+              const SizedBox(height: 88),
             ],
           ),
         );
@@ -162,19 +162,28 @@ class InsightsScreen extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
-          label,
-          style: RinariTypography.bodyMedium.copyWith(
-            fontWeight: isBold ? FontWeight.w600 : FontWeight.w400,
-            color: isBold ? RinariColors.textPrimary : RinariColors.textSecondary,
+        Expanded(
+          child: Text(
+            label,
+            style: RinariTypography.bodyMedium.copyWith(
+              fontWeight: isBold ? FontWeight.w600 : FontWeight.w400,
+              color: isBold ? RinariColors.textPrimary : RinariColors.textSecondary,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
         ),
-        Text(
-          CurrencyFormatter.format(amount),
-          style: RinariTypography.financialAmount.copyWith(
-            color: color,
-            fontWeight: isBold ? FontWeight.w700 : FontWeight.w600,
-            fontSize: isBold ? 16 : 14,
+        const SizedBox(width: 8),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerRight,
+          child: Text(
+            CurrencyFormatter.format(amount),
+            style: RinariTypography.financialAmount.copyWith(
+              color: color,
+              fontWeight: isBold ? FontWeight.w700 : FontWeight.w600,
+              fontSize: isBold ? 16 : 14,
+            ),
           ),
         ),
       ],
