@@ -21,13 +21,13 @@ jobs:
           fetch-depth: 1
 
       - name: Setup Java JDK 21 (Temurin)
-        uses: actions/setup-java@8df10395026330b699a776091ac972c378b29fa8 # v4.6.1
+        uses: actions/setup-java@7a6d8a8234af8eb26422e24e3006232cccaa061b # v4.6.0
         with:
           distribution: 'temurin'
           java-version: '21'
 
       - name: Setup Flutter SDK (3.50.0)
-        uses: subosito/flutter-action@44ae513261e434e08442734457788444a004d233 # v2.18.0
+        uses: subosito/flutter-action@f2c4f6686ca8e8d6e6d0f28410eeef506ed66aff # v2.18.0
         with:
           flutter-version: '3.50.0'
           channel: 'stable'
