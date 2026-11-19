@@ -35,10 +35,13 @@ class _ReminderSettingSheetState extends State<ReminderSettingSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primaryColor = isDark ? RinariColors.emerald : RinariColors.brandPrimary;
+
     return Container(
-      decoration: const BoxDecoration(
-        color: RinariColors.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: RinariColors.surfaceOf(context),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       padding: EdgeInsets.only(
         top: 16,
@@ -55,7 +58,7 @@ class _ReminderSettingSheetState extends State<ReminderSettingSheet> {
               width: 36,
               height: 4,
               decoration: BoxDecoration(
-                color: RinariColors.border,
+                color: RinariColors.borderOf(context),
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -64,10 +67,10 @@ class _ReminderSettingSheetState extends State<ReminderSettingSheet> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Pengingat Jurnal Harian', style: RinariTypography.titleLarge),
+              Text('Pengingat Jurnal Harian', style: RinariTypography.titleLargeOf(context)),
               Switch(
                 value: _isReminderEnabled,
-                activeColor: RinariColors.brandPrimary,
+                activeColor: primaryColor,
                 onChanged: (val) => setState(() => _isReminderEnabled = val),
               ),
             ],
@@ -75,7 +78,7 @@ class _ReminderSettingSheetState extends State<ReminderSettingSheet> {
           const SizedBox(height: 6),
           Text(
             'Notifikasi santai setiap malam untuk membantu membangun kebiasaan mencatat tanpa rasa bersalah.',
-            style: RinariTypography.bodyMedium,
+            style: RinariTypography.bodyMediumOf(context),
           ),
           const SizedBox(height: 16),
 
@@ -86,24 +89,24 @@ class _ReminderSettingSheetState extends State<ReminderSettingSheet> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                 decoration: BoxDecoration(
-                  color: RinariColors.surfaceVariant,
+                  color: RinariColors.surfaceVariantOf(context),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: RinariColors.border),
+                  border: Border.all(color: RinariColors.borderOf(context)),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text('Waktu Pengingat', style: RinariTypography.bodyLarge),
+                    Text('Waktu Pengingat', style: RinariTypography.bodyLargeOf(context)),
                     Row(
                       children: [
                         Text(
                           '${_selectedTime.hour.toString().padLeft(2, '0')}:${_selectedTime.minute.toString().padLeft(2, '0')}',
                           style: RinariTypography.financialAmount.copyWith(
-                            color: RinariColors.brandPrimary,
+                            color: primaryColor,
                           ),
                         ),
                         const SizedBox(width: 6),
-                        const Icon(Icons.access_time, size: 18, color: RinariColors.textSecondary),
+                        Icon(Icons.access_time, size: 18, color: RinariColors.textSecondaryOf(context)),
                       ],
                     ),
                   ],
@@ -112,7 +115,7 @@ class _ReminderSettingSheetState extends State<ReminderSettingSheet> {
             ),
             const SizedBox(height: 16),
 
-            Text('Hari Aktif', style: RinariTypography.labelSmall),
+            Text('Hari Aktif', style: RinariTypography.labelSmallOf(context)),
             const SizedBox(height: 8),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -129,14 +132,16 @@ class _ReminderSettingSheetState extends State<ReminderSettingSheet> {
                     width: 40,
                     height: 40,
                     decoration: BoxDecoration(
-                      color: isSelected ? RinariColors.brandPrimary : RinariColors.surfaceVariant,
+                      color: isSelected ? primaryColor : RinariColors.surfaceVariantOf(context),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Center(
                       child: Text(
                         day,
                         style: TextStyle(
-                          color: isSelected ? Colors.white : RinariColors.textPrimary,
+                          color: isSelected
+                              ? (isDark ? RinariColors.darkBackground : Colors.white)
+                              : RinariColors.textPrimaryOf(context),
                           fontWeight: FontWeight.w600,
                           fontSize: 12,
                         ),

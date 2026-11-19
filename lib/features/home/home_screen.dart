@@ -113,7 +113,7 @@ class HomeScreen extends StatelessWidget {
                             ],
                           ),
                         ),
-                        const Icon(Icons.arrow_forward_ios, size: 14, color: RinariColors.textSecondary),
+                        Icon(Icons.arrow_forward_ios, size: 14, color: RinariColors.textSecondaryOf(context)),
                       ],
                     ),
                   ),
@@ -148,14 +148,14 @@ class HomeScreen extends StatelessWidget {
                     width: double.infinity,
                     padding: const EdgeInsets.all(24),
                     decoration: BoxDecoration(
-                      color: RinariColors.surface,
+                      color: RinariColors.surfaceOf(context),
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: RinariColors.border),
+                      border: Border.all(color: RinariColors.borderOf(context)),
                     ),
                     child: Center(
                       child: Text(
                         'Belum ada transaksi tercatat hari ini.',
-                        style: RinariTypography.bodyMedium,
+                        style: RinariTypography.bodyMediumOf(context),
                       ),
                     ),
                   )
@@ -204,9 +204,9 @@ class HomeScreen extends StatelessWidget {
             width: 156,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: RinariColors.surface,
+              color: RinariColors.surfaceOf(context),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: RinariColors.borderLight, width: 1.0),
+              border: Border.all(color: RinariColors.borderOf(context), width: 1.0),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -214,13 +214,18 @@ class HomeScreen extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Icon(wallet.icon, size: 14, color: RinariColors.brandPrimary),
+                    Icon(
+                      wallet.icon,
+                      size: 14,
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? RinariColors.emerald
+                          : RinariColors.brandPrimary,
+                    ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         wallet.name,
-                        style: RinariTypography.labelSmall.copyWith(
-                          color: RinariColors.textPrimary,
+                        style: RinariTypography.labelSmallOf(context).copyWith(
                           fontWeight: FontWeight.w600,
                         ),
                         maxLines: 1,
@@ -239,7 +244,7 @@ class HomeScreen extends StatelessWidget {
                         : CurrencyFormatter.format(wallet.balance),
                     style: RinariTypography.financialAmount.copyWith(
                       fontSize: 13,
-                      color: RinariColors.textPrimary,
+                      color: RinariColors.textPrimaryOf(context),
                     ),
                   ),
                 ),

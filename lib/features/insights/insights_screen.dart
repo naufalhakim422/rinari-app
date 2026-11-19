@@ -73,8 +73,7 @@ class InsightsScreen extends StatelessWidget {
                             sortedEntries.isNotEmpty
                                 ? 'Pengeluaran terbesarmu dialokasikan ke "${CategoryItem.getById(sortedEntries.first.key).name}". Kamu berhasil mempertahankan tingkat tabungan di angka ${savingsRate.clamp(0, 100).toStringAsFixed(0)}%.'
                                 : 'Belum cukup transaksi untuk membentuk pola analisis. Terus catat aktivitas harianmu!',
-                            style: RinariTypography.bodyMedium.copyWith(
-                              color: RinariColors.textPrimary,
+                            style: RinariTypography.bodyMediumOf(context).copyWith(
                               height: 1.4,
                             ),
                           ),
@@ -91,17 +90,18 @@ class InsightsScreen extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: RinariColors.surface,
+                  color: RinariColors.surfaceOf(context),
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: RinariColors.border),
+                  border: Border.all(color: RinariColors.borderOf(context)),
                 ),
                 child: Column(
                   children: [
-                    _buildCashFlowRow('Total Pemasukan', totalIncome, RinariColors.income),
-                    const Divider(height: 20, color: RinariColors.divider),
-                    _buildCashFlowRow('Total Pengeluaran', totalExpense, RinariColors.expense),
-                    const Divider(height: 20, color: RinariColors.divider),
+                    _buildCashFlowRow(context, 'Total Pemasukan', totalIncome, RinariColors.income),
+                    Divider(height: 20, color: RinariColors.dividerOf(context)),
+                    _buildCashFlowRow(context, 'Total Pengeluaran', totalExpense, RinariColors.expense),
+                    Divider(height: 20, color: RinariColors.dividerOf(context)),
                     _buildCashFlowRow(
+                      context,
                       'Sisa Arus Kas Bersih',
                       netSavings,
                       netSavings >= 0 ? RinariColors.income : RinariColors.expense,
@@ -119,14 +119,14 @@ class InsightsScreen extends StatelessWidget {
                   width: double.infinity,
                   padding: const EdgeInsets.all(24),
                   decoration: BoxDecoration(
-                    color: RinariColors.surface,
+                    color: RinariColors.surfaceOf(context),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: RinariColors.border),
+                    border: Border.all(color: RinariColors.borderOf(context)),
                   ),
                   child: Center(
                     child: Text(
                       'Belum ada data pengeluaran bulan ini.',
-                      style: RinariTypography.bodyMedium,
+                      style: RinariTypography.bodyMediumOf(context),
                     ),
                   ),
                 )
@@ -134,9 +134,9 @@ class InsightsScreen extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: RinariColors.surface,
+                    color: RinariColors.surfaceOf(context),
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: RinariColors.border),
+                    border: Border.all(color: RinariColors.borderOf(context)),
                   ),
                   child: Column(
                     children: sortedEntries.map((entry) {
@@ -158,16 +158,16 @@ class InsightsScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildCashFlowRow(String label, double amount, Color color, {bool isBold = false}) {
+  Widget _buildCashFlowRow(BuildContext context, String label, double amount, Color color, {bool isBold = false}) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Expanded(
           child: Text(
             label,
-            style: RinariTypography.bodyMedium.copyWith(
+            style: RinariTypography.bodyMediumOf(context).copyWith(
               fontWeight: isBold ? FontWeight.w600 : FontWeight.w400,
-              color: isBold ? RinariColors.textPrimary : RinariColors.textSecondary,
+              color: isBold ? RinariColors.textPrimaryOf(context) : RinariColors.textSecondaryOf(context),
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,

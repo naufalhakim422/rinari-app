@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 120" width="100%" height="100%">
+  <defs>
+    <style>
+      .brand-r-stem { fill: none; stroke: #18181B; stroke-width: 10; stroke-linecap: round; }
+      .brand-r-head { fill: none; stroke: #18181B; stroke-width: 10; stroke-linecap: round; stroke-linejoin: round; }
+      .brand-r-leg { fill: none; stroke: #18181B; stroke-width: 10; stroke-linecap: round; }
+      .brand-dot { fill: #10B981; }
+      .brand-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; font-size: 42px; font-weight: 700; fill: #18181B; letter-spacing: 2px; }
+      .brand-subtitle { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; font-size: 13px; font-weight: 500; fill: #71717A; letter-spacing: 0.5px; }
+    </style>
+  </defs>
+
+  <!-- RINARI Emblem (R + Emerald Accent Dot) -->
+  <g transform="translate(14, 0)">
+    <!-- 1. Vertical line left (0–20%) -->
+    <path class="brand-r-stem" d="M 28 24 L 28 96" />
+    
+    <!-- 2. Arc of R's head (15–40%) -->
+    <path class="brand-r-head" d="M 28 24 L 54 24 C 68 24, 78 34, 78 48 C 78 62, 68 72, 54 72 L 28 72" />
+    
+    <!-- 3. Diagonal leg of R (35–52%) -->
+    <path class="brand-r-leg" d="M 50 72 L 76 96" />
+    
+    <!-- 4. Emerald Dot (50–65%) -->
+    <circle class="brand-dot" cx="88" cy="94" r="6" />
+  </g>
+
+  <!-- RINARI Typography (58–80%) -->
+  <g transform="translate(130, 0)">
+    <text class="brand-title" x="0" y="66">RINARI</text>
+    <text class="brand-subtitle" x="2" y="92">Your Everyday Money Journal</text>
+  </g>
+</svg>

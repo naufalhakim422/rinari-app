@@ -122,9 +122,9 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: const BoxDecoration(
-        color: RinariColors.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: RinariColors.surfaceOf(context),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       padding: EdgeInsets.only(
         top: 14,
@@ -146,7 +146,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   icon: const Icon(Icons.tune, size: 16),
                   label: const Text('Form Manual', style: TextStyle(fontSize: 13)),
                   style: TextButton.styleFrom(
-                    foregroundColor: RinariColors.textSecondary,
+                    foregroundColor: RinariColors.textSecondaryOf(context),
                     padding: EdgeInsets.zero,
                   ),
                 ),
@@ -154,12 +154,12 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   width: 36,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: RinariColors.border,
+                    color: RinariColors.borderOf(context),
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close, size: 20, color: RinariColors.textSecondary),
+                  icon: Icon(Icons.close, size: 20, color: RinariColors.textSecondaryOf(context)),
                   onPressed: () => Navigator.pop(context),
                 ),
               ],
@@ -169,11 +169,11 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
             // Title
             Row(
               children: [
-                const Icon(Icons.flash_on, color: RinariColors.brandAccent, size: 20),
+                const Icon(Icons.flash_on, color: RinariColors.emerald, size: 20),
                 const SizedBox(width: 6),
                 Text(
                   _isParsed ? 'Konfirmasi Catatan' : 'Quick Capture',
-                  style: RinariTypography.titleLarge,
+                  style: RinariTypography.titleLargeOf(context),
                 ),
               ],
             ),
@@ -220,8 +220,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                 children: _exampleChips.map((chipText) {
                   return ActionChip(
                     label: Text(chipText, style: const TextStyle(fontSize: 12)),
-                    backgroundColor: RinariColors.surfaceVariant,
-                    side: const BorderSide(color: RinariColors.border, width: 0.8),
+                    backgroundColor: RinariColors.surfaceVariantOf(context),
+                    side: BorderSide(color: RinariColors.borderOf(context), width: 0.8),
                     onPressed: () {
                       _inputController.text = chipText;
                       _triggerParse();
@@ -287,10 +287,10 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: item.isNote ? RinariColors.surfaceParchment : RinariColors.surfaceVariant,
+        color: item.isNote ? RinariColors.surfaceParchmentOf(context) : RinariColors.surfaceVariantOf(context),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: item.isAmbiguous ? RinariColors.expense : RinariColors.border,
+          color: item.isAmbiguous ? RinariColors.expense : RinariColors.borderOf(context),
           width: item.isAmbiguous ? 1.5 : 1.0,
         ),
       ),

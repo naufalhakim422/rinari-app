@@ -17,9 +17,9 @@ class ProfileScreen extends StatelessWidget {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Container(
-        decoration: const BoxDecoration(
-          color: RinariColors.surface,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        decoration: BoxDecoration(
+          color: RinariColors.surfaceOf(context),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         ),
         padding: const EdgeInsets.all(24),
         child: Column(
@@ -31,7 +31,7 @@ class ProfileScreen extends StatelessWidget {
                 width: 36,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: RinariColors.border,
+                  color: RinariColors.borderOf(context),
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -68,9 +68,9 @@ class ProfileScreen extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: RinariColors.surfaceVariant,
+                color: RinariColors.surfaceVariantOf(context),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: RinariColors.border),
+                border: Border.all(color: RinariColors.borderOf(context)),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -140,9 +140,9 @@ class ProfileScreen extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: RinariColors.surface,
+              color: RinariColors.surfaceOf(context),
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: RinariColors.border),
+              border: Border.all(color: RinariColors.borderOf(context)),
             ),
             child: Row(
               children: [
@@ -289,27 +289,34 @@ class ProfileScreen extends StatelessWidget {
     required String subtitle,
     required VoidCallback onTap,
   }) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: RinariColors.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: RinariColors.border, width: 1.0),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: ListTile(
-          leading: Icon(icon, color: RinariColors.brandPrimary, size: 22),
-          title: Text(
-            title,
-            style: RinariTypography.titleMedium.copyWith(fontSize: 14, fontWeight: FontWeight.w600),
+    return Builder(
+      builder: (context) {
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final iconColor = isDark ? RinariColors.emerald : RinariColors.brandPrimary;
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          decoration: BoxDecoration(
+            color: RinariColors.surfaceOf(context),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: RinariColors.borderOf(context), width: 1.0),
           ),
-          subtitle: Text(subtitle, style: RinariTypography.bodyMedium.copyWith(fontSize: 12)),
-          trailing: const Icon(Icons.chevron_right, size: 18, color: RinariColors.textTertiary),
-          onTap: onTap,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-      ),
+          child: Material(
+            color: Colors.transparent,
+            child: ListTile(
+              leading: Icon(icon, color: iconColor, size: 22),
+              title: Text(
+                title,
+                style: RinariTypography.titleMediumOf(context).copyWith(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(subtitle, style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12)),
+              trailing: const Icon(Icons.chevron_right, size: 18, color: RinariColors.textTertiary),
+              onTap: onTap,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../theme/rinari_colors.dart';
 import '../theme/rinari_typography.dart';
 
 class RinariSectionHeader extends StatelessWidget {
@@ -24,7 +23,7 @@ class RinariSectionHeader extends StatelessWidget {
           Expanded(
             child: Text(
               title,
-              style: RinariTypography.titleMedium.copyWith(
+              style: RinariTypography.titleMediumOf(context).copyWith(
                 fontWeight: FontWeight.w600,
                 fontSize: 16,
               ),
@@ -42,7 +41,7 @@ class RinariSectionHeader extends StatelessWidget {
                 child: Text(
                   actionText!,
                   style: RinariTypography.bodyMedium.copyWith(
-                    color: RinariColors.brandPrimary,
+                    color: Theme.of(context).colorScheme.primary,
                     fontWeight: FontWeight.w600,
                     fontSize: 13,
                   ),

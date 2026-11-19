@@ -74,17 +74,17 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: RinariColors.surface,
+        backgroundColor: RinariColors.surfaceOf(context),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Hapus Catatan?', style: RinariTypography.titleMedium),
         content: Text(
           'Catatan "${widget.item.description}" akan dihapus permanen dan saldo dompet akan dikembalikan.',
-          style: RinariTypography.bodyMedium,
+          style: RinariTypography.bodyMediumOf(context),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal', style: TextStyle(color: RinariColors.textSecondary)),
+            child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
           ),
           ElevatedButton(
             onPressed: () {
@@ -117,9 +117,9 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
     );
 
     return Container(
-      decoration: const BoxDecoration(
-        color: RinariColors.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: RinariColors.surfaceOf(context),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       padding: EdgeInsets.only(
         top: 16,
@@ -138,7 +138,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                 width: 36,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: RinariColors.border,
+                  color: RinariColors.borderOf(context),
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -151,7 +151,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
               children: [
                 Text(
                   _isEditing ? 'Edit Catatan' : 'Detail Aktivitas',
-                  style: RinariTypography.titleLarge,
+                  style: RinariTypography.titleLargeOf(context),
                 ),
                 Row(
                   children: [
@@ -159,7 +159,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                       icon: Icon(
                         _isEditing ? Icons.close : Icons.edit_outlined,
                         size: 20,
-                        color: RinariColors.textSecondary,
+                        color: RinariColors.textSecondaryOf(context),
                       ),
                       onPressed: () {
                         setState(() {
@@ -210,12 +210,12 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
               const SizedBox(height: 16),
 
               // Metadata List
-              _buildMetaRow('Tipe', widget.item.isNote ? 'Catatan Reflektif' : (widget.item.type == TransactionType.expense ? 'Pengeluaran' : 'Pemasukan')),
-              _buildMetaRow('Kategori', category.name),
-              _buildMetaRow('Sumber Dana', wallet.name),
-              _buildMetaRow('Waktu', '${CurrencyFormatter.formatDate(widget.item.timestamp)} • ${CurrencyFormatter.formatTime(widget.item.timestamp)}'),
+              _buildMetaRow(context, 'Tipe', widget.item.isNote ? 'Catatan Reflektif' : (widget.item.type == TransactionType.expense ? 'Pengeluaran' : 'Pemasukan')),
+              _buildMetaRow(context, 'Kategori', category.name),
+              _buildMetaRow(context, 'Sumber Dana', wallet.name),
+              _buildMetaRow(context, 'Waktu', '${CurrencyFormatter.formatDate(widget.item.timestamp)} • ${CurrencyFormatter.formatTime(widget.item.timestamp)}'),
               if (widget.item.rawInputText != null)
-                _buildMetaRow('Teks Asli Input', '"${widget.item.rawInputText}"'),
+                _buildMetaRow(context, 'Teks Asli Input', '"${widget.item.rawInputText}"'),
             ] else ...[
               // EDIT FORM MODE
               TextField(
@@ -247,9 +247,9 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                     value: cat.id,
                     child: Row(
                       children: [
-                        Icon(cat.icon, size: 16, color: RinariColors.textSecondary),
+                        Icon(cat.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
                         const SizedBox(width: 8),
-                        Text(cat.name, style: RinariTypography.bodyMedium),
+                        Text(cat.name, style: RinariTypography.bodyMediumOf(context)),
                       ],
                     ),
                   );
@@ -269,9 +269,9 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                     value: w.id,
                     child: Row(
                       children: [
-                        Icon(w.icon, size: 16, color: RinariColors.textSecondary),
+                        Icon(w.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
                         const SizedBox(width: 8),
-                        Text(w.name, style: RinariTypography.bodyMedium),
+                        Text(w.name, style: RinariTypography.bodyMediumOf(context)),
                       ],
                     ),
                   );
@@ -298,17 +298,19 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
     );
   }
 
-  Widget _buildMetaRow(String label, String value) {
+  Widget _buildMetaRow(BuildContext context, String label, String value) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: RinariTypography.bodyMedium.copyWith(color: RinariColors.textSecondary)),
+          Text(label, style: RinariTypography.bodyMediumOf(context)),
           Flexible(
             child: Text(
               value,
-              style: RinariTypography.bodyMedium.copyWith(fontWeight: FontWeight.w600, color: RinariColors.textPrimary),
+              style: RinariTypography.bodyMediumOf(context).copyWith(
+                fontWeight: FontWeight.w600,
+              ),
               textAlign: TextAlign.end,
             ),
           ),

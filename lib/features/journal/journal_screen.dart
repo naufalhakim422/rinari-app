@@ -46,7 +46,7 @@ class _JournalScreenState extends State<JournalScreen> {
           children: [
             // Top Search & Filter Bar
             Container(
-              color: RinariColors.background,
+              color: RinariColors.backgroundOf(context),
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
               child: Column(
                 children: [
@@ -56,7 +56,7 @@ class _JournalScreenState extends State<JournalScreen> {
                     onChanged: (val) => widget.state.setSearchQuery(val),
                     decoration: InputDecoration(
                       hintText: 'Cari catatan, nominal, atau nama...',
-                      prefixIcon: const Icon(Icons.search, size: 20, color: RinariColors.textSecondary),
+                      prefixIcon: Icon(Icons.search, size: 20, color: RinariColors.textSecondaryOf(context)),
                       suffixIcon: _searchController.text.isNotEmpty
                           ? IconButton(
                               icon: const Icon(Icons.clear, size: 18),
@@ -67,7 +67,7 @@ class _JournalScreenState extends State<JournalScreen> {
                             )
                           : null,
                       filled: true,
-                      fillColor: RinariColors.surface,
+                      fillColor: RinariColors.surfaceOf(context),
                       contentPadding: const EdgeInsets.symmetric(vertical: 10),
                     ),
                   ),
@@ -79,24 +79,28 @@ class _JournalScreenState extends State<JournalScreen> {
                     child: Row(
                       children: [
                         _buildFilterChip(
+                          context: context,
                           label: 'Semua',
                           isSelected: widget.state.selectedTypeFilter == null,
                           onTap: () => widget.state.setTypeFilter(null),
                         ),
                         const SizedBox(width: 8),
                         _buildFilterChip(
+                          context: context,
                           label: 'Pengeluaran',
                           isSelected: widget.state.selectedTypeFilter == TransactionType.expense,
                           onTap: () => widget.state.setTypeFilter(TransactionType.expense),
                         ),
                         const SizedBox(width: 8),
                         _buildFilterChip(
+                          context: context,
                           label: 'Pemasukan',
                           isSelected: widget.state.selectedTypeFilter == TransactionType.income,
                           onTap: () => widget.state.setTypeFilter(TransactionType.income),
                         ),
                         const SizedBox(width: 8),
                         _buildFilterChip(
+                          context: context,
                           label: 'Catatan Refleksi',
                           isSelected: widget.state.selectedTypeFilter == TransactionType.note,
                           onTap: () => widget.state.setTypeFilter(TransactionType.note),
@@ -134,7 +138,7 @@ class _JournalScreenState extends State<JournalScreen> {
               ),
             ),
 
-            const Divider(height: 1, color: RinariColors.border),
+            Divider(height: 1, color: RinariColors.dividerOf(context)),
 
             // Timeline List View
             Expanded(
@@ -165,7 +169,7 @@ class _JournalScreenState extends State<JournalScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             // Daily Group Header
-                            _buildDailyHeader(dateKey, subtotal.income, subtotal.expense),
+                            _buildDailyHeader(context, dateKey, subtotal.income, subtotal.expense),
                             const SizedBox(height: 6),
 
                             // Items for this day
@@ -204,10 +208,15 @@ class _JournalScreenState extends State<JournalScreen> {
   }
 
   Widget _buildFilterChip({
+    required BuildContext context,
     required String label,
     required bool isSelected,
     required VoidCallback onTap,
   }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final selectedBg = isDark ? RinariColors.emerald : RinariColors.brandPrimary;
+    final selectedText = isDark ? RinariColors.darkBackground : RinariColors.textInverse;
+
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
@@ -215,17 +224,17 @@ class _JournalScreenState extends State<JournalScreen> {
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
-          color: isSelected ? RinariColors.brandPrimary : RinariColors.surface,
+          color: isSelected ? selectedBg : RinariColors.surfaceOf(context),
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: isSelected ? RinariColors.brandPrimary : RinariColors.border,
+            color: isSelected ? selectedBg : RinariColors.borderOf(context),
             width: 1.0,
           ),
         ),
         child: Text(
           label,
           style: RinariTypography.labelSmall.copyWith(
-            color: isSelected ? RinariColors.textInverse : RinariColors.textPrimary,
+            color: isSelected ? selectedText : RinariColors.textPrimaryOf(context),
             fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
           ),
         ),
@@ -233,7 +242,7 @@ class _JournalScreenState extends State<JournalScreen> {
     );
   }
 
-  Widget _buildDailyHeader(DateTime date, double dailyIncome, double dailyExpense) {
+  Widget _buildDailyHeader(BuildContext context, DateTime date, double dailyIncome, double dailyExpense) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -242,7 +251,7 @@ class _JournalScreenState extends State<JournalScreen> {
           Expanded(
             child: Text(
               CurrencyFormatter.formatRelativeDay(date),
-              style: RinariTypography.titleMedium.copyWith(
+              style: RinariTypography.titleMediumOf(context).copyWith(
                 fontWeight: FontWeight.w700,
                 fontSize: 15,
               ),

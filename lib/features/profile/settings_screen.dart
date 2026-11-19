@@ -31,25 +31,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: RinariColors.surface,
+        backgroundColor: RinariColors.surfaceOf(context),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Ekspor Data Transaksi', style: RinariTypography.titleMedium),
         content: Text(
           'Seluruh catatan jurnal akan diekspor dalam format file CSV lokal.',
-          style: RinariTypography.bodyMedium,
+          style: RinariTypography.bodyMediumOf(context),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal', style: TextStyle(color: RinariColors.textSecondary)),
+            child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
           ),
           ElevatedButton(
             onPressed: () {
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Simulasi: File "rinari_export.csv" berhasil diunduh'),
-                  backgroundColor: RinariColors.brandPrimary,
+                SnackBar(
+                  content: const Text('Simulasi: File "rinari_export.csv" berhasil diunduh'),
+                  backgroundColor: Theme.of(context).brightness == Brightness.dark
+                      ? RinariColors.emerald
+                      : RinariColors.brandPrimary,
                 ),
               );
             },
@@ -64,17 +66,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: RinariColors.surface,
+        backgroundColor: RinariColors.surfaceOf(context),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Hapus Akun & Seluruh Data?', style: RinariTypography.titleMedium),
         content: Text(
           'Sesuai prinsip Privasi Prioritas, seluruh data jurnal, dompet, dan profil akan dihapus permanen dari perangkat ini.',
-          style: RinariTypography.bodyMedium,
+          style: RinariTypography.bodyMediumOf(context),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal', style: TextStyle(color: RinariColors.textSecondary)),
+            child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
           ),
           ElevatedButton(
             onPressed: () {
@@ -204,28 +206,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
     VoidCallback? onTap,
     Color? textColor,
   }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final defaultIconColor = isDark ? RinariColors.emerald : RinariColors.brandPrimary;
+
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
-        color: RinariColors.surface,
+        color: RinariColors.surfaceOf(context),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: RinariColors.border, width: 1.0),
+        border: Border.all(color: RinariColors.borderOf(context), width: 1.0),
       ),
       child: Material(
         color: Colors.transparent,
         child: ListTile(
-          leading: Icon(icon, color: textColor ?? RinariColors.brandPrimary, size: 20),
+          leading: Icon(icon, color: textColor ?? defaultIconColor, size: 20),
           title: Text(
             title,
-            style: RinariTypography.titleMedium.copyWith(
+            style: RinariTypography.titleMediumOf(context).copyWith(
               fontSize: 14,
               fontWeight: FontWeight.w600,
-              color: textColor ?? RinariColors.textPrimary,
+              color: textColor ?? RinariColors.textPrimaryOf(context),
             ),
           ),
           subtitle: Text(
             subtitle,
-            style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+            style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
           ),
           trailing: onTap != null
               ? const Icon(Icons.chevron_right, size: 18, color: RinariColors.textTertiary)
@@ -240,7 +245,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _showPicker(String title, List<String> options, String current, ValueChanged<String> onSelect) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: RinariColors.surface,
+      backgroundColor: RinariColors.surfaceOf(context),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => Padding(
         padding: const EdgeInsets.all(20),
@@ -248,11 +253,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: RinariTypography.titleLarge),
+            Text(title, style: RinariTypography.titleLargeOf(context)),
             const SizedBox(height: 12),
             ...options.map((opt) {
               return ListTile(
-                title: Text(opt, style: RinariTypography.bodyLarge),
+                title: Text(opt, style: RinariTypography.bodyLargeOf(context)),
                 trailing: opt == current ? const Icon(Icons.check, color: RinariColors.brandPrimary) : null,
                 onTap: () {
                   onSelect(opt);

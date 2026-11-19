@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'core/state/rinari_state.dart';
-import 'core/theme/rinari_colors.dart';
 import 'core/theme/rinari_theme.dart';
 import 'features/shell/main_navigation_shell.dart';
 
@@ -20,7 +19,7 @@ void main() async {
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: Brightness.dark,
-      systemNavigationBarColor: RinariColors.surface,
+      systemNavigationBarColor: Colors.transparent,
       systemNavigationBarIconBrightness: Brightness.dark,
     ),
   );
@@ -56,6 +55,8 @@ class _RinariAppState extends State<RinariApp> {
       title: 'RINARI — Your Everyday Money Journal',
       debugShowCheckedModeBanner: false,
       theme: RinariTheme.lightTheme,
+      darkTheme: RinariTheme.darkTheme,
+      themeMode: ThemeMode.system,
       home: MainNavigationShell(state: _state),
     );
   }

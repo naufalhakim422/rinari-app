@@ -29,30 +29,28 @@ class RinariEmptyState extends StatelessWidget {
             Container(
               width: 56,
               height: 56,
-              decoration: const BoxDecoration(
-                color: RinariColors.surfaceVariant,
+              decoration: BoxDecoration(
+                color: RinariColors.surfaceVariantOf(context),
                 shape: BoxShape.circle,
               ),
               child: Icon(
                 icon,
                 size: 28,
-                color: RinariColors.textSecondary,
+                color: RinariColors.textSecondaryOf(context),
               ),
             ),
             const SizedBox(height: 16),
             Text(
               title,
-              style: RinariTypography.titleMedium.copyWith(
+              style: RinariTypography.titleMediumOf(context).copyWith(
                 fontWeight: FontWeight.w600,
-                color: RinariColors.textPrimary,
               ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
             Text(
               message,
-              style: RinariTypography.bodyMedium.copyWith(
-                color: RinariColors.textSecondary,
+              style: RinariTypography.bodyMediumOf(context).copyWith(
                 height: 1.4,
               ),
               textAlign: TextAlign.center,

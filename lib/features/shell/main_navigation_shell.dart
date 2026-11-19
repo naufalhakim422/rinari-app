@@ -40,7 +40,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: RinariColors.surface,
+        backgroundColor: RinariColors.surfaceOf(context),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
@@ -109,19 +109,19 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: RinariColors.surfaceVariant,
+                  color: RinariColors.surfaceVariantOf(context),
                   borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: RinariColors.border, width: 0.8),
+                  border: Border.all(color: RinariColors.borderOf(context), width: 0.8),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(activeJournal.icon, size: 12, color: RinariColors.textSecondary),
+                    Icon(activeJournal.icon, size: 12, color: RinariColors.textSecondaryOf(context)),
                     const SizedBox(width: 4),
                     Flexible(
                       child: Text(
                         activeJournal.name,
-                        style: RinariTypography.labelSmall.copyWith(fontSize: 10),
+                        style: RinariTypography.labelSmallOf(context).copyWith(fontSize: 10),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -159,9 +159,9 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
         ],
       ),
       bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
-          color: RinariColors.surface,
-          border: Border(top: BorderSide(color: RinariColors.border, width: 1.0)),
+        decoration: BoxDecoration(
+          color: RinariColors.surfaceOf(context),
+          border: Border(top: BorderSide(color: RinariColors.borderOf(context), width: 1.0)),
         ),
         child: SafeArea(
           child: Padding(
@@ -187,6 +187,11 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
 
   Widget _buildNavItem(int index, IconData unselectedIcon, IconData selectedIcon, String label) {
     final isSelected = _currentIndex == index;
+    final activeColor = Theme.of(context).brightness == Brightness.dark
+        ? RinariColors.emerald
+        : RinariColors.brandPrimary;
+    final inactiveColor = RinariColors.textSecondaryOf(context);
+
     return InkWell(
       onTap: () => _onTabSelected(index),
       borderRadius: BorderRadius.circular(12),
@@ -198,13 +203,13 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
             Icon(
               isSelected ? selectedIcon : unselectedIcon,
               size: 22,
-              color: isSelected ? RinariColors.brandPrimary : RinariColors.textSecondary,
+              color: isSelected ? activeColor : inactiveColor,
             ),
             const SizedBox(height: 3),
             Text(
               label,
               style: RinariTypography.labelSmall.copyWith(
-                color: isSelected ? RinariColors.brandPrimary : RinariColors.textSecondary,
+                color: isSelected ? activeColor : inactiveColor,
                 fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
               ),
             ),
@@ -215,6 +220,10 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
   }
 
   Widget _buildCenterActionButton() {
+    final ctaColor = Theme.of(context).brightness == Brightness.dark
+        ? RinariColors.emerald
+        : RinariColors.brandPrimary;
+
     return GestureDetector(
       onTap: _openQuickCapture,
       behavior: HitTestBehavior.opaque,
@@ -222,19 +231,21 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
         width: 48,
         height: 48,
         decoration: BoxDecoration(
-          color: RinariColors.brandPrimary,
+          color: ctaColor,
           shape: BoxShape.circle,
           boxShadow: [
             BoxShadow(
-              color: RinariColors.brandPrimary.withOpacity(0.3),
+              color: ctaColor.withOpacity(0.3),
               blurRadius: 8,
               offset: const Offset(0, 3),
             ),
           ],
         ),
-        child: const Icon(
+        child: Icon(
           Icons.add,
-          color: RinariColors.textInverse,
+          color: Theme.of(context).brightness == Brightness.dark
+              ? RinariColors.darkBackground
+              : RinariColors.textInverse,
           size: 26,
         ),
       ),

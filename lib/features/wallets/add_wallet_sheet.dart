@@ -49,7 +49,9 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('Dompet "$name" berhasil ditambahkan'),
-        backgroundColor: RinariColors.brandPrimary,
+        backgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? RinariColors.emerald
+            : RinariColors.brandPrimary,
       ),
     );
   }
@@ -57,9 +59,9 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: const BoxDecoration(
-        color: RinariColors.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: RinariColors.surfaceOf(context),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       padding: EdgeInsets.only(
         top: 16,
@@ -77,13 +79,13 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
                 width: 36,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: RinariColors.border,
+                  color: RinariColors.borderOf(context),
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
             ),
             const SizedBox(height: 16),
-            const Text('Tambah Sumber Dana Baru', style: RinariTypography.titleLarge),
+            Text('Tambah Sumber Dana Baru', style: RinariTypography.titleLargeOf(context)),
             const SizedBox(height: 16),
 
             TextField(

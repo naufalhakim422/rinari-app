@@ -20,7 +20,7 @@ class RinariJournalItemCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (item.isNote) {
-      return _buildFinancialNoteCard();
+      return _buildFinancialNoteCard(context);
     }
 
     final category = CategoryItem.getById(item.categoryId);
@@ -33,9 +33,9 @@ class RinariJournalItemCard extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         margin: const EdgeInsets.only(bottom: 8),
         decoration: BoxDecoration(
-          color: RinariColors.surface,
+          color: RinariColors.surfaceOf(context),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: RinariColors.borderLight, width: 1.0),
+          border: Border.all(color: RinariColors.borderOf(context), width: 1.0),
         ),
         child: Row(
           children: [
@@ -62,7 +62,7 @@ class RinariJournalItemCard extends StatelessWidget {
                 children: [
                   Text(
                     item.description,
-                    style: RinariTypography.titleMedium.copyWith(fontSize: 15),
+                    style: RinariTypography.titleMediumOf(context).copyWith(fontSize: 15),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -72,7 +72,7 @@ class RinariJournalItemCard extends StatelessWidget {
                       Flexible(
                         child: Text(
                           category.name,
-                          style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                          style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -83,7 +83,7 @@ class RinariJournalItemCard extends StatelessWidget {
                       Flexible(
                         child: Text(
                           walletName,
-                          style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                          style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -94,7 +94,7 @@ class RinariJournalItemCard extends StatelessWidget {
                       Flexible(
                         child: Text(
                           CurrencyFormatter.formatTime(item.timestamp),
-                          style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                          style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -124,7 +124,10 @@ class RinariJournalItemCard extends StatelessWidget {
     );
   }
 
-  Widget _buildFinancialNoteCard() {
+  Widget _buildFinancialNoteCard(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final noteColor = isDark ? RinariColors.emerald : RinariColors.note;
+
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
@@ -133,26 +136,29 @@ class RinariJournalItemCard extends StatelessWidget {
         padding: const EdgeInsets.all(14),
         margin: const EdgeInsets.only(bottom: 8),
         decoration: BoxDecoration(
-          color: RinariColors.surfaceParchment,
+          color: RinariColors.surfaceParchmentOf(context),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: RinariColors.brandAccent.withOpacity(0.25), width: 1.0),
+          border: Border.all(
+            color: isDark ? RinariColors.darkBorder : RinariColors.brandAccent.withOpacity(0.25),
+            width: 1.0,
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.edit_note_outlined,
                   size: 16,
-                  color: RinariColors.note,
+                  color: noteColor,
                 ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     'Catatan Jurnal Reflektif',
                     style: RinariTypography.labelSmall.copyWith(
-                      color: RinariColors.note,
+                      color: noteColor,
                       fontWeight: FontWeight.w600,
                     ),
                     maxLines: 1,
@@ -162,16 +168,15 @@ class RinariJournalItemCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Text(
                   CurrencyFormatter.formatTime(item.timestamp),
-                  style: RinariTypography.bodyMedium.copyWith(fontSize: 11),
+                  style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 11),
                 ),
               ],
             ),
             const SizedBox(height: 8),
             Text(
               item.description,
-              style: RinariTypography.bodyLarge.copyWith(
+              style: RinariTypography.bodyLargeOf(context).copyWith(
                 fontStyle: FontStyle.italic,
-                color: RinariColors.textPrimary,
                 height: 1.4,
               ),
             ),

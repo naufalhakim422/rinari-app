@@ -83,9 +83,9 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: const BoxDecoration(
-        color: RinariColors.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: RinariColors.surfaceOf(context),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       padding: EdgeInsets.only(
         top: 16,
@@ -103,7 +103,7 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
                 width: 36,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: RinariColors.border,
+                  color: RinariColors.borderOf(context),
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -113,9 +113,9 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Pencatatan Manual', style: RinariTypography.titleLarge),
+                Text('Pencatatan Manual', style: RinariTypography.titleLargeOf(context)),
                 IconButton(
-                  icon: const Icon(Icons.close, size: 20, color: RinariColors.textSecondary),
+                  icon: Icon(Icons.close, size: 20, color: RinariColors.textSecondaryOf(context)),
                   onPressed: () => Navigator.pop(context),
                 ),
               ],
@@ -163,9 +163,9 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
                   value: cat.id,
                   child: Row(
                     children: [
-                      Icon(cat.icon, size: 16, color: RinariColors.textSecondary),
+                      Icon(cat.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
                       const SizedBox(width: 8),
-                      Text(cat.name, style: RinariTypography.bodyMedium),
+                      Text(cat.name, style: RinariTypography.bodyMediumOf(context)),
                     ],
                   ),
                 );
@@ -184,9 +184,9 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
                   value: w.id,
                   child: Row(
                     children: [
-                      Icon(w.icon, size: 16, color: RinariColors.textSecondary),
+                      Icon(w.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
                       const SizedBox(width: 8),
-                      Text(w.name, style: RinariTypography.bodyMedium),
+                      Text(w.name, style: RinariTypography.bodyMediumOf(context)),
                     ],
                   ),
                 );
@@ -212,6 +212,10 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
 
   Widget _buildTypeTab(String label, TransactionType type) {
     final isSelected = _selectedType == type;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final activeBg = isDark ? RinariColors.emerald : RinariColors.brandPrimary;
+    final activeText = isDark ? RinariColors.darkBackground : RinariColors.textInverse;
+
     return Expanded(
       child: InkWell(
         onTap: () {
@@ -228,14 +232,14 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
-            color: isSelected ? RinariColors.brandPrimary : RinariColors.surfaceVariant,
+            color: isSelected ? activeBg : RinariColors.surfaceVariantOf(context),
             borderRadius: BorderRadius.circular(8),
           ),
           child: Center(
             child: Text(
               label,
               style: RinariTypography.labelSmall.copyWith(
-                color: isSelected ? RinariColors.textInverse : RinariColors.textPrimary,
+                color: isSelected ? activeText : RinariColors.textPrimaryOf(context),
                 fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
               ),
             ),

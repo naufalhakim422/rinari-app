@@ -27,12 +27,12 @@ class RinariBalanceCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: RinariColors.surface,
+        color: RinariColors.surfaceOf(context),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: RinariColors.border, width: 1.0),
+        border: Border.all(color: RinariColors.borderOf(context), width: 1.0),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF1E1E24).withOpacity(0.03),
+            color: RinariColors.cardShadowOf(context),
             blurRadius: 10,
             offset: const Offset(0, 3),
           ),
@@ -50,7 +50,7 @@ class RinariBalanceCard extends StatelessWidget {
                   'TOTAL SALDO AKTIF',
                   style: RinariTypography.labelSmall.copyWith(
                     letterSpacing: 0.8,
-                    color: RinariColors.textSecondary,
+                    color: RinariColors.textSecondaryOf(context),
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -68,13 +68,13 @@ class RinariBalanceCard extends StatelessWidget {
                       Icon(
                         isMasked ? Icons.visibility_off_outlined : Icons.visibility_outlined,
                         size: 16,
-                        color: RinariColors.textSecondary,
+                        color: RinariColors.textSecondaryOf(context),
                       ),
                       const SizedBox(width: 4),
                       Text(
                         isMasked ? 'Tampilkan' : 'Sembunyikan',
                         style: RinariTypography.labelSmall.copyWith(
-                          color: RinariColors.textSecondary,
+                          color: RinariColors.textSecondaryOf(context),
                           fontWeight: FontWeight.w500,
                         ),
                       ),
@@ -93,14 +93,14 @@ class RinariBalanceCard extends StatelessWidget {
             child: Text(
               isMasked ? 'Rp •••••••••' : CurrencyFormatter.format(totalBalance),
               style: RinariTypography.display.copyWith(
-                color: RinariColors.textPrimary,
+                color: RinariColors.textPrimaryOf(context),
                 fontWeight: FontWeight.w700,
               ),
             ),
           ),
           const SizedBox(height: 18),
 
-          const Divider(height: 1, color: RinariColors.divider),
+          Divider(height: 1, color: RinariColors.dividerOf(context)),
           const SizedBox(height: 14),
 
           // Monthly In & Out Row
@@ -144,7 +144,7 @@ class RinariBalanceCard extends StatelessWidget {
               Container(
                 height: 32,
                 width: 1,
-                color: RinariColors.divider,
+                color: RinariColors.dividerOf(context),
                 margin: const EdgeInsets.symmetric(horizontal: 12),
               ),
 

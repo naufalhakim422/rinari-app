@@ -79,30 +79,37 @@ class WalletsScreen extends StatelessWidget {
                     onPressed: () => _openAddWallet(context),
                     icon: const Icon(Icons.add, size: 16),
                     label: const Text('Tambah'),
-                    style: TextButton.styleFrom(foregroundColor: RinariColors.brandPrimary),
+                    style: TextButton.styleFrom(
+                      foregroundColor: Theme.of(context).brightness == Brightness.dark
+                          ? RinariColors.emerald
+                          : RinariColors.brandPrimary,
+                    ),
                   ),
                 ],
               ),
               const SizedBox(height: 8),
 
               ...active.map((wallet) {
+                final isDark = Theme.of(context).brightness == Brightness.dark;
+                final brandAccentColor = isDark ? RinariColors.emerald : RinariColors.brandPrimary;
+
                 return Container(
                   margin: const EdgeInsets.only(bottom: 10),
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: RinariColors.surface,
+                    color: RinariColors.surfaceOf(context),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: RinariColors.border, width: 1.0),
+                    border: Border.all(color: RinariColors.borderOf(context), width: 1.0),
                   ),
                   child: Row(
                     children: [
                       Container(
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: RinariColors.surfaceVariant,
+                          color: RinariColors.surfaceVariantOf(context),
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        child: Icon(wallet.icon, color: RinariColors.brandPrimary, size: 22),
+                        child: Icon(wallet.icon, color: brandAccentColor, size: 22),
                       ),
                       const SizedBox(width: 14),
                       Expanded(
@@ -111,13 +118,13 @@ class WalletsScreen extends StatelessWidget {
                           children: [
                             Text(
                               wallet.name,
-                              style: RinariTypography.titleMedium.copyWith(fontSize: 15),
+                              style: RinariTypography.titleMediumOf(context).copyWith(fontSize: 15),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
                             Text(
                               wallet.typeLabel,
-                              style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                              style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),

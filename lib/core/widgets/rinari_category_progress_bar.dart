@@ -27,21 +27,19 @@ class RinariCategoryProgressBar extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(category.icon, size: 16, color: RinariColors.textSecondary),
+              Icon(category.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   category.name,
-                  style: RinariTypography.bodyMedium.copyWith(
+                  style: RinariTypography.bodyMediumOf(context).copyWith(
                     fontWeight: FontWeight.w500,
-                    color: RinariColors.textPrimary,
                   ),
                 ),
               ),
               Text(
                 '$percentInt%',
-                style: RinariTypography.labelSmall.copyWith(
-                  color: RinariColors.textSecondary,
+                style: RinariTypography.labelSmallOf(context).copyWith(
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -51,6 +49,7 @@ class RinariCategoryProgressBar extends StatelessWidget {
                 style: RinariTypography.financialAmount.copyWith(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
+                  color: RinariColors.textPrimaryOf(context),
                 ),
               ),
             ],
@@ -61,8 +60,12 @@ class RinariCategoryProgressBar extends StatelessWidget {
             child: LinearProgressIndicator(
               value: percentage.clamp(0.0, 1.0),
               minHeight: 6,
-              backgroundColor: RinariColors.surfaceVariant,
-              valueColor: const AlwaysStoppedAnimation<Color>(RinariColors.brandPrimary),
+              backgroundColor: RinariColors.surfaceVariantOf(context),
+              valueColor: AlwaysStoppedAnimation<Color>(
+                Theme.of(context).brightness == Brightness.dark
+                    ? RinariColors.emerald
+                    : RinariColors.brandPrimary,
+              ),
             ),
           ),
         ],

@@ -16,7 +16,7 @@ class JournalManagementScreen extends StatelessWidget {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: RinariColors.surface,
+        backgroundColor: RinariColors.surfaceOf(context),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Buat Jurnal Konteks Baru', style: RinariTypography.titleMedium),
         content: Column(
@@ -42,7 +42,7 @@ class JournalManagementScreen extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal', style: TextStyle(color: RinariColors.textSecondary)),
+            child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
           ),
           ElevatedButton(
             onPressed: () {
@@ -112,10 +112,18 @@ class JournalManagementScreen extends StatelessWidget {
                     margin: const EdgeInsets.only(bottom: 10),
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: isActive ? RinariColors.brandPrimaryLight : RinariColors.surface,
+                      color: isActive
+                          ? (Theme.of(context).brightness == Brightness.dark
+                              ? RinariColors.emerald.withOpacity(0.15)
+                              : RinariColors.brandPrimaryLight)
+                          : RinariColors.surfaceOf(context),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                        color: isActive ? RinariColors.brandPrimary : RinariColors.border,
+                        color: isActive
+                            ? (Theme.of(context).brightness == Brightness.dark
+                                ? RinariColors.emerald
+                                : RinariColors.brandPrimary)
+                            : RinariColors.borderOf(context),
                         width: isActive ? 1.5 : 1.0,
                       ),
                     ),
@@ -123,7 +131,11 @@ class JournalManagementScreen extends StatelessWidget {
                       children: [
                         Icon(
                           journal.icon,
-                          color: isActive ? RinariColors.brandPrimary : RinariColors.textSecondary,
+                          color: isActive
+                              ? (Theme.of(context).brightness == Brightness.dark
+                                  ? RinariColors.emerald
+                                  : RinariColors.brandPrimary)
+                              : RinariColors.textSecondaryOf(context),
                           size: 24,
                         ),
                         const SizedBox(width: 14),
@@ -135,7 +147,7 @@ class JournalManagementScreen extends StatelessWidget {
                                 children: [
                                   Text(
                                     journal.name,
-                                    style: RinariTypography.titleMedium.copyWith(
+                                    style: RinariTypography.titleMediumOf(context).copyWith(
                                       fontSize: 15,
                                       fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
                                     ),
@@ -145,13 +157,17 @@ class JournalManagementScreen extends StatelessWidget {
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                       decoration: BoxDecoration(
-                                        color: RinariColors.brandPrimary,
+                                        color: Theme.of(context).brightness == Brightness.dark
+                                            ? RinariColors.emerald
+                                            : RinariColors.brandPrimary,
                                         borderRadius: BorderRadius.circular(4),
                                       ),
-                                      child: const Text(
+                                      child: Text(
                                         'AKTIF',
                                         style: TextStyle(
-                                          color: Colors.white,
+                                          color: Theme.of(context).brightness == Brightness.dark
+                                              ? RinariColors.darkBackground
+                                              : Colors.white,
                                           fontSize: 9,
                                           fontWeight: FontWeight.w700,
                                         ),
@@ -163,7 +179,7 @@ class JournalManagementScreen extends StatelessWidget {
                               const SizedBox(height: 2),
                               Text(
                                 journal.description,
-                                style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                                style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
                               ),
                             ],
                           ),
@@ -171,7 +187,9 @@ class JournalManagementScreen extends StatelessWidget {
                         Radio<String>(
                           value: journal.id,
                           groupValue: state.activeJournalId,
-                          activeColor: RinariColors.brandPrimary,
+                          activeColor: Theme.of(context).brightness == Brightness.dark
+                              ? RinariColors.emerald
+                              : RinariColors.brandPrimary,
                           onChanged: (val) {
                             if (val != null) state.setActiveJournal(val);
                           },
