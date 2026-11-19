@@ -1,8 +1,14 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
+import '../../core/widgets/rinari_avatar.dart';
 import 'reminder_setting_sheet.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -125,7 +131,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _showEditProfileDialog() {
     final nameCtrl = TextEditingController(text: widget.state.userName);
     String selectedAvatar = widget.state.userAvatar;
-    final avatarOptions = ['👤', '💼', '☕', '🌟', '🎯', '🚀', '💡', '🌱'];
+    String? selectedPhotoPath = widget.state.userPhotoPath;
 
     showDialog(
       context: context,
@@ -137,40 +143,123 @@ class _SettingsScreenState extends State<SettingsScreen> {
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
+                // 1. Current Avatar / Photo Preview
+                Center(
+                  child: RinariAvatar(
+                    radius: 38,
+                    avatarId: selectedAvatar,
+                    photoPath: selectedPhotoPath,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                // 2. Action buttons for Personal Photo
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        try {
+                          final picker = ImagePicker();
+                          final picked = await picker.pickImage(
+                            source: ImageSource.gallery,
+                            maxWidth: 512,
+                            maxHeight: 512,
+                            imageQuality: 85,
+                          );
+                          if (picked != null) {
+                            final appDir = await getApplicationDocumentsDirectory();
+                            final fileName = 'rinari_profile_${DateTime.now().millisecondsSinceEpoch}.jpg';
+                            final savedFile = await File(picked.path).copy('${appDir.path}/$fileName');
+                            setDialogState(() {
+                              selectedPhotoPath = savedFile.path;
+                            });
+                          }
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Gagal memilih foto: format tidak didukung atau dibatalkan.'),
+                                backgroundColor: RinariColors.expense,
+                              ),
+                            );
+                          }
+                        }
+                      },
+                      icon: const Icon(Icons.photo_library_outlined, size: 16),
+                      label: Text(selectedPhotoPath != null ? 'Ganti Foto' : 'Pilih Foto Galeri'),
+                    ),
+                    if (selectedPhotoPath != null) ...[
+                      const SizedBox(width: 8),
+                      IconButton(
+                        onPressed: () {
+                          setDialogState(() {
+                            selectedPhotoPath = null;
+                          });
+                        },
+                        icon: const Icon(Icons.delete_outline, color: RinariColors.expense, size: 20),
+                        tooltip: 'Hapus Foto Pribadi',
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 16),
                 TextField(
                   controller: nameCtrl,
                   decoration: const InputDecoration(
                     labelText: 'Nama Pengguna',
-                    hintText: 'Masukkan nama panggilan',
+                    hintText: 'Masukkan nama Anda',
                   ),
                 ),
                 const SizedBox(height: 16),
-                Text('Pilih Ikon Avatar', style: RinariTypography.labelSmallOf(context)),
-                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Pilihan Avatar Ilustratif RINARI', style: RinariTypography.labelSmallOf(context)),
+                ),
+                const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  children: avatarOptions.map((av) {
-                    final isSel = av == selectedAvatar;
+                  children: RinariAvatarPreset.all.map((preset) {
+                    final isSel = selectedPhotoPath == null && preset.id == selectedAvatar;
                     return InkWell(
-                      onTap: () => setDialogState(() => selectedAvatar = av),
-                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => setDialogState(() {
+                        selectedAvatar = preset.id;
+                        selectedPhotoPath = null;
+                      }),
+                      borderRadius: BorderRadius.circular(10),
                       child: Container(
-                        padding: const EdgeInsets.all(8),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         decoration: BoxDecoration(
                           color: isSel
                               ? (Theme.of(context).brightness == Brightness.dark
-                                  ? RinariColors.emerald.withOpacity(0.3)
+                                  ? RinariColors.emerald.withValues(alpha: 0.25)
                                   : RinariColors.brandPrimaryLight)
                               : RinariColors.surfaceVariantOf(context),
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(10),
                           border: Border.all(
                             color: isSel ? RinariColors.emerald : RinariColors.borderOf(context),
+                            width: isSel ? 1.5 : 1,
                           ),
                         ),
-                        child: Text(av, style: const TextStyle(fontSize: 22)),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(preset.icon, size: 18, color: isSel ? RinariColors.emerald : RinariColors.textSecondaryOf(context)),
+                            const SizedBox(width: 6),
+                            Text(
+                              preset.label,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                                color: isSel
+                                    ? RinariColors.emerald
+                                    : RinariColors.textPrimaryOf(context),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     );
                   }).toList(),
@@ -185,7 +274,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             ElevatedButton(
               onPressed: () {
-                widget.state.updateProfile(name: nameCtrl.text, avatar: selectedAvatar);
+                widget.state.updateProfile(
+                  name: nameCtrl.text,
+                  avatar: selectedAvatar,
+                  photoPath: selectedPhotoPath,
+                );
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
@@ -203,8 +296,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showExportDialog() {
-    final csvData = widget.state.exportTransactionsAsCsv();
     final count = widget.state.transactions.length;
+    final isEmpty = count == 0;
 
     showDialog(
       context: context,
@@ -223,7 +316,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '$count catatan transaksi siap diekspor dalam format file CSV standar (RFC 4180).',
+              isEmpty
+                  ? 'Belum ada catatan transaksi untuk diekspor ke file CSV.'
+                  : '$count catatan transaksi siap diekspor dalam format file CSV standar (RFC 4180).',
               style: RinariTypography.bodyMediumOf(context),
             ),
             const SizedBox(height: 12),
@@ -243,25 +338,70 @@ class _SettingsScreenState extends State<SettingsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
+            child: Text('Tutup', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
           ),
-          ElevatedButton.icon(
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: csvData));
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Berhasil: $count baris CSV telah disalin ke Clipboard!'),
-                  backgroundColor: Theme.of(context).brightness == Brightness.dark
-                      ? RinariColors.emerald
-                      : RinariColors.brandPrimary,
-                  duration: const Duration(seconds: 3),
-                ),
-              );
-            },
-            icon: const Icon(Icons.copy, size: 16),
-            label: const Text('Salin CSV ke Clipboard'),
-          ),
+          if (!isEmpty) ...[
+            OutlinedButton.icon(
+              onPressed: () {
+                final csvData = widget.state.exportTransactionsAsCsv();
+                Clipboard.setData(ClipboardData(text: csvData));
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Berhasil: $count baris CSV telah disalin ke Clipboard!'),
+                    backgroundColor: Theme.of(context).brightness == Brightness.dark
+                        ? RinariColors.emerald
+                        : RinariColors.brandPrimary,
+                    duration: const Duration(seconds: 3),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.copy, size: 16),
+              label: const Text('Salin'),
+            ),
+            ElevatedButton.icon(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                try {
+                  final dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+                  final fileName = 'rinari_transactions_$dateStr.csv';
+                  final csvData = widget.state.exportTransactionsAsCsv();
+
+                  final tempDir = await getTemporaryDirectory();
+                  final file = File('${tempDir.path}/$fileName');
+                  await file.writeAsString(csvData, flush: true);
+
+                  await Share.shareXFiles(
+                    [XFile(file.path, mimeType: 'text/csv', name: fileName)],
+                    subject: 'Ekspor Data Transaksi RINARI',
+                    text: 'Berikut berkas CSV ekspor catatan transaksi RINARI Anda ($fileName).',
+                  );
+
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('File $fileName siap disimpan atau dibagikan.'),
+                        backgroundColor: RinariColors.emerald,
+                        duration: const Duration(seconds: 3),
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Gagal mengekspor file CSV: ${e.toString()}'),
+                        backgroundColor: RinariColors.expense,
+                        duration: const Duration(seconds: 3),
+                      ),
+                    );
+                  }
+                }
+              },
+              icon: const Icon(Icons.share_outlined, size: 16),
+              label: const Text('Simpan / Bagikan CSV'),
+            ),
+          ],
         ],
       ),
     );
@@ -604,7 +744,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _buildSectionHeader('AKUN & KEAMANAN'),
               _buildSettingTile(
                 title: 'Informasi Profil',
-                subtitle: '${widget.state.userName} (${widget.state.userAvatar})',
+                subtitle: widget.state.hasCustomPhoto
+                    ? '${widget.state.userName} (Foto Pribadi)'
+                    : '${widget.state.userName} (${RinariAvatarPreset.getById(widget.state.userAvatar).label})',
                 icon: Icons.person_outline,
                 onTap: _showEditProfileDialog,
               ),

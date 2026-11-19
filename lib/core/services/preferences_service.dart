@@ -8,6 +8,7 @@ class PreferencesService {
   static const String _keyLanguage = 'rinari_pref_language';
   static const String _keyUserName = 'rinari_pref_user_name';
   static const String _keyUserAvatar = 'rinari_pref_user_avatar';
+  static const String _keyUserPhotoPath = 'rinari_pref_user_photo_path';
   static const String _keyReminderEnabled = 'rinari_pref_reminder_enabled';
   static const String _keyReminderHour = 'rinari_pref_reminder_hour';
   static const String _keyReminderMinute = 'rinari_pref_reminder_minute';
@@ -76,11 +77,23 @@ class PreferencesService {
   }
 
   String getUserAvatar() {
-    return _prefs?.getString(_keyUserAvatar) ?? '👤';
+    return _prefs?.getString(_keyUserAvatar) ?? 'rinari_monogram';
   }
 
   Future<void> setUserAvatar(String avatar) async {
     await _prefs?.setString(_keyUserAvatar, avatar);
+  }
+
+  String? getUserPhotoPath() {
+    return _prefs?.getString(_keyUserPhotoPath);
+  }
+
+  Future<void> setUserPhotoPath(String? path) async {
+    if (path == null) {
+      await _prefs?.remove(_keyUserPhotoPath);
+    } else {
+      await _prefs?.setString(_keyUserPhotoPath, path);
+    }
   }
 
   // --- REMINDER ---

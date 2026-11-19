@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/category_item.dart';
@@ -50,7 +51,8 @@ class RinariState extends ChangeNotifier {
 
   // Profil Pengguna (Persisten)
   String _userName = 'Pengguna RINARI';
-  String _userAvatar = '👤';
+  String _userAvatar = 'rinari_monogram';
+  String? _userPhotoPath;
   final bool _isPersonalMode = true;
 
   // Pengingat Jurnal Harian (Persisten)
@@ -83,6 +85,7 @@ class RinariState extends ChangeNotifier {
     _language = _prefs.getLanguage();
     _userName = _prefs.getUserName();
     _userAvatar = _prefs.getUserAvatar();
+    _userPhotoPath = _prefs.getUserPhotoPath();
     _isReminderEnabled = _prefs.isReminderEnabled();
     _reminderTime = _prefs.getReminderTime();
     _reminderDays = _prefs.getReminderDays();
@@ -112,6 +115,8 @@ class RinariState extends ChangeNotifier {
   String get language => _language;
   String get userName => _userName;
   String get userAvatar => _userAvatar;
+  String? get userPhotoPath => _userPhotoPath;
+  bool get hasCustomPhoto => _userPhotoPath != null && _userPhotoPath!.isNotEmpty;
   bool get isPersonalMode => _isPersonalMode;
   bool get isReminderEnabled => _isReminderEnabled;
   TimeOfDay get reminderTime => _reminderTime;
@@ -297,11 +302,37 @@ class RinariState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateProfile({required String name, required String avatar}) {
+  void updateProfile({
+    required String name,
+    required String avatar,
+    String? photoPath,
+  }) {
     _userName = name.trim().isEmpty ? 'Pengguna RINARI' : name.trim();
     _userAvatar = avatar;
+    _userPhotoPath = photoPath;
     _prefs.setUserName(_userName);
     _prefs.setUserAvatar(_userAvatar);
+    _prefs.setUserPhotoPath(_userPhotoPath);
+    notifyListeners();
+  }
+
+  Future<void> setCustomPhoto(String path) async {
+    _userPhotoPath = path;
+    await _prefs.setUserPhotoPath(path);
+    notifyListeners();
+  }
+
+  Future<void> removeCustomPhoto() async {
+    if (_userPhotoPath != null) {
+      try {
+        final f = File(_userPhotoPath!);
+        if (f.existsSync()) {
+          await f.delete();
+        }
+      } catch (_) {}
+    }
+    _userPhotoPath = null;
+    await _prefs.setUserPhotoPath(null);
     notifyListeners();
   }
 
@@ -427,7 +458,16 @@ class RinariState extends ChangeNotifier {
     _currency = 'IDR (Rp)';
     _language = 'Bahasa Indonesia';
     _userName = 'Pengguna RINARI';
-    _userAvatar = '👤';
+    _userAvatar = 'rinari_monogram';
+    if (_userPhotoPath != null) {
+      try {
+        final f = File(_userPhotoPath!);
+        if (f.existsSync()) {
+          f.deleteSync();
+        }
+      } catch (_) {}
+    }
+    _userPhotoPath = null;
     _isReminderEnabled = true;
     _reminderTime = const TimeOfDay(hour: 20, minute: 0);
     _reminderDays = {

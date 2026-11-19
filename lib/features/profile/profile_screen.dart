@@ -1,8 +1,12 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import '../../core/models/rinari_tier.dart';
 import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
+import '../../core/widgets/rinari_avatar.dart';
 import '../journals/journal_management_screen.dart';
 import '../wallets/wallets_screen.dart';
 import 'settings_screen.dart';
@@ -15,7 +19,7 @@ class ProfileScreen extends StatelessWidget {
   void _showEditProfileDialog(BuildContext context) {
     final nameCtrl = TextEditingController(text: state.userName);
     String selectedAvatar = state.userAvatar;
-    final avatarOptions = ['👤', '💼', '☕', '🌟', '🎯', '🚀', '💡', '🌱'];
+    String? selectedPhotoPath = state.userPhotoPath;
 
     showDialog(
       context: context,
@@ -27,8 +31,68 @@ class ProfileScreen extends StatelessWidget {
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
+                // 1. Current Avatar / Photo Preview
+                Center(
+                  child: RinariAvatar(
+                    radius: 38,
+                    avatarId: selectedAvatar,
+                    photoPath: selectedPhotoPath,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                // 2. Action buttons for Personal Photo
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        try {
+                          final picker = ImagePicker();
+                          final picked = await picker.pickImage(
+                            source: ImageSource.gallery,
+                            maxWidth: 512,
+                            maxHeight: 512,
+                            imageQuality: 85,
+                          );
+                          if (picked != null) {
+                            final appDir = await getApplicationDocumentsDirectory();
+                            final fileName = 'rinari_profile_${DateTime.now().millisecondsSinceEpoch}.jpg';
+                            final savedFile = await File(picked.path).copy('${appDir.path}/$fileName');
+                            setDialogState(() {
+                              selectedPhotoPath = savedFile.path;
+                            });
+                          }
+                        } catch (e) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Gagal memilih foto: format tidak didukung atau dibatalkan.'),
+                                backgroundColor: RinariColors.expense,
+                              ),
+                            );
+                          }
+                        }
+                      },
+                      icon: const Icon(Icons.photo_library_outlined, size: 16),
+                      label: Text(selectedPhotoPath != null ? 'Ganti Foto' : 'Pilih Foto Galeri'),
+                    ),
+                    if (selectedPhotoPath != null) ...[
+                      const SizedBox(width: 8),
+                      IconButton(
+                        onPressed: () {
+                          setDialogState(() {
+                            selectedPhotoPath = null;
+                          });
+                        },
+                        icon: const Icon(Icons.delete_outline, color: RinariColors.expense, size: 20),
+                        tooltip: 'Hapus Foto Pribadi',
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 16),
                 TextField(
                   controller: nameCtrl,
                   decoration: const InputDecoration(
@@ -37,30 +101,53 @@ class ProfileScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 16),
-                Text('Pilih Ikon Avatar', style: RinariTypography.labelSmallOf(context)),
-                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Pilihan Avatar Ilustratif RINARI', style: RinariTypography.labelSmallOf(context)),
+                ),
+                const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  children: avatarOptions.map((av) {
-                    final isSel = av == selectedAvatar;
+                  children: RinariAvatarPreset.all.map((preset) {
+                    final isSel = selectedPhotoPath == null && preset.id == selectedAvatar;
                     return InkWell(
-                      onTap: () => setDialogState(() => selectedAvatar = av),
-                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => setDialogState(() {
+                        selectedAvatar = preset.id;
+                        selectedPhotoPath = null;
+                      }),
+                      borderRadius: BorderRadius.circular(10),
                       child: Container(
-                        padding: const EdgeInsets.all(8),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         decoration: BoxDecoration(
                           color: isSel
                               ? (Theme.of(context).brightness == Brightness.dark
-                                  ? RinariColors.emerald.withOpacity(0.3)
+                                  ? RinariColors.emerald.withValues(alpha: 0.25)
                                   : RinariColors.brandPrimaryLight)
                               : RinariColors.surfaceVariantOf(context),
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(10),
                           border: Border.all(
                             color: isSel ? RinariColors.emerald : RinariColors.borderOf(context),
+                            width: isSel ? 1.5 : 1,
                           ),
                         ),
-                        child: Text(av, style: const TextStyle(fontSize: 22)),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(preset.icon, size: 18, color: isSel ? RinariColors.emerald : RinariColors.textSecondaryOf(context)),
+                            const SizedBox(width: 6),
+                            Text(
+                              preset.label,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                                color: isSel
+                                    ? RinariColors.emerald
+                                    : RinariColors.textPrimaryOf(context),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     );
                   }).toList(),
@@ -75,7 +162,11 @@ class ProfileScreen extends StatelessWidget {
             ),
             ElevatedButton(
               onPressed: () {
-                state.updateProfile(name: nameCtrl.text, avatar: selectedAvatar);
+                state.updateProfile(
+                  name: nameCtrl.text,
+                  avatar: selectedAvatar,
+                  photoPath: selectedPhotoPath,
+                );
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
@@ -199,15 +290,10 @@ class ProfileScreen extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    CircleAvatar(
+                    RinariAvatar(
                       radius: 26,
-                      backgroundColor: isDark
-                          ? RinariColors.emerald.withOpacity(0.2)
-                          : RinariColors.brandPrimaryLight,
-                      child: Text(
-                        state.userAvatar,
-                        style: const TextStyle(fontSize: 24),
-                      ),
+                      avatarId: state.userAvatar,
+                      photoPath: state.userPhotoPath,
                     ),
                     const SizedBox(width: 14),
                     Expanded(
