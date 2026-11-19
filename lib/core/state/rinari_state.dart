@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../models/category_item.dart';
 import '../models/journal_context.dart';
+import '../models/rinari_tier.dart';
 import '../models/transaction_item.dart';
 import '../models/wallet.dart';
+import '../services/preferences_service.dart';
 
 enum SyncStatus {
   online('Tersinkronisasi', Icons.cloud_done_outlined, Color(0xFF2E6F40)),
@@ -19,12 +22,14 @@ enum SyncStatus {
 }
 
 class RinariState extends ChangeNotifier {
+  final PreferencesService _prefs;
+
   // Data Koleksi
   List<TransactionItem> _transactions = [];
   List<Wallet> _wallets = [];
   List<JournalContext> _journals = [];
 
-  // Konfigurasi & Preferensi
+  // Konfigurasi & Preferensi Dasar
   String _activeJournalId = 'personal';
   String _defaultWalletId = 'wallet_cash';
   bool _isBalanceMasked = false;
@@ -37,12 +42,56 @@ class RinariState extends ChangeNotifier {
   String? _selectedWalletFilter;
   String? _selectedJournalFilter;
 
-  RinariState() {
+  // Preferensi Personalisasi (Persisten)
+  ThemeMode _themeMode = ThemeMode.system;
+  String _dateFormat = 'dd/MM/yyyy';
+  String _currency = 'IDR (Rp)';
+  String _language = 'Bahasa Indonesia';
+
+  // Profil Pengguna (Persisten)
+  String _userName = 'Pengguna RINARI';
+  String _userAvatar = '👤';
+  final bool _isPersonalMode = true;
+
+  // Pengingat Jurnal Harian (Persisten)
+  bool _isReminderEnabled = true;
+  TimeOfDay _reminderTime = const TimeOfDay(hour: 20, minute: 0);
+  Map<String, bool> _reminderDays = {
+    'Sen': true,
+    'Sel': true,
+    'Rab': true,
+    'Kam': true,
+    'Jum': true,
+    'Sab': true,
+    'Min': true,
+  };
+
+  // Model Fondasi Free & Pro
+  final RinariTier _tier = RinariTier.free;
+
+  RinariState({PreferencesService? preferencesService})
+      : _prefs = preferencesService ?? PreferencesService() {
     _initializeMockData();
+    _initPreferences();
+  }
+
+  Future<void> _initPreferences() async {
+    await _prefs.init();
+    _themeMode = _prefs.getThemeMode();
+    _dateFormat = _prefs.getDateFormat();
+    _currency = _prefs.getCurrency();
+    _language = _prefs.getLanguage();
+    _userName = _prefs.getUserName();
+    _userAvatar = _prefs.getUserAvatar();
+    _isReminderEnabled = _prefs.isReminderEnabled();
+    _reminderTime = _prefs.getReminderTime();
+    _reminderDays = _prefs.getReminderDays();
+    notifyListeners();
   }
 
   // ================= GETTERS =================
 
+  List<TransactionItem> get transactions => List.unmodifiable(_transactions);
   List<Wallet> get wallets => List.unmodifiable(_wallets);
   List<Wallet> get activeWallets => _wallets.where((w) => !w.isArchived).toList();
   List<JournalContext> get journals => List.unmodifiable(_journals);
@@ -56,6 +105,18 @@ class RinariState extends ChangeNotifier {
   String? get selectedCategoryFilter => _selectedCategoryFilter;
   String? get selectedWalletFilter => _selectedWalletFilter;
   String? get selectedJournalFilter => _selectedJournalFilter;
+
+  ThemeMode get themeMode => _themeMode;
+  String get dateFormat => _dateFormat;
+  String get currency => _currency;
+  String get language => _language;
+  String get userName => _userName;
+  String get userAvatar => _userAvatar;
+  bool get isPersonalMode => _isPersonalMode;
+  bool get isReminderEnabled => _isReminderEnabled;
+  TimeOfDay get reminderTime => _reminderTime;
+  Map<String, bool> get reminderDays => Map.unmodifiable(_reminderDays);
+  RinariTier get tier => _tier;
 
   /// Total saldo riil seluruh dompet aktif
   double get totalBalance {
@@ -101,26 +162,21 @@ class RinariState extends ChangeNotifier {
   /// Transaksi terfilter untuk halaman Journal
   List<TransactionItem> get filteredTransactions {
     return _transactions.where((t) {
-      // 1. Filter Pencarian Teks
       if (_searchQuery.isNotEmpty) {
         final query = _searchQuery.toLowerCase();
         final matchDesc = t.description.toLowerCase().contains(query);
         final matchAmount = t.amount.toString().contains(query);
         if (!matchDesc && !matchAmount) return false;
       }
-      // 2. Filter Tipe Transaksi
       if (_selectedTypeFilter != null) {
         if (t.type != _selectedTypeFilter) return false;
       }
-      // 3. Filter Kategori
       if (_selectedCategoryFilter != null) {
         if (t.categoryId != _selectedCategoryFilter) return false;
       }
-      // 4. Filter Dompet
       if (_selectedWalletFilter != null) {
         if (t.walletId != _selectedWalletFilter) return false;
       }
-      // 5. Filter Jurnal
       if (_selectedJournalFilter != null) {
         if (t.journalId != _selectedJournalFilter) return false;
       }
@@ -217,6 +273,52 @@ class RinariState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setThemeMode(ThemeMode mode) {
+    _themeMode = mode;
+    _prefs.setThemeMode(mode);
+    notifyListeners();
+  }
+
+  void setDateFormat(String format) {
+    _dateFormat = format;
+    _prefs.setDateFormat(format);
+    notifyListeners();
+  }
+
+  void setCurrency(String currency) {
+    _currency = currency;
+    _prefs.setCurrency(currency);
+    notifyListeners();
+  }
+
+  void setLanguage(String lang) {
+    _language = lang;
+    _prefs.setLanguage(lang);
+    notifyListeners();
+  }
+
+  void updateProfile({required String name, required String avatar}) {
+    _userName = name.trim().isEmpty ? 'Pengguna RINARI' : name.trim();
+    _userAvatar = avatar;
+    _prefs.setUserName(_userName);
+    _prefs.setUserAvatar(_userAvatar);
+    notifyListeners();
+  }
+
+  void updateReminderSettings({
+    required bool isEnabled,
+    required TimeOfDay time,
+    required Map<String, bool> days,
+  }) {
+    _isReminderEnabled = isEnabled;
+    _reminderTime = time;
+    _reminderDays = Map.from(days);
+    _prefs.setReminderEnabled(isEnabled);
+    _prefs.setReminderTime(time);
+    _prefs.setReminderDays(days);
+    notifyListeners();
+  }
+
   /// Tambah satu transaksi baru
   void addTransaction(TransactionItem item) {
     _transactions.insert(0, item);
@@ -238,9 +340,7 @@ class RinariState extends ChangeNotifier {
     final index = _transactions.indexWhere((t) => t.id == updated.id);
     if (index != -1) {
       final old = _transactions[index];
-      // Kembalikan dampak saldo transaksi lama
       _applyWalletImpact(old, isAddition: false);
-      // Terapkan data baru
       _transactions[index] = updated;
       _applyWalletImpact(updated, isAddition: true);
       notifyListeners();
@@ -294,6 +394,51 @@ class RinariState extends ChangeNotifier {
 
   void addJournal(JournalContext journal) {
     _journals.add(journal);
+    notifyListeners();
+  }
+
+  /// Ekspor seluruh data transaksi dalam format CSV standar (RFC 4180)
+  String exportTransactionsAsCsv() {
+    final buffer = StringBuffer();
+    buffer.writeln('ID,Tanggal,Waktu,Tipe,Deskripsi,Kategori,Nominal,Dompet,Jurnal,CatatanReflektif');
+
+    for (final tx in _transactions) {
+      final category = CategoryItem.getById(tx.categoryId).name;
+      final wallet = _wallets.firstWhere((w) => w.id == tx.walletId, orElse: () => _wallets.first).name;
+      final journal = _journals.firstWhere((j) => j.id == tx.journalId, orElse: () => _journals.first).name;
+      final dateStr = DateFormat('yyyy-MM-dd').format(tx.timestamp);
+      final timeStr = DateFormat('HH:mm:ss').format(tx.timestamp);
+      final typeStr = tx.isNote ? 'Catatan' : (tx.type == TransactionType.expense ? 'Pengeluaran' : 'Pemasukan');
+      final descEscaped = '"${tx.description.replaceAll('"', '""')}"';
+      final noteFlag = tx.isNote ? 'Ya' : 'Tidak';
+
+      buffer.writeln('${tx.id},$dateStr,$timeStr,$typeStr,$descEscaped,"$category",${tx.amount.toStringAsFixed(0)},"$wallet","$journal",$noteFlag');
+    }
+    return buffer.toString();
+  }
+
+  /// Hapus seluruh data dan pulihkan preferensi ke pengaturan awal
+  void resetAllData() {
+    _transactions.clear();
+    _initializeMockData();
+    _prefs.clearAll();
+    _themeMode = ThemeMode.system;
+    _dateFormat = 'dd/MM/yyyy';
+    _currency = 'IDR (Rp)';
+    _language = 'Bahasa Indonesia';
+    _userName = 'Pengguna RINARI';
+    _userAvatar = '👤';
+    _isReminderEnabled = true;
+    _reminderTime = const TimeOfDay(hour: 20, minute: 0);
+    _reminderDays = {
+      'Sen': true,
+      'Sel': true,
+      'Rab': true,
+      'Kam': true,
+      'Jum': true,
+      'Sab': true,
+      'Min': true,
+    };
     notifyListeners();
   }
 

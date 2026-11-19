@@ -37,8 +37,10 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _focusNode.requestFocus();
+    Future.delayed(const Duration(milliseconds: 150), () {
+      if (mounted) {
+        _focusNode.requestFocus();
+      }
     });
   }
 
@@ -184,13 +186,43 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
               TextField(
                 controller: _inputController,
                 focusNode: _focusNode,
-                maxLines: 3,
+                autofocus: true,
+                maxLines: 4,
                 minLines: 2,
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => _triggerParse(),
-                style: RinariTypography.bodyLarge.copyWith(fontSize: 16),
-                decoration: const InputDecoration(
-                  hintText: 'Ketik secepat bercerita...\n"Beli kopi 18k", "Warteg 25rb sama parkir 2rb"',
+                keyboardType: TextInputType.multiline,
+                textCapitalization: TextCapitalization.sentences,
+                textInputAction: TextInputAction.newline,
+                cursorColor: Theme.of(context).brightness == Brightness.dark
+                    ? RinariColors.emerald
+                    : RinariColors.brandPrimary,
+                style: RinariTypography.bodyLargeOf(context).copyWith(
+                  fontSize: 16,
+                  color: RinariColors.textPrimaryOf(context),
+                ),
+                decoration: InputDecoration(
+                  hintText: 'Ketik secepat bercerita...\nContoh: "Beli kopi 18k", "Warteg 25rb sama parkir 2rb"',
+                  hintStyle: RinariTypography.bodyMediumOf(context).copyWith(
+                    color: RinariColors.textSecondaryOf(context),
+                  ),
+                  filled: true,
+                  fillColor: RinariColors.surfaceVariantOf(context),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: RinariColors.borderOf(context)),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: RinariColors.borderOf(context)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? RinariColors.emerald
+                          : RinariColors.brandPrimary,
+                      width: 1.5,
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(height: 12),

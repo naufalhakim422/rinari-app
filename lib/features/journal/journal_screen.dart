@@ -250,7 +250,7 @@ class _JournalScreenState extends State<JournalScreen> {
         children: [
           Expanded(
             child: Text(
-              CurrencyFormatter.formatRelativeDay(date),
+              CurrencyFormatter.formatRelativeDay(date, pattern: widget.state.dateFormat),
               style: RinariTypography.titleMediumOf(context).copyWith(
                 fontWeight: FontWeight.w700,
                 fontSize: 15,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/models/rinari_tier.dart';
 import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
@@ -11,7 +12,87 @@ class ProfileScreen extends StatelessWidget {
 
   const ProfileScreen({super.key, required this.state});
 
-  void _showPremiumModal(BuildContext context) {
+  void _showEditProfileDialog(BuildContext context) {
+    final nameCtrl = TextEditingController(text: state.userName);
+    String selectedAvatar = state.userAvatar;
+    final avatarOptions = ['👤', '💼', '☕', '🌟', '🎯', '🚀', '💡', '🌱'];
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: RinariColors.surfaceOf(context),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Ubah Profil Pengguna', style: RinariTypography.titleMedium),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Nama Pengguna',
+                    hintText: 'Masukkan nama Anda',
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text('Pilih Ikon Avatar', style: RinariTypography.labelSmallOf(context)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: avatarOptions.map((av) {
+                    final isSel = av == selectedAvatar;
+                    return InkWell(
+                      onTap: () => setDialogState(() => selectedAvatar = av),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: isSel
+                              ? (Theme.of(context).brightness == Brightness.dark
+                                  ? RinariColors.emerald.withOpacity(0.3)
+                                  : RinariColors.brandPrimaryLight)
+                              : RinariColors.surfaceVariantOf(context),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: isSel ? RinariColors.emerald : RinariColors.borderOf(context),
+                          ),
+                        ),
+                        child: Text(av, style: const TextStyle(fontSize: 22)),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                state.updateProfile(name: nameCtrl.text, avatar: selectedAvatar);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Profil berhasil diperbarui'),
+                    backgroundColor: RinariColors.brandPrimary,
+                  ),
+                );
+              },
+              child: const Text('Simpan'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showTierRoadmapModal(BuildContext context) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -42,72 +123,51 @@ class ProfileScreen extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: RinariColors.brandAccent.withOpacity(0.15),
+                    color: RinariColors.emerald.withOpacity(0.15),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Icon(Icons.star, color: RinariColors.brandAccent, size: 20),
+                  child: const Icon(Icons.auto_awesome, color: RinariColors.emerald, size: 20),
                 ),
                 const SizedBox(width: 10),
-                Text('RINARI Premium', style: RinariTypography.titleLarge.copyWith(fontWeight: FontWeight.w700)),
+                Text('Rencana Masa Depan: RINARI Pro',
+                    style: RinariTypography.titleLargeOf(context).copyWith(fontWeight: FontWeight.w700)),
               ],
             ),
             const SizedBox(height: 8),
             Text(
-              'Bebas iklan, dompet dan jurnal tanpa batas, asisten wawasan AI, serta ekspor PDF resmi.',
-              style: RinariTypography.bodyMedium,
+              'RINARI berkomitmen menjaga seluruh fitur dasar gratis dan offline selamanya. Di masa mendatang, paket Pro opsional akan menghadirkan kapabilitas AI lanjutan:',
+              style: RinariTypography.bodyMediumOf(context),
             ),
             const SizedBox(height: 16),
-
-            _buildBenefitItem('100% Bebas Iklan selamanya'),
-            _buildBenefitItem('Dompet & Konteks Jurnal Tanpa Batas'),
-            _buildBenefitItem('Asisten Refleksi Finansial Berbasis AI'),
-            _buildBenefitItem('Ekspor Laporan PDF & Excel XLSX Siap Cetak'),
-            _buildBenefitItem('Multi-Currency & Konversi Valuta Asing'),
-            const SizedBox(height: 20),
-
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: RinariColors.surfaceVariantOf(context),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: RinariColors.borderOf(context)),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Paket Tahunan (Hemat 35%)', style: RinariTypography.labelSmall),
-                      Text('Rp 149.000 / tahun', style: RinariTypography.financialAmount.copyWith(fontSize: 16)),
-                    ],
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: RinariColors.brandPrimary,
-                      borderRadius: BorderRadius.circular(6),
+            ...TierFeature.upcomingProFeatures.map((feat) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.stars_outlined, color: RinariColors.emerald, size: 18),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(feat.title,
+                              style: RinariTypography.bodyMediumOf(context).copyWith(fontWeight: FontWeight.w700)),
+                          Text(feat.description,
+                              style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12)),
+                        ],
+                      ),
                     ),
-                    child: const Text('TERBAIK', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
-                  ),
-                ],
-              ),
-            ),
+                  ],
+                ),
+              );
+            }),
             const SizedBox(height: 16),
-
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Simulasi Prototype: Permintaan langganan diterima'),
-                      backgroundColor: RinariColors.brandPrimary,
-                    ),
-                  );
-                },
-                child: const Text('Coba 7 Hari Gratis'),
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Tutup'),
               ),
             ),
           ],
@@ -116,207 +176,315 @@ class ProfileScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildBenefitItem(String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        children: [
-          const Icon(Icons.check_circle_outline, color: RinariColors.income, size: 16),
-          const SizedBox(width: 8),
-          Expanded(child: Text(text, style: RinariTypography.bodyMedium)),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // User Profile Card
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: RinariColors.surfaceOf(context),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: RinariColors.borderOf(context)),
-            ),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 26,
-                  backgroundColor: RinariColors.brandPrimaryLight,
-                  child: const Text(
-                    'DP',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: RinariColors.brandPrimary,
+    return ListenableBuilder(
+      listenable: state,
+      builder: (context, _) {
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final primaryColor = isDark ? RinariColors.emerald : RinariColors.brandPrimary;
+
+        return SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // 1. User Profile Card
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: RinariColors.surfaceOf(context),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: RinariColors.borderOf(context)),
+                ),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 26,
+                      backgroundColor: isDark
+                          ? RinariColors.emerald.withOpacity(0.2)
+                          : RinariColors.brandPrimaryLight,
+                      child: Text(
+                        state.userAvatar,
+                        style: const TextStyle(fontSize: 24),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            state.userName,
+                            style: RinariTypography.titleMediumOf(context).copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 2),
+                          Row(
+                            children: [
+                              const Icon(Icons.shield_outlined, size: 13, color: RinariColors.emerald),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Personal Mode • Offline-First',
+                                style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 11),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined, size: 20),
+                      onPressed: () => _showEditProfileDialog(context),
+                      tooltip: 'Ubah Profil',
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // 2. Real Financial Activity Summary Grid
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildSummaryCard(
+                      context,
+                      title: 'Total Transaksi',
+                      value: '${state.transactions.length}',
+                      icon: Icons.receipt_long_outlined,
+                      iconColor: primaryColor,
                     ),
                   ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Dimas Pratama',
-                        style: RinariTypography.titleMedium.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Akun Tamu (Penyimpanan Lokal)',
-                        style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: RinariColors.surfaceVariant,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    'FREE TIER',
-                    style: RinariTypography.labelSmall.copyWith(fontSize: 10),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Upgrade to Premium Banner
-          InkWell(
-            onTap: () => _showPremiumModal(context),
-            borderRadius: BorderRadius.circular(16),
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: RinariColors.surfaceParchment,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: RinariColors.brandAccent.withOpacity(0.35)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.star, color: RinariColors.brandAccent, size: 28),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    child: _buildSummaryCard(
+                      context,
+                      title: 'Dompet Aktif',
+                      value: '${state.activeWallets.length}',
+                      icon: Icons.account_balance_wallet_outlined,
+                      iconColor: RinariColors.emerald,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _buildSummaryCard(
+                      context,
+                      title: 'Konteks Jurnal',
+                      value: '${state.journals.length}',
+                      icon: Icons.book_outlined,
+                      iconColor: isDark ? RinariColors.darkPrimaryInk : RinariColors.brandPrimary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              // 3. Paket Akun & Model Bisnis Card
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: RinariColors.surfaceOf(context),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: RinariColors.borderOf(context)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          'Tingkatkan ke RINARI Premium',
-                          style: RinariTypography.titleMedium.copyWith(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: RinariColors.brandAccent,
-                          ),
+                        Row(
+                          children: [
+                            const Icon(Icons.verified, color: RinariColors.emerald, size: 20),
+                            const SizedBox(width: 8),
+                            Text('Paket Akun RINARI', style: RinariTypography.titleMediumOf(context)),
+                          ],
                         ),
-                        Text(
-                          'Bebas iklan, analisis kebiasaan AI, & multi-jurnal.',
-                          style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: RinariColors.emerald.withOpacity(0.15),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: RinariColors.emerald.withOpacity(0.4)),
+                          ),
+                          child: Text(
+                            'FREE TIER AKTIF',
+                            style: RinariTypography.labelSmallOf(context).copyWith(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: RinariColors.emerald,
+                            ),
+                          ),
                         ),
                       ],
                     ),
-                  ),
-                  const Icon(Icons.arrow_forward_ios, size: 14, color: RinariColors.brandAccent),
-                ],
+                    const SizedBox(height: 8),
+                    Text(
+                      'Semua fitur esensial pencatatan, multi-dompet, refleksi jurnal, dan ekspor CSV dapat Anda nikmati tanpa batas dan tanpa biaya.',
+                      style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () => _showTierRoadmapModal(context),
+                      icon: const Icon(Icons.rocket_launch_outlined, size: 16),
+                      label: const Text('Lihat Rencana Fitur Pro (Masa Depan)'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(height: 20),
+
+              // 4. Pengaturan Cepat & Navigasi
+              Text(
+                'MANAJEMEN',
+                style: RinariTypography.labelSmall.copyWith(letterSpacing: 0.8),
+              ),
+              const SizedBox(height: 8),
+              _buildMenuTile(
+                context,
+                title: 'Manajemen Dompet',
+                subtitle: '${state.activeWallets.length} dompet tersimpan',
+                icon: Icons.account_balance_wallet_outlined,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => WalletsScreen(state: state),
+                    ),
+                  );
+                },
+              ),
+              _buildMenuTile(
+                context,
+                title: 'Konteks Jurnal',
+                subtitle: '${state.journals.length} konteks pembukuan aktif',
+                icon: Icons.auto_stories_outlined,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => JournalManagementScreen(state: state),
+                    ),
+                  );
+                },
+              ),
+              _buildMenuTile(
+                context,
+                title: 'Pengaturan Lengkap',
+                subtitle: 'Personalisasi tema, tanggal, pengingat, dan data',
+                icon: Icons.settings_outlined,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => SettingsScreen(state: state),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 24),
+
+              // 5. Informasi Versi
+              Center(
+                child: Column(
+                  children: [
+                    Text(
+                      'RINARI — Your Everyday Money Journal',
+                      style: RinariTypography.labelSmallOf(context).copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Versi 1.0.0+1 (Offline-First Edition)',
+                      style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSummaryCard(
+    BuildContext context, {
+    required String title,
+    required String value,
+    required IconData icon,
+    required Color iconColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+      decoration: BoxDecoration(
+        color: RinariColors.surfaceOf(context),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: RinariColors.borderOf(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: iconColor),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            style: RinariTypography.titleMediumOf(context).copyWith(
+              fontWeight: FontWeight.w800,
+              fontSize: 18,
             ),
           ),
-          const SizedBox(height: 24),
-
-          // Menu Sections
-          _buildMenuSectionTitle('STRUKTUR FINANSIAL'),
-          _buildMenuItem(
-            icon: Icons.account_balance_wallet_outlined,
-            title: 'Dompet & Sumber Dana',
-            subtitle: '${state.activeWallets.length} dompet aktif terdaftar',
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => WalletsScreen(state: state)),
-              );
-            },
+          const SizedBox(height: 2),
+          Text(
+            title,
+            style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 10),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
-          _buildMenuItem(
-            icon: Icons.menu_book_outlined,
-            title: 'Konteks Jurnal',
-            subtitle: 'Jurnal aktif: ${state.journals.firstWhere((j) => j.id == state.activeJournalId).name}',
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => JournalManagementScreen(state: state)),
-              );
-            },
-          ),
-          const SizedBox(height: 20),
-
-          _buildMenuSectionTitle('PREFERENSI APLIKASI'),
-          _buildMenuItem(
-            icon: Icons.tune_outlined,
-            title: 'Pengaturan & Personalisasi',
-            subtitle: 'Mata uang, bahasa, pengingat, dan ekspor',
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => SettingsScreen(state: state)),
-              );
-            },
-          ),
-          const SizedBox(height: 88),
         ],
       ),
     );
   }
 
-  Widget _buildMenuSectionTitle(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8, top: 4),
-      child: Text(title, style: RinariTypography.labelSmall.copyWith(letterSpacing: 0.8)),
-    );
-  }
-
-  Widget _buildMenuItem({
-    required IconData icon,
+  Widget _buildMenuTile(
+    BuildContext context, {
     required String title,
     required String subtitle,
+    required IconData icon,
     required VoidCallback onTap,
   }) {
-    return Builder(
-      builder: (context) {
-        final isDark = Theme.of(context).brightness == Brightness.dark;
-        final iconColor = isDark ? RinariColors.emerald : RinariColors.brandPrimary;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final iconColor = isDark ? RinariColors.emerald : RinariColors.brandPrimary;
 
-        return Container(
-          margin: const EdgeInsets.only(bottom: 8),
-          decoration: BoxDecoration(
-            color: RinariColors.surfaceOf(context),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: RinariColors.borderOf(context), width: 1.0),
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: ListTile(
-              leading: Icon(icon, color: iconColor, size: 22),
-              title: Text(
-                title,
-                style: RinariTypography.titleMediumOf(context).copyWith(fontSize: 14, fontWeight: FontWeight.w600),
-              ),
-              subtitle: Text(subtitle, style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12)),
-              trailing: const Icon(Icons.chevron_right, size: 18, color: RinariColors.textTertiary),
-              onTap: onTap,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: RinariColors.surfaceOf(context),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: RinariColors.borderOf(context), width: 1.0),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: ListTile(
+          leading: Icon(icon, color: iconColor, size: 20),
+          title: Text(
+            title,
+            style: RinariTypography.titleMediumOf(context).copyWith(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
             ),
           ),
-        );
-      },
+          subtitle: Text(
+            subtitle,
+            style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
+          ),
+          trailing: const Icon(Icons.chevron_right, size: 18, color: RinariColors.textTertiary),
+          onTap: onTap,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
     );
   }
 }

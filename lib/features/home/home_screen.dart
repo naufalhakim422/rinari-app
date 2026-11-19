@@ -50,15 +50,15 @@ class HomeScreen extends StatelessWidget {
               children: [
                 // Greeting & Date Header
                 Text(
-                  '${_getGreeting()}, Dimas',
-                  style: RinariTypography.titleLarge.copyWith(
+                  '${_getGreeting()}, ${state.userName}',
+                  style: RinariTypography.titleLargeOf(context).copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  CurrencyFormatter.formatDate(DateTime.now()),
-                  style: RinariTypography.bodyMedium,
+                  CurrencyFormatter.formatDate(DateTime.now(), pattern: state.dateFormat),
+                  style: RinariTypography.bodyMediumOf(context),
                 ),
                 const SizedBox(height: 16),
 

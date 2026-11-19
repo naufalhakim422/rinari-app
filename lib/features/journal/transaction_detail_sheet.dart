@@ -48,9 +48,24 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
   }
 
   void _saveChanges() {
-    final double amount = double.tryParse(_amountController.text.replaceAll('.', '')) ?? 0.0;
+    final desc = _descController.text.trim();
+    if (desc.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Deskripsi tidak boleh kosong'),
+          backgroundColor: RinariColors.expense,
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    final double amount = widget.item.isNote
+        ? 0.0
+        : (double.tryParse(_amountController.text.replaceAll('.', '').replaceAll(',', '')) ?? 0.0);
+
     final updated = widget.item.copyWith(
-      description: _descController.text.trim(),
+      description: desc,
       amount: amount,
       type: _selectedType,
       categoryId: _selectedCategoryId,
@@ -63,7 +78,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
 
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Perubahan transaksi berhasil disimpan'),
+        content: Text('Perubahan catatan berhasil disimpan'),
         backgroundColor: RinariColors.brandPrimary,
         duration: Duration(seconds: 2),
       ),
@@ -88,8 +103,8 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
           ),
           ElevatedButton(
             onPressed: () {
-              Navigator.pop(ctx); // tutup dialog
-              Navigator.pop(context); // tutup bottom sheet
+              Navigator.pop(ctx);
+              Navigator.pop(context);
               widget.state.deleteTransaction(widget.item.id);
 
               ScaffoldMessenger.of(context).showSnackBar(
@@ -101,7 +116,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
               );
             },
             style: ElevatedButton.styleFrom(backgroundColor: RinariColors.expense),
-            child: const Text('Hapus'),
+            child: const Text('Hapus Permanen'),
           ),
         ],
       ),
@@ -115,6 +130,8 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
       (w) => w.id == _selectedWalletId,
       orElse: () => widget.state.wallets.first,
     );
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Container(
       decoration: BoxDecoration(
@@ -145,33 +162,37 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
             ),
             const SizedBox(height: 16),
 
-            // Top Header: Title & Actions
+            // Top Header: Title & Close/Cancel
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  _isEditing ? 'Edit Catatan' : 'Detail Aktivitas',
-                  style: RinariTypography.titleLargeOf(context),
-                ),
                 Row(
                   children: [
-                    IconButton(
-                      icon: Icon(
-                        _isEditing ? Icons.close : Icons.edit_outlined,
-                        size: 20,
-                        color: RinariColors.textSecondaryOf(context),
-                      ),
-                      onPressed: () {
-                        setState(() {
-                          _isEditing = !_isEditing;
-                        });
-                      },
+                    Icon(
+                      widget.item.isNote ? Icons.edit_note : Icons.receipt_long_outlined,
+                      size: 22,
+                      color: isDark ? RinariColors.emerald : RinariColors.brandPrimary,
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline, size: 20, color: RinariColors.expense),
-                      onPressed: _confirmDelete,
+                    const SizedBox(width: 8),
+                    Text(
+                      _isEditing ? 'Edit Catatan' : 'Detail Aktivitas',
+                      style: RinariTypography.titleLargeOf(context),
                     ),
                   ],
+                ),
+                IconButton(
+                  icon: Icon(
+                    _isEditing ? Icons.close : Icons.close,
+                    size: 20,
+                    color: RinariColors.textSecondaryOf(context),
+                  ),
+                  onPressed: () {
+                    if (_isEditing) {
+                      setState(() => _isEditing = false);
+                    } else {
+                      Navigator.pop(context);
+                    }
+                  },
                 ),
               ],
             ),
@@ -183,18 +204,19 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: RinariColors.surfaceVariant,
+                  color: RinariColors.surfaceVariantOf(context),
                   borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: RinariColors.borderOf(context)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       widget.item.description,
-                      style: RinariTypography.titleMedium.copyWith(fontSize: 18),
+                      style: RinariTypography.titleMediumOf(context).copyWith(fontSize: 17),
                     ),
-                    const SizedBox(height: 6),
-                    if (!widget.item.isNote)
+                    if (!widget.item.isNote) ...[
+                      const SizedBox(height: 8),
                       Text(
                         CurrencyFormatter.format(widget.item.amount),
                         style: RinariTypography.display.copyWith(
@@ -204,91 +226,168 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                               : RinariColors.income,
                         ),
                       ),
+                    ],
                   ],
                 ),
               ),
               const SizedBox(height: 16),
 
               // Metadata List
-              _buildMetaRow(context, 'Tipe', widget.item.isNote ? 'Catatan Reflektif' : (widget.item.type == TransactionType.expense ? 'Pengeluaran' : 'Pemasukan')),
-              _buildMetaRow(context, 'Kategori', category.name),
-              _buildMetaRow(context, 'Sumber Dana', wallet.name),
-              _buildMetaRow(context, 'Waktu', '${CurrencyFormatter.formatDate(widget.item.timestamp)} • ${CurrencyFormatter.formatTime(widget.item.timestamp)}'),
+              _buildMetaRow(
+                context,
+                'Tipe',
+                widget.item.isNote
+                    ? 'Catatan Reflektif'
+                    : (widget.item.type == TransactionType.expense ? 'Pengeluaran' : 'Pemasukan'),
+              ),
+              if (!widget.item.isNote) ...[
+                _buildMetaRow(context, 'Kategori', category.name),
+                _buildMetaRow(context, 'Sumber Dana', wallet.name),
+              ],
+              _buildMetaRow(
+                context,
+                'Waktu',
+                '${CurrencyFormatter.formatDate(widget.item.timestamp, pattern: widget.state.dateFormat)} • ${CurrencyFormatter.formatTime(widget.item.timestamp)}',
+              ),
               if (widget.item.rawInputText != null)
                 _buildMetaRow(context, 'Teks Asli Input', '"${widget.item.rawInputText}"'),
+
+              const SizedBox(height: 20),
+
+              // Action Buttons Row: Edit & Hapus
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => setState(() => _isEditing = true),
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      label: const Text('Edit Catatan'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _confirmDelete,
+                      icon: const Icon(Icons.delete_outline, size: 18, color: RinariColors.expense),
+                      label: const Text('Hapus Data', style: TextStyle(color: RinariColors.expense)),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: RinariColors.expense, width: 1.0),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ] else ...[
               // EDIT FORM MODE
-              TextField(
-                controller: _descController,
-                decoration: const InputDecoration(
-                  labelText: 'Deskripsi Catatan',
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              if (_selectedType != TransactionType.note) ...[
+              if (widget.item.isNote) ...[
                 TextField(
-                  controller: _amountController,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Nominal (Rp)',
-                    prefixText: 'Rp ',
+                  controller: _descController,
+                  maxLines: 5,
+                  minLines: 3,
+                  textCapitalization: TextCapitalization.sentences,
+                  style: RinariTypography.bodyLargeOf(context),
+                  decoration: InputDecoration(
+                    labelText: 'Catatan Refleksi Finansial',
+                    labelStyle: TextStyle(color: RinariColors.textSecondaryOf(context)),
+                    alignLabelWithHint: true,
+                  ),
+                ),
+              ] else ...[
+                TextField(
+                  controller: _descController,
+                  maxLines: 2,
+                  minLines: 1,
+                  textCapitalization: TextCapitalization.sentences,
+                  style: RinariTypography.bodyLargeOf(context),
+                  decoration: InputDecoration(
+                    labelText: 'Deskripsi Transaksi',
+                    labelStyle: TextStyle(color: RinariColors.textSecondaryOf(context)),
                   ),
                 ),
                 const SizedBox(height: 12),
+                TextField(
+                  controller: _amountController,
+                  keyboardType: TextInputType.number,
+                  style: RinariTypography.bodyLargeOf(context),
+                  decoration: InputDecoration(
+                    labelText: 'Nominal (Rp)',
+                    prefixText: 'Rp ',
+                    labelStyle: TextStyle(color: RinariColors.textSecondaryOf(context)),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value: _selectedCategoryId,
+                  decoration: InputDecoration(
+                    labelText: 'Kategori',
+                    labelStyle: TextStyle(color: RinariColors.textSecondaryOf(context)),
+                  ),
+                  items: CategoryItem.defaultCategories.map((cat) {
+                    return DropdownMenuItem(
+                      value: cat.id,
+                      child: Row(
+                        children: [
+                          Icon(cat.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
+                          const SizedBox(width: 8),
+                          Text(cat.name, style: RinariTypography.bodyMediumOf(context)),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: (val) {
+                    if (val != null) setState(() => _selectedCategoryId = val);
+                  },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value: _selectedWalletId,
+                  decoration: InputDecoration(
+                    labelText: 'Dompet / Rekening',
+                    labelStyle: TextStyle(color: RinariColors.textSecondaryOf(context)),
+                  ),
+                  items: widget.state.activeWallets.map((w) {
+                    return DropdownMenuItem(
+                      value: w.id,
+                      child: Row(
+                        children: [
+                          Icon(w.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
+                          const SizedBox(width: 8),
+                          Text(w.name, style: RinariTypography.bodyMediumOf(context)),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: (val) {
+                    if (val != null) setState(() => _selectedWalletId = val);
+                  },
+                ),
               ],
-
-              // Dropdown Kategori
-              DropdownButtonFormField<String>(
-                value: _selectedCategoryId,
-                decoration: const InputDecoration(labelText: 'Kategori'),
-                items: CategoryItem.defaultCategories.map((cat) {
-                  return DropdownMenuItem(
-                    value: cat.id,
-                    child: Row(
-                      children: [
-                        Icon(cat.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
-                        const SizedBox(width: 8),
-                        Text(cat.name, style: RinariTypography.bodyMediumOf(context)),
-                      ],
-                    ),
-                  );
-                }).toList(),
-                onChanged: (val) {
-                  if (val != null) setState(() => _selectedCategoryId = val);
-                },
-              ),
-              const SizedBox(height: 12),
-
-              // Dropdown Dompet
-              DropdownButtonFormField<String>(
-                value: _selectedWalletId,
-                decoration: const InputDecoration(labelText: 'Dompet / Rekening'),
-                items: widget.state.activeWallets.map((w) {
-                  return DropdownMenuItem(
-                    value: w.id,
-                    child: Row(
-                      children: [
-                        Icon(w.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
-                        const SizedBox(width: 8),
-                        Text(w.name, style: RinariTypography.bodyMediumOf(context)),
-                      ],
-                    ),
-                  );
-                }).toList(),
-                onChanged: (val) {
-                  if (val != null) setState(() => _selectedWalletId = val);
-                },
-              ),
               const SizedBox(height: 20),
 
-              // Save Button
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: _saveChanges,
-                  child: const Text('Simpan Perubahan'),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        setState(() {
+                          _descController.text = widget.item.description;
+                          _amountController.text =
+                              widget.item.amount > 0 ? widget.item.amount.toStringAsFixed(0) : '';
+                          _isEditing = false;
+                        });
+                      },
+                      child: const Text('Batal'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: ElevatedButton(
+                      onPressed: _saveChanges,
+                      child: const Text('Simpan Perubahan'),
+                    ),
+                  ),
+                ],
               ),
             ],
             const SizedBox(height: 12),

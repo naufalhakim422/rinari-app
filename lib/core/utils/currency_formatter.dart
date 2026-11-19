@@ -19,11 +19,17 @@ class CurrencyFormatter {
     return formatted;
   }
 
-  static String formatDate(DateTime date) {
+  static String formatDate(DateTime date, {String? pattern}) {
+    if (pattern != null && pattern.isNotEmpty) {
+      return DateFormat(pattern, 'id_ID').format(date);
+    }
     return DateFormat('EEEE, d MMMM yyyy', 'id_ID').format(date);
   }
 
-  static String formatShortDate(DateTime date) {
+  static String formatShortDate(DateTime date, {String? pattern}) {
+    if (pattern != null && pattern.isNotEmpty) {
+      return DateFormat(pattern, 'id_ID').format(date);
+    }
     return DateFormat('d MMM yyyy', 'id_ID').format(date);
   }
 
@@ -31,7 +37,7 @@ class CurrencyFormatter {
     return DateFormat('HH:mm').format(date);
   }
 
-  static String formatRelativeDay(DateTime date) {
+  static String formatRelativeDay(DateTime date, {String? pattern}) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final target = DateTime(date.year, date.month, date.day);
@@ -39,6 +45,9 @@ class CurrencyFormatter {
     final difference = today.difference(target).inDays;
     if (difference == 0) return 'Hari Ini';
     if (difference == 1) return 'Kemarin';
+    if (pattern != null && pattern.isNotEmpty) {
+      return DateFormat(pattern, 'id_ID').format(date);
+    }
     return DateFormat('d MMMM yyyy', 'id_ID').format(date);
   }
 }

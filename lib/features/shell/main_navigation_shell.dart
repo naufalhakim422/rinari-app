@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
-import '../../core/widgets/rinari_sync_pill.dart';
 import '../home/home_screen.dart';
 import '../journal/journal_screen.dart';
 import '../insights/insights_screen.dart';
@@ -33,52 +32,6 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => QuickCaptureSheet(state: widget.state),
-    );
-  }
-
-  void _showSyncStatusDialog() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: RinariColors.surfaceOf(context),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            Icon(widget.state.syncStatus.icon, color: widget.state.syncStatus.color, size: 22),
-            const SizedBox(width: 8),
-            const Text('Status Sinkronisasi', style: RinariTypography.titleMedium),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Status saat ini: ${widget.state.syncStatus.label}',
-              style: RinariTypography.bodyLarge.copyWith(fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'RINARI dirancang Offline-First. Seluruh pencatatan langsung tersimpan di penyimpanan perangkat dan disinkronkan otomatis saat ada koneksi.',
-              style: RinariTypography.bodyMedium,
-            ),
-            const SizedBox(height: 16),
-            OutlinedButton(
-              onPressed: () {
-                widget.state.cycleSyncStatus();
-                Navigator.pop(ctx);
-              },
-              child: const Text('Simulasikan Ganti Status Jaringan'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Tutup', style: TextStyle(color: RinariColors.brandPrimary)),
-          ),
-        ],
-      ),
     );
   }
 
@@ -132,15 +85,6 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
             ),
           ],
         ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: RinariSyncPill(
-              status: widget.state.syncStatus,
-              onTap: _showSyncStatusDialog,
-            ),
-          ),
-        ],
       ),
       body: IndexedStack(
         index: _currentIndex,

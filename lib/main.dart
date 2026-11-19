@@ -51,13 +51,18 @@ class _RinariAppState extends State<RinariApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'RINARI — Your Everyday Money Journal',
-      debugShowCheckedModeBanner: false,
-      theme: RinariTheme.lightTheme,
-      darkTheme: RinariTheme.darkTheme,
-      themeMode: ThemeMode.system,
-      home: MainNavigationShell(state: _state),
+    return ListenableBuilder(
+      listenable: _state,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'RINARI — Your Everyday Money Journal',
+          debugShowCheckedModeBanner: false,
+          theme: RinariTheme.lightTheme,
+          darkTheme: RinariTheme.darkTheme,
+          themeMode: _state.themeMode,
+          home: MainNavigationShell(state: _state),
+        );
+      },
     );
   }
 }

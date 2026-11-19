@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
@@ -14,63 +15,307 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  String _selectedCurrency = 'IDR (Rp)';
-  String _selectedLanguage = 'Bahasa Indonesia';
-  String _selectedDateFormat = 'dd MMMM yyyy';
-
   void _openReminderSheet() {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => const ReminderSettingSheet(),
+      builder: (_) => ReminderSettingSheet(state: widget.state),
+    );
+  }
+
+  void _showThemePicker() {
+    final current = widget.state.themeMode;
+    final options = [
+      (ThemeMode.system, 'Mengikuti Sistem', 'Tema otomatis menyesuaikan pengaturan perangkat'),
+      (ThemeMode.light, 'Terang (Light Mode)', 'Latar bersih #FAF9F6 dengan tinta gelap'),
+      (ThemeMode.dark, 'Gelap (OLED Dark Mode)', 'Latar hitam pekat #0D0D0F ramah baterai OLED'),
+    ];
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: RinariColors.surfaceOf(context),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Mode Tampilan', style: RinariTypography.titleLargeOf(context)),
+            const SizedBox(height: 12),
+            ...options.map((opt) {
+              final isSelected = opt.$1 == current;
+              return ListTile(
+                title: Text(opt.$2, style: RinariTypography.bodyLargeOf(context)),
+                subtitle: Text(opt.$3, style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12)),
+                trailing: isSelected
+                    ? const Icon(Icons.check, color: RinariColors.emerald)
+                    : null,
+                onTap: () {
+                  widget.state.setThemeMode(opt.$1);
+                  Navigator.pop(ctx);
+                },
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showDateFormatPicker() {
+    final current = widget.state.dateFormat;
+    final options = [
+      ('dd/MM/yyyy', 'Contoh: 19/11/2026 (Standar Indonesia)'),
+      ('MM/dd/yyyy', 'Contoh: 11/19/2026 (Standar US)'),
+      ('dd MMM yyyy', 'Contoh: 19 Nov 2026 (Format Ringkas)'),
+    ];
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: RinariColors.surfaceOf(context),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Pilih Format Tanggal', style: RinariTypography.titleLargeOf(context)),
+            const SizedBox(height: 12),
+            ...options.map((opt) {
+              final isSelected = opt.$1 == current;
+              return ListTile(
+                title: Text(opt.$1, style: RinariTypography.bodyLargeOf(context).copyWith(fontWeight: FontWeight.w600)),
+                subtitle: Text(opt.$2, style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12)),
+                trailing: isSelected
+                    ? const Icon(Icons.check, color: RinariColors.emerald)
+                    : null,
+                onTap: () {
+                  widget.state.setDateFormat(opt.$1);
+                  Navigator.pop(ctx);
+                },
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showCurrencyPicker() {
+    final current = widget.state.currency;
+    final options = ['IDR (Rp)', 'USD (\$)', 'EUR (€)', 'SGD (S\$)'];
+
+    _showSimplePicker('Mata Uang Utama', options, current, (val) {
+      widget.state.setCurrency(val);
+    });
+  }
+
+  void _showLanguagePicker() {
+    final current = widget.state.language;
+    final options = ['Bahasa Indonesia', 'English'];
+
+    _showSimplePicker('Bahasa Aplikasi', options, current, (val) {
+      widget.state.setLanguage(val);
+    });
+  }
+
+  void _showEditProfileDialog() {
+    final nameCtrl = TextEditingController(text: widget.state.userName);
+    String selectedAvatar = widget.state.userAvatar;
+    final avatarOptions = ['👤', '💼', '☕', '🌟', '🎯', '🚀', '💡', '🌱'];
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: RinariColors.surfaceOf(context),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Ubah Profil Pengguna', style: RinariTypography.titleMedium),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Nama Pengguna',
+                    hintText: 'Masukkan nama panggilan',
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text('Pilih Ikon Avatar', style: RinariTypography.labelSmallOf(context)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: avatarOptions.map((av) {
+                    final isSel = av == selectedAvatar;
+                    return InkWell(
+                      onTap: () => setDialogState(() => selectedAvatar = av),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: isSel
+                              ? (Theme.of(context).brightness == Brightness.dark
+                                  ? RinariColors.emerald.withOpacity(0.3)
+                                  : RinariColors.brandPrimaryLight)
+                              : RinariColors.surfaceVariantOf(context),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: isSel ? RinariColors.emerald : RinariColors.borderOf(context),
+                          ),
+                        ),
+                        child: Text(av, style: const TextStyle(fontSize: 22)),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                widget.state.updateProfile(name: nameCtrl.text, avatar: selectedAvatar);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Profil berhasil diperbarui'),
+                    backgroundColor: RinariColors.brandPrimary,
+                  ),
+                );
+              },
+              child: const Text('Simpan'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   void _showExportDialog() {
+    final csvData = widget.state.exportTransactionsAsCsv();
+    final count = widget.state.transactions.length;
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: RinariColors.surfaceOf(context),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Ekspor Data Transaksi', style: RinariTypography.titleMedium),
-        content: Text(
-          'Seluruh catatan jurnal akan diekspor dalam format file CSV lokal.',
-          style: RinariTypography.bodyMediumOf(context),
+        title: Row(
+          children: [
+            const Icon(Icons.file_download_outlined, color: RinariColors.emerald, size: 22),
+            const SizedBox(width: 8),
+            const Text('Ekspor Data Transaksi', style: RinariTypography.titleMedium),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '$count catatan transaksi siap diekspor dalam format file CSV standar (RFC 4180).',
+              style: RinariTypography.bodyMediumOf(context),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: RinariColors.surfaceVariantOf(context),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                'Kolom: ID, Tanggal, Waktu, Tipe, Deskripsi, Kategori, Nominal, Dompet, Jurnal, Catatan',
+                style: RinariTypography.labelSmallOf(context).copyWith(fontSize: 11),
+              ),
+            ),
+          ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
           ),
-          ElevatedButton(
+          ElevatedButton.icon(
             onPressed: () {
+              Clipboard.setData(ClipboardData(text: csvData));
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: const Text('Simulasi: File "rinari_export.csv" berhasil diunduh'),
+                  content: Text('Berhasil: $count baris CSV telah disalin ke Clipboard!'),
                   backgroundColor: Theme.of(context).brightness == Brightness.dark
                       ? RinariColors.emerald
                       : RinariColors.brandPrimary,
+                  duration: const Duration(seconds: 3),
                 ),
               );
             },
-            child: const Text('Ekspor CSV'),
+            icon: const Icon(Icons.copy, size: 16),
+            label: const Text('Salin CSV ke Clipboard'),
           ),
         ],
       ),
     );
   }
 
-  void _confirmDeleteAccount() {
+  void _showLocalStorageInfo() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: RinariColors.surfaceOf(context),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.security, color: RinariColors.emerald, size: 24),
+                const SizedBox(width: 10),
+                Text('Penyimpanan Offline & Privasi', style: RinariTypography.titleLargeOf(context)),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'RINARI dibangun dengan arsitektur Offline-First murni:\n\n'
+              '• Seluruh data dompet, transaksi, dan refleksi jurnal hanya disimpan di memori internal perangkat Anda.\n'
+              '• Tidak ada transmisi data ke server analitik atau pihak ketiga.\n'
+              '• Anda memegang kendali penuh untuk mengekspor atau menghapus seluruh catatan kapan saja.',
+              style: RinariTypography.bodyMediumOf(context),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Saya Mengerti'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _confirmDeleteAllData() {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: RinariColors.surfaceOf(context),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Hapus Akun & Seluruh Data?', style: RinariTypography.titleMedium),
+        title: const Text('Hapus Seluruh Data?', style: RinariTypography.titleMedium),
         content: Text(
-          'Sesuai prinsip Privasi Prioritas, seluruh data jurnal, dompet, dan profil akan dihapus permanen dari perangkat ini.',
+          'Peringatan: Seluruh data catatan, riwayat transaksi, dompet, dan profil akan dibersihkan permanen dan dikembalikan ke kondisi awal aplikasi.\n\nTindakan ini tidak dapat dibatalkan.',
           style: RinariTypography.bodyMediumOf(context),
         ),
         actions: [
@@ -81,10 +326,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ElevatedButton(
             onPressed: () {
               Navigator.pop(ctx);
+              widget.state.resetAllData();
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
-                  content: Text('Simulasi: Seluruh data lokal telah dibersihkan'),
+                  content: Text('Seluruh data lokal telah dibersihkan dan dipulihkan ke awal.'),
                   backgroundColor: RinariColors.expense,
+                  duration: Duration(seconds: 3),
                 ),
               );
             },
@@ -96,96 +343,346 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Pengaturan'),
+  void _showHelpCenter() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: RinariColors.surfaceOf(context),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.6,
+        minChildSize: 0.4,
+        maxChildSize: 0.85,
+        expand: false,
+        builder: (_, scrollController) => ListView(
+          controller: scrollController,
+          padding: const EdgeInsets.all(20),
+          children: [
+            Text('Pusat Bantuan RINARI', style: RinariTypography.titleLargeOf(context)),
+            const SizedBox(height: 14),
+            _buildFaqItem('Bagaimana cara kerja Quick Capture?',
+                'Cukup ketik pengeluaran atau pemasukan dengan bahasa santai, seperti "Beli kopi 18k" atau "Makan siang 25rb sama parkir 2rb". Sistem akan otomatis mengekstrak nominal, kategori, dan deskripsi.'),
+            _buildFaqItem('Apa bedanya transaksi dengan catatan jurnal?',
+                'Catatan jurnal adalah renungan emosional tentang uang ("Hari ini harus lebih hemat") tanpa nominal, sedangkan transaksi mencatat nominal riil yang memengaruhi saldo dompet.'),
+            _buildFaqItem('Apakah data saya aman?',
+                'Sangat aman. Data tersimpan 100% di penyimpanan internal perangkat Anda tanpa pelacakan atau server backend.'),
+          ],
+        ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+    );
+  }
+
+  Widget _buildFaqItem(String q, String a) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Section: Personalisasi
-          _buildSectionHeader('PERSONALISASI'),
-          _buildSettingTile(
-            title: 'Mata Uang Acuan',
-            subtitle: _selectedCurrency,
-            icon: Icons.currency_exchange,
-            onTap: () {
-              _showPicker('Pilih Mata Uang', ['IDR (Rp)', 'USD (\$)', 'EUR (€)', 'SGD (S\$)'], _selectedCurrency, (val) {
-                setState(() => _selectedCurrency = val);
-              });
-            },
-          ),
-          _buildSettingTile(
-            title: 'Bahasa Aplikasi',
-            subtitle: _selectedLanguage,
-            icon: Icons.language,
-            onTap: () {
-              _showPicker('Pilih Bahasa', ['Bahasa Indonesia', 'English', 'Melayu', '日本語'], _selectedLanguage, (val) {
-                setState(() => _selectedLanguage = val);
-              });
-            },
-          ),
-          _buildSettingTile(
-            title: 'Format Tanggal',
-            subtitle: _selectedDateFormat,
-            icon: Icons.calendar_today_outlined,
-            onTap: () {
-              _showPicker('Format Tanggal', ['dd MMMM yyyy', 'yyyy-MM-dd', 'MM/dd/yyyy'], _selectedDateFormat, (val) {
-                setState(() => _selectedDateFormat = val);
-              });
-            },
-          ),
-          const SizedBox(height: 20),
+          Text(q, style: RinariTypography.bodyLargeOf(context).copyWith(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Text(a, style: RinariTypography.bodyMediumOf(context)),
+        ],
+      ),
+    );
+  }
 
-          // Section: Notifikasi & Rutinitas
-          _buildSectionHeader('PENGINGAT & RUTINITAS'),
-          _buildSettingTile(
-            title: 'Pengingat Jurnal Harian',
-            subtitle: 'Setiap hari pukul 20:00',
-            icon: Icons.notifications_none,
-            onTap: _openReminderSheet,
+  void _showFeedbackDialog() {
+    final feedbackCtrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: RinariColors.surfaceOf(context),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Kirim Masukan', style: RinariTypography.titleMedium),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Kami senang mendengar masukan Anda untuk menyempurnakan RINARI.',
+              style: RinariTypography.bodyMediumOf(context),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: feedbackCtrl,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                hintText: 'Tulis ide, kritik, atau saran Anda...',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
           ),
-          const SizedBox(height: 20),
-
-          // Section: Data & Privasi
-          _buildSectionHeader('DATA & PRIVASI'),
-          _buildSettingTile(
-            title: 'Ekspor Data Jurnal (CSV)',
-            subtitle: 'Unduh seluruh riwayat pembukuan',
-            icon: Icons.download_outlined,
-            onTap: _showExportDialog,
-          ),
-          _buildSettingTile(
-            title: 'Hapus Seluruh Data',
-            subtitle: 'Bersihkan seluruh data transaksi dan akun',
-            icon: Icons.delete_forever_outlined,
-            textColor: RinariColors.expense,
-            onTap: _confirmDeleteAccount,
-          ),
-          const SizedBox(height: 20),
-
-          // Section: Tentang Aplikasi
-          _buildSectionHeader('TENTANG RINARI'),
-          _buildSettingTile(
-            title: 'Versi Aplikasi',
-            subtitle: '1.0.0 (Prototype Build 2026.11)',
-            icon: Icons.info_outline,
-            onTap: null,
-          ),
-          _buildSettingTile(
-            title: 'Kebijakan Privasi & Ketentuan',
-            subtitle: 'Privacy-First: Data finansialmu adalah milikmu 100%',
-            icon: Icons.security_outlined,
-            onTap: () {
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('RINARI tidak pernah menjual atau membagikan data keuangan pengguna.')),
+                const SnackBar(
+                  content: Text('Terima kasih! Masukan Anda sangat berharga bagi kami.'),
+                  backgroundColor: RinariColors.brandPrimary,
+                ),
               );
             },
+            child: const Text('Kirim'),
           ),
         ],
       ),
+    );
+  }
+
+  void _showPrivacyPolicy() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: RinariColors.surfaceOf(context),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Kebijakan Privasi RINARI', style: RinariTypography.titleLargeOf(context)),
+            const SizedBox(height: 12),
+            Text(
+              'Prinsip Privasi Kami Sederhana:\n\n'
+              '1. Data Keuangan adalah Hak Pribadi: Tidak ada data transaksi yang dijual, disewakan, atau dianalisis untuk profil iklan.\n'
+              '2. Nol Pelacakan Pihak Ketiga: RINARI tidak memasang SDK analitik invasif.\n'
+              '3. Hak Ekspor & Hapus Penuh: Anda memiliki kontrol mutlak untuk mengekspor data ke CSV atau menghapusnya kapan pun.',
+              style: RinariTypography.bodyMediumOf(context),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Tutup'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showAboutApp() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: RinariColors.surfaceOf(context),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            const Icon(Icons.info_outline, color: RinariColors.emerald, size: 24),
+            const SizedBox(width: 8),
+            const Text('Tentang RINARI', style: RinariTypography.titleMedium),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('RINARI — Your Everyday Money Journal',
+                style: RinariTypography.bodyLargeOf(context).copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text('Versi 1.0.0+1 (Offline-First Edition)',
+                style: RinariTypography.labelSmallOf(context).copyWith(color: RinariColors.emerald)),
+            const SizedBox(height: 12),
+            Text(
+              'Aplikasi jurnal keuangan harian berbasis refleksi dan bahasa alami. Dirancang untuk membangun kesadaran finansial yang tenang dan bermakna.',
+              style: RinariTypography.bodyMediumOf(context),
+            ),
+          ],
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Tutup'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showSimplePicker(String title, List<String> options, String current, ValueChanged<String> onSelect) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: RinariColors.surfaceOf(context),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: RinariTypography.titleLargeOf(context)),
+            const SizedBox(height: 12),
+            ...options.map((opt) {
+              return ListTile(
+                title: Text(opt, style: RinariTypography.bodyLargeOf(context)),
+                trailing: opt == current ? const Icon(Icons.check, color: RinariColors.emerald) : null,
+                onTap: () {
+                  onSelect(opt);
+                  Navigator.pop(ctx);
+                },
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _getThemeLabel(ThemeMode mode) {
+    switch (mode) {
+      case ThemeMode.light:
+        return 'Terang (Light Mode)';
+      case ThemeMode.dark:
+        return 'Gelap (OLED Dark Mode)';
+      case ThemeMode.system:
+        return 'Mengikuti Sistem';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.state,
+      builder: (context, _) {
+        final reminderSubtitle = widget.state.isReminderEnabled
+            ? 'Aktif • Setiap hari pukul ${widget.state.reminderTime.hour.toString().padLeft(2, '0')}:${widget.state.reminderTime.minute.toString().padLeft(2, '0')}'
+            : 'Nonaktif';
+
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('Pengaturan'),
+          ),
+          body: ListView(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            children: [
+              // 1. PERSONALISASI
+              _buildSectionHeader('PERSONALISASI'),
+              _buildSettingTile(
+                title: 'Mode Tampilan',
+                subtitle: _getThemeLabel(widget.state.themeMode),
+                icon: Icons.palette_outlined,
+                onTap: _showThemePicker,
+              ),
+              _buildSettingTile(
+                title: 'Format Tanggal',
+                subtitle: widget.state.dateFormat,
+                icon: Icons.calendar_today_outlined,
+                onTap: _showDateFormatPicker,
+              ),
+              _buildSettingTile(
+                title: 'Mata Uang Utama',
+                subtitle: widget.state.currency,
+                icon: Icons.currency_exchange,
+                onTap: _showCurrencyPicker,
+              ),
+              _buildSettingTile(
+                title: 'Bahasa Aplikasi',
+                subtitle: widget.state.language,
+                icon: Icons.language,
+                onTap: _showLanguagePicker,
+              ),
+              const SizedBox(height: 20),
+
+              // 2. PENGINGAT & RUTINITAS
+              _buildSectionHeader('PENGINGAT & RUTINITAS'),
+              _buildSettingTile(
+                title: 'Pengingat Jurnal Harian',
+                subtitle: reminderSubtitle,
+                icon: Icons.notifications_none,
+                onTap: _openReminderSheet,
+              ),
+              const SizedBox(height: 20),
+
+              // 3. AKUN & KEAMANAN
+              _buildSectionHeader('AKUN & KEAMANAN'),
+              _buildSettingTile(
+                title: 'Informasi Profil',
+                subtitle: '${widget.state.userName} (${widget.state.userAvatar})',
+                icon: Icons.person_outline,
+                onTap: _showEditProfileDialog,
+              ),
+              _buildSettingTile(
+                title: 'Status Personal Mode',
+                subtitle: 'Aktif • 100% Offline di Perangkat',
+                icon: Icons.shield_outlined,
+                onTap: _showLocalStorageInfo,
+              ),
+              _buildSettingTile(
+                title: 'Akun Cloud & Kata Sandi',
+                subtitle: 'Segera Hadir di Rilis Mendatang (Opsional)',
+                icon: Icons.cloud_queue_outlined,
+                onTap: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Fitur akun cloud opsional akan hadir di versi mendatang tanpa mengubah model offline saat ini.'),
+                      duration: Duration(seconds: 3),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 20),
+
+              // 4. DATA & PRIVASI
+              _buildSectionHeader('DATA & PRIVASI'),
+              _buildSettingTile(
+                title: 'Ekspor Data Jurnal (CSV)',
+                subtitle: 'Salin seluruh riwayat pembukuan format CSV',
+                icon: Icons.file_download_outlined,
+                onTap: _showExportDialog,
+              ),
+              _buildSettingTile(
+                title: 'Informasi Penyimpanan Lokal',
+                subtitle: 'Tersimpan lokal di memori internal perangkat',
+                icon: Icons.storage_outlined,
+                onTap: _showLocalStorageInfo,
+              ),
+              _buildSettingTile(
+                title: 'Hapus Seluruh Data',
+                subtitle: 'Bersihkan seluruh riwayat transaksi & reset akun',
+                icon: Icons.delete_forever_outlined,
+                textColor: RinariColors.expense,
+                onTap: _confirmDeleteAllData,
+              ),
+              const SizedBox(height: 20),
+
+              // 5. BANTUAN & INFORMASI
+              _buildSectionHeader('BANTUAN & INFORMASI'),
+              _buildSettingTile(
+                title: 'Pusat Bantuan & FAQ',
+                subtitle: 'Panduan penggunaan fitur dan journaling',
+                icon: Icons.help_outline,
+                onTap: _showHelpCenter,
+              ),
+              _buildSettingTile(
+                title: 'Kirim Masukan',
+                subtitle: 'Beri saran dan ide untuk pengembangan RINARI',
+                icon: Icons.feedback_outlined,
+                onTap: _showFeedbackDialog,
+              ),
+              _buildSettingTile(
+                title: 'Kebijakan Privasi',
+                subtitle: 'Komitmen perlindungan data dan privasi mutlak',
+                icon: Icons.lock_outline,
+                onTap: _showPrivacyPolicy,
+              ),
+              _buildSettingTile(
+                title: 'Tentang RINARI',
+                subtitle: 'Versi 1.0.0+1 (Offline-First Edition)',
+                icon: Icons.info_outline,
+                onTap: _showAboutApp,
+              ),
+              const SizedBox(height: 16),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -237,35 +734,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               : null,
           onTap: onTap,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-      ),
-    );
-  }
-
-  void _showPicker(String title, List<String> options, String current, ValueChanged<String> onSelect) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: RinariColors.surfaceOf(context),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: RinariTypography.titleLargeOf(context)),
-            const SizedBox(height: 12),
-            ...options.map((opt) {
-              return ListTile(
-                title: Text(opt, style: RinariTypography.bodyLargeOf(context)),
-                trailing: opt == current ? const Icon(Icons.check, color: RinariColors.brandPrimary) : null,
-                onTap: () {
-                  onSelect(opt);
-                  Navigator.pop(ctx);
-                },
-              );
-            }),
-          ],
         ),
       ),
     );
