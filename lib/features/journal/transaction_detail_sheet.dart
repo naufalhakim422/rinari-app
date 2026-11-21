@@ -126,10 +126,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
   @override
   Widget build(BuildContext context) {
     final category = CategoryItem.getById(_selectedCategoryId);
-    final wallet = widget.state.wallets.firstWhere(
-      (w) => w.id == _selectedWalletId,
-      orElse: () => widget.state.wallets.first,
-    );
+    final walletName = widget.state.getWalletName(_selectedWalletId);
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -242,7 +239,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
               ),
               if (!widget.item.isNote) ...[
                 _buildMetaRow(context, 'Kategori', category.name),
-                _buildMetaRow(context, 'Sumber Dana', wallet.name),
+                _buildMetaRow(context, 'Sumber Dana', walletName),
               ],
               _buildMetaRow(
                 context,
@@ -340,23 +337,43 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  value: _selectedWalletId,
+                  value: (widget.state.activeWallets.any((w) => w.id == _selectedWalletId) ||
+                          widget.state.wallets.any((w) => w.id == _selectedWalletId))
+                      ? _selectedWalletId
+                      : null,
                   decoration: InputDecoration(
                     labelText: 'Dompet / Rekening',
                     labelStyle: TextStyle(color: RinariColors.textSecondaryOf(context)),
                   ),
-                  items: widget.state.activeWallets.map((w) {
-                    return DropdownMenuItem(
-                      value: w.id,
-                      child: Row(
-                        children: [
-                          Icon(w.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
-                          const SizedBox(width: 8),
-                          Text(w.name, style: RinariTypography.bodyMediumOf(context)),
-                        ],
-                      ),
-                    );
-                  }).toList(),
+                  hint: Text(walletName),
+                  items: [
+                    ...widget.state.activeWallets.map((w) {
+                      return DropdownMenuItem(
+                        value: w.id,
+                        child: Row(
+                          children: [
+                            Icon(w.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
+                            const SizedBox(width: 8),
+                            Text(w.name, style: RinariTypography.bodyMediumOf(context)),
+                          ],
+                        ),
+                      );
+                    }),
+                    if (!widget.state.activeWallets.any((w) => w.id == _selectedWalletId) &&
+                        widget.state.wallets.any((w) => w.id == _selectedWalletId))
+                      ...widget.state.wallets.where((w) => w.id == _selectedWalletId).map((w) {
+                        return DropdownMenuItem(
+                          value: w.id,
+                          child: Row(
+                            children: [
+                              Icon(w.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
+                              const SizedBox(width: 8),
+                              Text('${w.name} (Diarsipkan)', style: RinariTypography.bodyMediumOf(context)),
+                            ],
+                          ),
+                        );
+                      }),
+                  ],
                   onChanged: (val) {
                     if (val != null) setState(() => _selectedWalletId = val);
                   },

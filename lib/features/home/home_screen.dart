@@ -161,13 +161,10 @@ class HomeScreen extends StatelessWidget {
                   )
                 else
                   ...recentItems.map((item) {
-                    final wallet = state.wallets.firstWhere(
-                      (w) => w.id == item.walletId,
-                      orElse: () => state.wallets.first,
-                    );
+                    final walletName = state.getWalletName(item.walletId);
                     return RinariJournalItemCard(
                       item: item,
-                      walletName: wallet.name,
+                      walletName: walletName,
                       onTap: () {
                         showModalBottomSheet(
                           context: context,

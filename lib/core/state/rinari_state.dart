@@ -1,12 +1,18 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import '../models/category_item.dart';
-import '../models/journal_context.dart';
+import 'package:drift/drift.dart' show QueryExecutor;
 import '../models/rinari_tier.dart';
-import '../models/transaction_item.dart';
-import '../models/wallet.dart';
+import '../repositories/rinari_repositories.dart';
 import '../services/preferences_service.dart';
+
+enum StateStatus {
+  initial,
+  loading,
+  ready,
+  degraded,
+  error,
+}
 
 enum SyncStatus {
   online('Tersinkronisasi', Icons.cloud_done_outlined, Color(0xFF2E6F40)),
@@ -24,15 +30,26 @@ enum SyncStatus {
 
 class RinariState extends ChangeNotifier {
   final PreferencesService _prefs;
+  RinariRepositories? _repos;
+  final QueryExecutor? _databaseExecutor;
+  final bool _ownsRepositories;
+  bool _isDisposed = false;
+
+  // Lifecycle State Status
+  StateStatus _status = StateStatus.initial;
+  Object? _initializationError;
+  Future<void>? _initFuture;
+  Future<void>? _disposeFuture;
 
   // Data Koleksi
   List<TransactionItem> _transactions = [];
   List<Wallet> _wallets = [];
   List<JournalContext> _journals = [];
+  List<CategoryItem> _categories = [];
 
   // Konfigurasi & Preferensi Dasar
-  String _activeJournalId = 'personal';
-  String _defaultWalletId = 'wallet_cash';
+  String? _activeJournalId = 'personal';
+  String? _defaultWalletId = 'wallet_cash';
   bool _isBalanceMasked = false;
   SyncStatus _syncStatus = SyncStatus.online;
 
@@ -71,14 +88,179 @@ class RinariState extends ChangeNotifier {
   // Model Fondasi Free & Pro
   final RinariTier _tier = RinariTier.free;
 
-  RinariState({PreferencesService? preferencesService})
-      : _prefs = preferencesService ?? PreferencesService() {
+  RinariState({
+    PreferencesService? preferencesService,
+    RinariRepositories? repositories,
+    QueryExecutor? databaseExecutor,
+    bool autoInitialize = false,
+  })  : _prefs = preferencesService ?? PreferencesService(),
+        _repos = repositories,
+        _databaseExecutor = databaseExecutor,
+        _ownsRepositories = repositories == null {
     _initializeMockData();
     _initPreferences();
+    if (autoInitialize) {
+      initialize();
+    }
+  }
+
+  /// Inisialisasi asinkron untuk SQLite/Drift V2 database dan repository layer.
+  /// Menjamin seluruh pemanggilan concurrent berbagi Future yang sama (shared in-flight Future)
+  /// dan bertransisi bersih: [StateStatus.initial] -> [StateStatus.loading] -> [StateStatus.ready] atau [StateStatus.error].
+  Future<void> initialize() async {
+    if (_isDisposed) return;
+    if (_status == StateStatus.ready) return;
+    if (_initFuture != null) {
+      return _initFuture!;
+    }
+
+    _initFuture = _performInitialize();
+    return _initFuture!;
+  }
+
+  Future<void> _performInitialize() async {
+    _status = StateStatus.loading;
+    _initializationError = null;
+    if (!_isDisposed) notifyListeners();
+
+    try {
+      await _initPreferences();
+      if (_isDisposed) {
+        await _cleanupOwnedRepositoriesOnAbort();
+        return;
+      }
+
+      _repos ??= await RinariRepositories.createAsync(executor: _databaseExecutor);
+      await _repos!.validateSchema();
+
+      if (_isDisposed) {
+        await _cleanupOwnedRepositoriesOnAbort();
+        return;
+      }
+
+      // Hydrate all data collections from SQLite V2 via repositories in a single consistent read transaction
+      late final List<Wallet> loadedWallets;
+      late final List<JournalContext> loadedJournals;
+      late final List<CategoryItem> loadedCategories;
+      late final List<TransactionItem> loadedTransactions;
+      late final JournalContext? defaultJournal;
+
+      await _repos!.db.transaction(() async {
+        loadedWallets = await _repos!.wallets.getAllWallets(includeArchived: true);
+        loadedJournals = await _repos!.journals.getAllJournals();
+        loadedCategories = await _repos!.categories.getAllCategories();
+        loadedTransactions = await _repos!.transactions.getTransactions(includeDeleted: false);
+        defaultJournal = await _repos!.journals.getDefaultJournal();
+      });
+
+      if (_isDisposed) {
+        await _cleanupOwnedRepositoriesOnAbort();
+        return;
+      }
+
+      // Resolve Active Journal ID safely
+      String? resolvedJournalId;
+      if (loadedJournals.isNotEmpty) {
+        if (_activeJournalId != null && loadedJournals.any((j) => j.id == _activeJournalId)) {
+          resolvedJournalId = _activeJournalId;
+        } else if (defaultJournal != null) {
+          resolvedJournalId = defaultJournal!.id;
+        } else {
+          resolvedJournalId = loadedJournals.first.id;
+        }
+      } else {
+        resolvedJournalId = null;
+      }
+
+      // Resolve Default Wallet ID safely (must ONLY point to an active, non-archived wallet)
+      String? resolvedWalletId;
+      if (loadedWallets.isNotEmpty) {
+        if (_defaultWalletId != null &&
+            loadedWallets.any((w) => w.id == _defaultWalletId && !w.isArchived)) {
+          resolvedWalletId = _defaultWalletId;
+        } else {
+          final activeWalletsList = loadedWallets.where((w) => !w.isArchived);
+          if (activeWalletsList.isNotEmpty) {
+            resolvedWalletId = activeWalletsList.first.id;
+          } else {
+            resolvedWalletId = null;
+          }
+        }
+      } else {
+        resolvedWalletId = null;
+      }
+
+      // Atomic cache publication: commit all loaded collections and status simultaneously
+      _wallets = List<Wallet>.from(loadedWallets);
+      _journals = List<JournalContext>.from(loadedJournals);
+      _categories = List<CategoryItem>.from(loadedCategories);
+      _transactions = List<TransactionItem>.from(loadedTransactions);
+      _activeJournalId = resolvedJournalId;
+      _defaultWalletId = resolvedWalletId;
+
+      _status = StateStatus.ready;
+      notifyListeners();
+    } catch (e) {
+      if (!_isDisposed) {
+        _status = StateStatus.error;
+        _initializationError = e;
+        await _cleanupOwnedRepositoriesOnAbort();
+        notifyListeners();
+      } else {
+        await _cleanupOwnedRepositoriesOnAbort();
+      }
+    } finally {
+      _initFuture = null;
+    }
+  }
+
+  Future<void> _cleanupOwnedRepositoriesOnAbort() async {
+    if (_ownsRepositories && _repos != null) {
+      final repoToDispose = _repos;
+      _repos = null;
+      await repoToDispose?.dispose();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_isDisposed) return;
+    _isDisposed = true;
+    if (_ownsRepositories && _repos != null) {
+      _repos?.dispose();
+      _repos = null;
+    }
+    super.dispose();
+  }
+
+  /// Pembersihan asinkron yang menuntaskan penutupan repositori dan basis data.
+  /// Bersifat idempoten dan mencegah false completion saat dipanggil bersamaan.
+  Future<void> disposeAsync() async {
+    if (_disposeFuture != null) return _disposeFuture!;
+    if (_isDisposed && _repos == null) return;
+    _disposeFuture = _performDisposeAsync();
+    return _disposeFuture!;
+  }
+
+  Future<void> _performDisposeAsync() async {
+    try {
+      if (_ownsRepositories && _repos != null) {
+        final repoToDispose = _repos;
+        _repos = null;
+        await repoToDispose?.dispose();
+      }
+    } finally {
+      if (!_isDisposed) {
+        _isDisposed = true;
+        super.dispose();
+      }
+      _disposeFuture = null;
+    }
   }
 
   Future<void> _initPreferences() async {
     await _prefs.init();
+    if (_isDisposed) return;
     _themeMode = _prefs.getThemeMode();
     _dateFormat = _prefs.getDateFormat();
     _currency = _prefs.getCurrency();
@@ -89,8 +271,21 @@ class RinariState extends ChangeNotifier {
     _isReminderEnabled = _prefs.isReminderEnabled();
     _reminderTime = _prefs.getReminderTime();
     _reminderDays = _prefs.getReminderDays();
-    notifyListeners();
+    if (!_isDisposed) {
+      notifyListeners();
+    }
   }
+
+  // ================= LIFECYCLE & STATUS GETTERS =================
+
+  StateStatus get status => _status;
+  bool get isReady => _status == StateStatus.ready;
+  bool get isLoading => _status == StateStatus.loading;
+  bool get hasError => _status == StateStatus.error;
+  bool get isDisposed => _isDisposed;
+  Object? get initializationError => _initializationError;
+  String? get errorMessage => _initializationError?.toString();
+  RinariRepositories? get repositories => _repos;
 
   // ================= GETTERS =================
 
@@ -98,8 +293,52 @@ class RinariState extends ChangeNotifier {
   List<Wallet> get wallets => List.unmodifiable(_wallets);
   List<Wallet> get activeWallets => _wallets.where((w) => !w.isArchived).toList();
   List<JournalContext> get journals => List.unmodifiable(_journals);
-  String get activeJournalId => _activeJournalId;
-  String get defaultWalletId => _defaultWalletId;
+  List<CategoryItem> get categories => List.unmodifiable(_categories);
+
+  String get activeJournalId => _activeJournalId ?? '';
+  String get defaultWalletId => _defaultWalletId ?? '';
+  String? get activeJournalIdOrNull => _activeJournalId;
+  String? get defaultWalletIdOrNull => _defaultWalletId;
+  bool get hasActiveJournal => _activeJournalId != null && _journals.any((j) => j.id == _activeJournalId);
+  bool get hasDefaultWallet =>
+      _defaultWalletId != null &&
+      _wallets.any((w) => w.id == _defaultWalletId && !w.isArchived);
+
+  JournalContext? get activeJournal {
+    if (_activeJournalId == null || _activeJournalId!.isEmpty) return null;
+    final match = _journals.where((j) => j.id == _activeJournalId);
+    if (match.isNotEmpty) return match.first;
+    return null;
+  }
+
+  Wallet? get defaultWallet {
+    if (_defaultWalletId == null || _defaultWalletId!.isEmpty) return null;
+    final match = _wallets.where((w) => w.id == _defaultWalletId && !w.isArchived);
+    if (match.isNotEmpty) return match.first;
+    return null;
+  }
+
+  String getWalletName(String? walletId) {
+    if (walletId == null || walletId.isEmpty) return 'Tanpa Dompet';
+    final match = _wallets.where((w) => w.id == walletId);
+    if (match.isNotEmpty) return match.first.name;
+    return 'Dompet Tidak Dikenal';
+  }
+
+  String getJournalName(String? journalId) {
+    if (journalId == null || journalId.isEmpty) return 'Tanpa Jurnal';
+    final match = _journals.where((j) => j.id == journalId);
+    if (match.isNotEmpty) return match.first.name;
+    return 'Jurnal Tidak Dikenal';
+  }
+
+  String getCategoryName(String? categoryId) {
+    if (categoryId == null || categoryId.isEmpty) return 'Umum';
+    final match = _categories.where((c) => c.id == categoryId);
+    if (match.isNotEmpty) return match.first.name;
+    return CategoryItem.getById(categoryId).name;
+  }
+
   bool get isBalanceMasked => _isBalanceMasked;
   SyncStatus get syncStatus => _syncStatus;
 
@@ -423,6 +662,11 @@ class RinariState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setDefaultWallet(String id) {
+    _defaultWalletId = id;
+    notifyListeners();
+  }
+
   void addJournal(JournalContext journal) {
     _journals.add(journal);
     notifyListeners();
@@ -434,9 +678,9 @@ class RinariState extends ChangeNotifier {
     buffer.writeln('ID,Tanggal,Waktu,Tipe,Deskripsi,Kategori,Nominal,Dompet,Jurnal,CatatanReflektif');
 
     for (final tx in _transactions) {
-      final category = CategoryItem.getById(tx.categoryId).name;
-      final wallet = _wallets.firstWhere((w) => w.id == tx.walletId, orElse: () => _wallets.first).name;
-      final journal = _journals.firstWhere((j) => j.id == tx.journalId, orElse: () => _journals.first).name;
+      final category = getCategoryName(tx.categoryId).replaceAll('"', '""');
+      final wallet = getWalletName(tx.walletId).replaceAll('"', '""');
+      final journal = getJournalName(tx.journalId).replaceAll('"', '""');
       final dateStr = DateFormat('yyyy-MM-dd').format(tx.timestamp);
       final timeStr = DateFormat('HH:mm:ss').format(tx.timestamp);
       final typeStr = tx.isNote ? 'Catatan' : (tx.type == TransactionType.expense ? 'Pengeluaran' : 'Pemasukan');
@@ -486,6 +730,9 @@ class RinariState extends ChangeNotifier {
 
   void _initializeMockData() {
     _journals = List.from(JournalContext.defaultJournals);
+    _categories = List.from(CategoryItem.defaultCategories);
+    _activeJournalId = 'personal';
+    _defaultWalletId = 'wallet_cash';
 
     _wallets = [
       const Wallet(id: 'wallet_cash', name: 'Kas Tunai', type: WalletType.cash, balance: 450000),

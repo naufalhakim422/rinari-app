@@ -24,11 +24,13 @@ void main() async {
     ),
   );
 
-  runApp(const RinariApp());
+  final state = RinariState(autoInitialize: true);
+  runApp(RinariApp(state: state));
 }
 
 class RinariApp extends StatefulWidget {
-  const RinariApp({super.key});
+  final RinariState? state;
+  const RinariApp({super.key, this.state});
 
   @override
   State<RinariApp> createState() => _RinariAppState();
@@ -36,16 +38,25 @@ class RinariApp extends StatefulWidget {
 
 class _RinariAppState extends State<RinariApp> {
   late final RinariState _state;
+  late final bool _ownsState;
 
   @override
   void initState() {
     super.initState();
-    _state = RinariState();
+    if (widget.state != null) {
+      _state = widget.state!;
+      _ownsState = false;
+    } else {
+      _state = RinariState();
+      _ownsState = true;
+    }
   }
 
   @override
   void dispose() {
-    _state.dispose();
+    if (_ownsState) {
+      _state.dispose();
+    }
     super.dispose();
   }
 
@@ -60,7 +71,13 @@ class _RinariAppState extends State<RinariApp> {
           theme: RinariTheme.lightTheme,
           darkTheme: RinariTheme.darkTheme,
           themeMode: _state.themeMode,
-          home: MainNavigationShell(state: _state),
+          home: _state.isLoading
+              ? const Scaffold(
+                  body: Center(
+                    child: CircularProgressIndicator(),
+                  ),
+                )
+              : MainNavigationShell(state: _state),
         );
       },
     );

@@ -37,10 +37,9 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
 
   @override
   Widget build(BuildContext context) {
-    final activeJournal = widget.state.journals.firstWhere(
-      (j) => j.id == widget.state.activeJournalId,
-      orElse: () => widget.state.journals.first,
-    );
+    final activeJournal = widget.state.activeJournal;
+    final journalName = activeJournal?.name ?? 'Tanpa Jurnal';
+    final journalIcon = activeJournal?.icon ?? Icons.book_outlined;
 
     return Scaffold(
       appBar: AppBar(
@@ -69,11 +68,11 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(activeJournal.icon, size: 12, color: RinariColors.textSecondaryOf(context)),
+                    Icon(journalIcon, size: 12, color: RinariColors.textSecondaryOf(context)),
                     const SizedBox(width: 4),
                     Flexible(
                       child: Text(
-                        activeJournal.name,
+                        journalName,
                         style: RinariTypography.labelSmallOf(context).copyWith(fontSize: 10),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

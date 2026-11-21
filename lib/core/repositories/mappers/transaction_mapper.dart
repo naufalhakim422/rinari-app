@@ -1,0 +1,111 @@
+import 'package:drift/drift.dart';
+import '../../database/rinari_database.dart';
+import '../../models/category_item.dart';
+import '../../models/transaction_item.dart';
+import 'category_mapper.dart';
+
+class TransactionMapper {
+  static TransactionItem toDomain(TransactionEntry entry) {
+    return TransactionItem(
+      id: entry.id,
+      description: entry.description,
+      amount: entry.isNote == 1 ? 0.0 : entry.amount.toDouble(),
+      type: CategoryMapper.mapTypeToDomain(entry.type),
+      categoryId: entry.categoryId ?? '',
+      walletId: entry.walletId ?? '',
+      journalId: entry.journalId,
+      timestamp: DateTime.fromMillisecondsSinceEpoch(entry.timestamp, isUtc: true),
+      rawInputText: entry.rawInputText,
+      isNote: entry.isNote == 1,
+    );
+  }
+
+  static TransactionEntriesCompanion toCompanion(
+    TransactionItem domain, {
+    String? originalCurrencyCode,
+    String? convertedCurrencyCode,
+    int? exchangeRateScaled,
+    int? convertedAmount,
+    String? timezoneName,
+    int? timezoneOffsetMinutes,
+    String? syncStatus,
+    int? isSystemAdjustment,
+    int? isReversal,
+    String? reversalOfTransactionId,
+    int? isReversed,
+    int? isDeleted,
+    DateTime? deletedAt,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) {
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final createdMs = createdAt?.toUtc().millisecondsSinceEpoch ?? domain.timestamp.millisecondsSinceEpoch;
+    final updatedMs = updatedAt?.toUtc().millisecondsSinceEpoch ?? nowMs;
+    final isNoteFlag = domain.isNote || domain.type == TransactionType.note;
+
+    final origCurrency = (originalCurrencyCode ?? 'IDR').toUpperCase();
+    final convCurrency = (convertedCurrencyCode ?? origCurrency).toUpperCase();
+
+    if (isNoteFlag) {
+      return TransactionEntriesCompanion(
+        id: Value(domain.id),
+        walletId: Value(domain.walletId.isNotEmpty ? domain.walletId : null),
+        journalId: Value(domain.journalId),
+        categoryId: Value(domain.categoryId.isNotEmpty ? domain.categoryId : null),
+        type: const Value('NOTE'),
+        amount: const Value(0),
+        convertedAmount: const Value(0),
+        originalCurrencyCode: Value(origCurrency),
+        convertedCurrencyCode: Value(origCurrency), // Identical for NOTE contract
+        exchangeRateScaled: const Value(100000000),
+        timestamp: Value(domain.timestamp.millisecondsSinceEpoch),
+        timezoneName: Value(timezoneName ?? 'Asia/Jakarta'),
+        timezoneOffsetMinutes: Value((timezoneOffsetMinutes ?? domain.timestamp.timeZoneOffset.inMinutes).clamp(-720, 840)),
+        description: Value(domain.description),
+        rawInputText: Value(domain.rawInputText),
+        syncStatus: Value(syncStatus ?? 'PENDING'),
+        isNote: const Value(1),
+        isSystemAdjustment: const Value(0),
+        isReversal: const Value(0),
+        reversalOfTransactionId: const Value(null),
+        isReversed: const Value(0),
+        isDeleted: Value(isDeleted ?? 0),
+        deletedAt: Value(deletedAt?.toUtc().millisecondsSinceEpoch),
+        createdAt: Value(createdMs),
+        updatedAt: Value(updatedMs),
+      );
+    }
+
+    final amt = domain.amount.round();
+    final convAmt = convertedAmount ?? amt;
+    final rateScaled = exchangeRateScaled ?? (origCurrency == convCurrency ? 100000000 : 100000000);
+
+    return TransactionEntriesCompanion(
+      id: Value(domain.id),
+      walletId: Value(domain.walletId),
+      journalId: Value(domain.journalId),
+      categoryId: Value(domain.categoryId),
+      type: Value(CategoryMapper.mapTypeToDb(domain.type)),
+      amount: Value(amt),
+      convertedAmount: Value(convAmt),
+      originalCurrencyCode: Value(origCurrency),
+      convertedCurrencyCode: Value(convCurrency),
+      exchangeRateScaled: Value(rateScaled),
+      timestamp: Value(domain.timestamp.millisecondsSinceEpoch),
+      timezoneName: Value(timezoneName ?? 'Asia/Jakarta'),
+      timezoneOffsetMinutes: Value((timezoneOffsetMinutes ?? domain.timestamp.timeZoneOffset.inMinutes).clamp(-720, 840)),
+      description: Value(domain.description),
+      rawInputText: Value(domain.rawInputText),
+      syncStatus: Value(syncStatus ?? 'PENDING'),
+      isNote: const Value(0),
+      isSystemAdjustment: Value(isSystemAdjustment ?? 0),
+      isReversal: Value(isReversal ?? 0),
+      reversalOfTransactionId: Value(reversalOfTransactionId),
+      isReversed: Value(isReversed ?? 0),
+      isDeleted: Value(isDeleted ?? 0),
+      deletedAt: Value(deletedAt?.toUtc().millisecondsSinceEpoch),
+      createdAt: Value(createdMs),
+      updatedAt: Value(updatedMs),
+    );
+  }
+}

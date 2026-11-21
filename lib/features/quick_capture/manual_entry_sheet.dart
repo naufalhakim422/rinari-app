@@ -20,13 +20,20 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
 
   TransactionType _selectedType = TransactionType.expense;
   late String _selectedCategoryId;
-  late String _selectedWalletId;
+  String? _selectedWalletId;
 
   @override
   void initState() {
     super.initState();
     _selectedCategoryId = 'food';
-    _selectedWalletId = widget.state.defaultWalletId;
+    final defaultId = widget.state.defaultWalletIdOrNull;
+    if (defaultId != null && widget.state.activeWallets.any((w) => w.id == defaultId)) {
+      _selectedWalletId = defaultId;
+    } else if (widget.state.activeWallets.isNotEmpty) {
+      _selectedWalletId = widget.state.activeWallets.first.id;
+    } else {
+      _selectedWalletId = null;
+    }
   }
 
   @override
@@ -49,11 +56,26 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
         ? 0.0
         : (double.tryParse(_amountController.text.replaceAll('.', '')) ?? 0.0);
 
-    if (_selectedType != TransactionType.note && amount <= 0) {
+    final isFinancial = _selectedType != TransactionType.note;
+
+    if (isFinancial && amount <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Masukkan nominal transaksi yang valid')),
       );
       return;
+    }
+
+    if (isFinancial) {
+      if (_selectedWalletId == null ||
+          !widget.state.activeWallets.any((w) => w.id == _selectedWalletId)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Pilih dompet aktif sebelum menyimpan transaksi finansial'),
+            backgroundColor: RinariColors.expense,
+          ),
+        );
+        return;
+      }
     }
 
     final now = DateTime.now();
@@ -63,10 +85,10 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
       amount: amount,
       type: _selectedType,
       categoryId: _selectedCategoryId,
-      walletId: _selectedWalletId,
-      journalId: widget.state.activeJournalId,
+      walletId: _selectedWalletId ?? '',
+      journalId: widget.state.activeJournalIdOrNull ?? '',
       timestamp: now,
-      isNote: _selectedType == TransactionType.note,
+      isNote: !isFinancial,
     );
 
     widget.state.addTransaction(item);
@@ -176,9 +198,36 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
             ),
             const SizedBox(height: 12),
 
+            if (_selectedType != TransactionType.note && widget.state.activeWallets.isEmpty) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: RinariColors.expense.withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: RinariColors.expense.withOpacity(0.25)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.account_balance_wallet_outlined, size: 20, color: RinariColors.expense),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Belum ada dompet aktif. Tambahkan dompet di menu Sumber Dana sebelum mencatat transaksi finansial.',
+                        style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
             DropdownButtonFormField<String>(
-              value: _selectedWalletId,
+              value: widget.state.activeWallets.any((w) => w.id == _selectedWalletId)
+                  ? _selectedWalletId
+                  : null,
               decoration: const InputDecoration(labelText: 'Sumber Dana'),
+              hint: Text(widget.state.activeWallets.isNotEmpty ? 'Pilih Dompet' : 'Belum ada dompet aktif'),
               items: widget.state.activeWallets.map((w) {
                 return DropdownMenuItem(
                   value: w.id,
@@ -191,16 +240,22 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
                   ),
                 );
               }).toList(),
-              onChanged: (val) {
-                if (val != null) setState(() => _selectedWalletId = val);
-              },
+              onChanged: widget.state.activeWallets.isNotEmpty
+                  ? (val) {
+                      if (val != null) setState(() => _selectedWalletId = val);
+                    }
+                  : null,
             ),
             const SizedBox(height: 20),
 
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: _save,
+                onPressed: (_selectedType == TransactionType.note ||
+                        (_selectedWalletId != null &&
+                            widget.state.activeWallets.any((w) => w.id == _selectedWalletId)))
+                    ? _save
+                    : null,
                 child: const Text('Simpan Transaksi'),
               ),
             ),

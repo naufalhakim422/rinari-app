@@ -174,14 +174,11 @@ class _JournalScreenState extends State<JournalScreen> {
 
                             // Items for this day
                             ...items.map((item) {
-                              final wallet = widget.state.wallets.firstWhere(
-                                (w) => w.id == item.walletId,
-                                orElse: () => widget.state.wallets.first,
-                              );
+                              final walletName = widget.state.getWalletName(item.walletId);
 
                               return RinariJournalItemCard(
                                 item: item,
-                                walletName: wallet.name,
+                                walletName: walletName,
                                 onTap: () {
                                   showModalBottomSheet(
                                     context: context,

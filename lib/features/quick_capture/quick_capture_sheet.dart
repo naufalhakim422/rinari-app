@@ -74,6 +74,17 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
   void _saveAll() {
     if (_parsedResults.isEmpty) return;
 
+    final hasFinancial = _parsedResults.any((p) => !p.isNote);
+    if (hasFinancial && !widget.state.hasDefaultWallet) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Tidak ada dompet aktif. Buat atau aktifkan dompet terlebih dahulu.'),
+          backgroundColor: RinariColors.expense,
+        ),
+      );
+      return;
+    }
+
     final now = DateTime.now();
     final itemsToSave = <TransactionItem>[];
 
@@ -86,8 +97,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
           amount: p.amount,
           type: p.type,
           categoryId: p.categoryId,
-          walletId: widget.state.defaultWalletId,
-          journalId: widget.state.activeJournalId,
+          walletId: widget.state.defaultWalletIdOrNull ?? '',
+          journalId: widget.state.activeJournalIdOrNull ?? '',
           timestamp: now,
           rawInputText: p.rawSegment,
           isNote: p.isNote,
@@ -277,6 +288,30 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
 
               const SizedBox(height: 12),
 
+              if (!widget.state.hasDefaultWallet && _parsedResults.any((p) => !p.isNote)) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: RinariColors.expense.withOpacity(0.08),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: RinariColors.expense.withOpacity(0.25)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.account_balance_wallet_outlined, size: 20, color: RinariColors.expense),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Belum ada dompet aktif. Tambahkan dompet di menu Sumber Dana sebelum mencatat transaksi finansial.',
+                          style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
               // Action Buttons Row: Simpan / Edit Ulang
               Row(
                 children: [
@@ -294,7 +329,9 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   Expanded(
                     flex: 2,
                     child: ElevatedButton(
-                      onPressed: _saveAll,
+                      onPressed: (!widget.state.hasDefaultWallet && _parsedResults.any((p) => !p.isNote))
+                          ? null
+                          : _saveAll,
                       child: Text(
                         _parsedResults.length > 1
                             ? 'Simpan ${_parsedResults.length} Catatan'
