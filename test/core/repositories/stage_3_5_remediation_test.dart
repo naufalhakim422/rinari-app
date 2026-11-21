@@ -265,7 +265,8 @@ void main() {
       expect(walletsCardFinder, findsOneWidget);
 
       await tester.tap(walletsCardFinder);
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
 
       // Verified: WalletsScreen is pushed
       expect(find.byType(WalletsScreen), findsOneWidget);
@@ -288,7 +289,8 @@ void main() {
       expect(journalsCardFinder, findsOneWidget);
 
       await tester.tap(journalsCardFinder);
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
 
       // Verified: JournalManagementScreen is pushed
       expect(find.byType(JournalManagementScreen), findsOneWidget);
