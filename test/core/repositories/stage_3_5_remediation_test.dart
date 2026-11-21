@@ -36,8 +36,8 @@ void main() {
       // Simulate empty state
       state.resetAllData();
       // Clear wallets to simulate zero-state
-      while (state.wallets.isNotEmpty) {
-        state.archiveWallet(state.wallets.first.id);
+      while (state.activeWallets.isNotEmpty) {
+        state.archiveWallet(state.activeWallets.first.id);
       }
 
       expect(state.activeWallets, isEmpty);
