@@ -208,11 +208,14 @@ class RinariBalanceCard extends StatelessWidget {
                     color: expenseChangePercent > 0 ? RinariColors.expense : RinariColors.emerald,
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    '${expenseChangePercent.abs().toStringAsFixed(1)}% ${expenseChangePercent > 0 ? "lebih tinggi" : "lebih hemat"} dibanding bulan lalu',
-                    style: RinariTypography.labelSmall.copyWith(
-                      color: expenseChangePercent > 0 ? RinariColors.expense : RinariColors.emerald,
-                      fontWeight: FontWeight.w600,
+                  Flexible(
+                    child: Text(
+                      '${expenseChangePercent.abs().toStringAsFixed(1)}% ${expenseChangePercent > 0 ? "lebih tinggi" : "lebih hemat"} dibanding bulan lalu',
+                      overflow: TextOverflow.ellipsis,
+                      style: RinariTypography.labelSmall.copyWith(
+                        color: expenseChangePercent > 0 ? RinariColors.expense : RinariColors.emerald,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],

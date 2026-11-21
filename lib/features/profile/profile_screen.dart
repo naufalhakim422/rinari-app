@@ -396,13 +396,22 @@ class ProfileScreen extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
-                          children: [
-                            const Icon(Icons.verified, color: RinariColors.emerald, size: 20),
-                            const SizedBox(width: 8),
-                            Text('Paket Akun RINARI', style: RinariTypography.titleMediumOf(context)),
-                          ],
+                        Expanded(
+                          child: Row(
+                            children: [
+                              const Icon(Icons.verified, color: RinariColors.emerald, size: 20),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  'Paket Akun RINARI',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: RinariTypography.titleMediumOf(context),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
