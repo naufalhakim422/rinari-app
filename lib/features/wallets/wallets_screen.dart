@@ -74,7 +74,14 @@ class WalletsScreen extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Daftar Dompet & Rekening', style: RinariTypography.titleMedium),
+                  const Expanded(
+                    child: Text(
+                      'Daftar Dompet & Rekening',
+                      style: RinariTypography.titleMedium,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   TextButton.icon(
                     onPressed: () => _openAddWallet(context),
                     icon: const Icon(Icons.add, size: 16),
