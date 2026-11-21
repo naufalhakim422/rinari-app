@@ -9,12 +9,14 @@ class RinariJournalItemCard extends StatelessWidget {
   final TransactionItem item;
   final String walletName;
   final VoidCallback onTap;
+  final String? currency;
 
   const RinariJournalItemCard({
     super.key,
     required this.item,
     required this.walletName,
     required this.onTap,
+    this.currency,
   });
 
   @override
@@ -111,7 +113,7 @@ class RinariJournalItemCard extends StatelessWidget {
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerRight,
               child: Text(
-                CurrencyFormatter.format(item.amount, showSign: true, isExpense: isExpense),
+                CurrencyFormatter.format(item.amount, currency: currency, showSign: true, isExpense: isExpense),
                 style: RinariTypography.financialAmount.copyWith(
                   color: isExpense ? RinariColors.expense : RinariColors.income,
                   fontSize: 15,

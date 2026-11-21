@@ -54,7 +54,7 @@ class WalletsScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      CurrencyFormatter.format(state.totalBalance),
+                      CurrencyFormatter.format(state.totalBalance, currency: state.currencyCode),
                       style: RinariTypography.display.copyWith(
                         fontSize: 24,
                         fontWeight: FontWeight.w700,
@@ -136,7 +136,7 @@ class WalletsScreen extends StatelessWidget {
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerRight,
                         child: Text(
-                          CurrencyFormatter.format(wallet.balance),
+                          CurrencyFormatter.format(wallet.balance, currency: wallet.currency),
                           style: RinariTypography.financialAmount.copyWith(
                             fontSize: 15,
                             fontWeight: FontWeight.w700,

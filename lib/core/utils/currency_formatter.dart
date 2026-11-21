@@ -1,14 +1,70 @@
 import 'package:intl/intl.dart';
 
 class CurrencyFormatter {
-  static final NumberFormat _idrFormat = NumberFormat.currency(
-    locale: 'id_ID',
-    symbol: 'Rp ',
-    decimalDigits: 0,
-  );
+  static final Map<String, NumberFormat> _formatters = {};
 
-  static String format(double amount, {bool showSign = false, bool isExpense = false}) {
-    final formatted = _idrFormat.format(amount.abs());
+  static NumberFormat _getFormatter(String currencyCode, {int? decimalDigits}) {
+    final cleanCode = extractCurrencyCode(currencyCode);
+    final key = '$cleanCode-${decimalDigits ?? 'def'}';
+    if (_formatters.containsKey(key)) return _formatters[key]!;
+
+    NumberFormat nf;
+    switch (cleanCode) {
+      case 'USD':
+        nf = NumberFormat.currency(
+          locale: 'en_US',
+          symbol: '\$ ',
+          decimalDigits: decimalDigits ?? 2,
+        );
+        break;
+      case 'EUR':
+        nf = NumberFormat.currency(
+          locale: 'de_DE',
+          symbol: '€ ',
+          decimalDigits: decimalDigits ?? 2,
+        );
+        break;
+      case 'SGD':
+        nf = NumberFormat.currency(
+          locale: 'en_SG',
+          symbol: 'S\$ ',
+          decimalDigits: decimalDigits ?? 2,
+        );
+        break;
+      case 'IDR':
+      default:
+        nf = NumberFormat.currency(
+          locale: 'id_ID',
+          symbol: 'Rp ',
+          decimalDigits: decimalDigits ?? 0,
+        );
+        break;
+    }
+    _formatters[key] = nf;
+    return nf;
+  }
+
+  static String extractCurrencyCode(String? currency) {
+    if (currency == null || currency.trim().isEmpty) return 'IDR';
+    final upper = currency.toUpperCase().trim();
+    if (upper.contains('USD')) return 'USD';
+    if (upper.contains('EUR')) return 'EUR';
+    if (upper.contains('SGD')) return 'SGD';
+    if (upper.contains('IDR')) return 'IDR';
+    final match = RegExp(r'[A-Z]{3}').firstMatch(upper);
+    if (match != null) return match.group(0)!;
+    return 'IDR';
+  }
+
+  static String format(
+    double amount, {
+    String? currency = 'IDR',
+    bool showSign = false,
+    bool isExpense = false,
+    int? decimalDigits,
+  }) {
+    final formatter = _getFormatter(currency ?? 'IDR', decimalDigits: decimalDigits);
+    final formatted = formatter.format(amount.abs());
     if (showSign) {
       if (isExpense) {
         return '-$formatted';

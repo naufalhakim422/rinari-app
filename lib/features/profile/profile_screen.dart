@@ -13,8 +13,9 @@ import 'settings_screen.dart';
 
 class ProfileScreen extends StatelessWidget {
   final RinariState state;
+  final VoidCallback? onNavigateToJournal;
 
-  const ProfileScreen({super.key, required this.state});
+  const ProfileScreen({super.key, required this.state, this.onNavigateToJournal});
 
   void _showEditProfileDialog(BuildContext context) {
     final nameCtrl = TextEditingController(text: state.userName);
@@ -338,6 +339,7 @@ class ProfileScreen extends StatelessWidget {
                       value: '${state.transactions.length}',
                       icon: Icons.receipt_long_outlined,
                       iconColor: primaryColor,
+                      onTap: onNavigateToJournal,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -348,6 +350,14 @@ class ProfileScreen extends StatelessWidget {
                       value: '${state.activeWallets.length}',
                       icon: Icons.account_balance_wallet_outlined,
                       iconColor: RinariColors.emerald,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => WalletsScreen(state: state),
+                          ),
+                        );
+                      },
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -358,6 +368,14 @@ class ProfileScreen extends StatelessWidget {
                       value: '${state.journals.length}',
                       icon: Icons.book_outlined,
                       iconColor: isDark ? RinariColors.darkPrimaryInk : RinariColors.brandPrimary,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => JournalManagementScreen(state: state),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ],
@@ -502,34 +520,42 @@ class ProfileScreen extends StatelessWidget {
     required String value,
     required IconData icon,
     required Color iconColor,
+    VoidCallback? onTap,
   }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-      decoration: BoxDecoration(
-        color: RinariColors.surfaceOf(context),
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: RinariColors.borderOf(context)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 18, color: iconColor),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            style: RinariTypography.titleMediumOf(context).copyWith(
-              fontWeight: FontWeight.w800,
-              fontSize: 18,
-            ),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          decoration: BoxDecoration(
+            color: RinariColors.surfaceOf(context),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: RinariColors.borderOf(context)),
           ),
-          const SizedBox(height: 2),
-          Text(
-            title,
-            style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 10),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 18, color: iconColor),
+              const SizedBox(height: 8),
+              Text(
+                value,
+                style: RinariTypography.titleMediumOf(context).copyWith(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 18,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                title,
+                style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 10),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

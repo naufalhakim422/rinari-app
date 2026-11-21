@@ -28,6 +28,17 @@ enum SyncStatus {
   const SyncStatus(this.label, this.icon, this.color);
 }
 
+enum JournalPeriodFilter {
+  allTime('Semua Waktu'),
+  today('Hari Ini'),
+  last7Days('7 Hari Terakhir'),
+  thisMonth('Bulan Ini'),
+  custom('Pilih Rentang');
+
+  final String label;
+  const JournalPeriodFilter(this.label);
+}
+
 class RinariState extends ChangeNotifier {
   final PreferencesService _prefs;
   RinariRepositories? _repos;
@@ -59,6 +70,8 @@ class RinariState extends ChangeNotifier {
   String? _selectedCategoryFilter;
   String? _selectedWalletFilter;
   String? _selectedJournalFilter;
+  JournalPeriodFilter _selectedPeriodFilter = JournalPeriodFilter.allTime;
+  DateTimeRange? _customDateRange;
 
   // Preferensi Personalisasi (Persisten)
   ThemeMode _themeMode = ThemeMode.system;
@@ -296,13 +309,17 @@ class RinariState extends ChangeNotifier {
   List<CategoryItem> get categories => List.unmodifiable(_categories);
 
   String get activeJournalId => _activeJournalId ?? '';
-  String get defaultWalletId => _defaultWalletId ?? '';
+  String get defaultWalletId => defaultWallet?.id ?? '';
   String? get activeJournalIdOrNull => _activeJournalId;
-  String? get defaultWalletIdOrNull => _defaultWalletId;
+  String? get defaultWalletIdOrNull => defaultWallet?.id;
   bool get hasActiveJournal => _activeJournalId != null && _journals.any((j) => j.id == _activeJournalId);
-  bool get hasDefaultWallet =>
-      _defaultWalletId != null &&
-      _wallets.any((w) => w.id == _defaultWalletId && !w.isArchived);
+  bool get hasDefaultWallet {
+    if (_defaultWalletId != null &&
+        _wallets.any((w) => w.id == _defaultWalletId && !w.isArchived)) {
+      return true;
+    }
+    return activeWallets.isNotEmpty;
+  }
 
   JournalContext? get activeJournal {
     if (_activeJournalId == null || _activeJournalId!.isEmpty) return null;
@@ -312,17 +329,30 @@ class RinariState extends ChangeNotifier {
   }
 
   Wallet? get defaultWallet {
-    if (_defaultWalletId == null || _defaultWalletId!.isEmpty) return null;
-    final match = _wallets.where((w) => w.id == _defaultWalletId && !w.isArchived);
-    if (match.isNotEmpty) return match.first;
+    if (_defaultWalletId != null && _defaultWalletId!.isNotEmpty) {
+      final match = _wallets.where((w) => w.id == _defaultWalletId && !w.isArchived);
+      if (match.isNotEmpty) return match.first;
+    }
+    if (activeWallets.isNotEmpty) return activeWallets.first;
     return null;
   }
+
+  String get currencyCode => CurrencyFormatter.extractCurrencyCode(_currency);
+  JournalPeriodFilter get selectedPeriodFilter => _selectedPeriodFilter;
+  DateTimeRange? get customDateRange => _customDateRange;
 
   String getWalletName(String? walletId) {
     if (walletId == null || walletId.isEmpty) return 'Tanpa Dompet';
     final match = _wallets.where((w) => w.id == walletId);
     if (match.isNotEmpty) return match.first.name;
     return 'Dompet Tidak Dikenal';
+  }
+
+  String getWalletCurrency(String? walletId) {
+    if (walletId == null || walletId.isEmpty) return currencyCode;
+    final match = _wallets.where((w) => w.id == walletId);
+    if (match.isNotEmpty) return match.first.currency;
+    return currencyCode;
   }
 
   String getJournalName(String? journalId) {
@@ -424,6 +454,44 @@ class RinariState extends ChangeNotifier {
       if (_selectedJournalFilter != null) {
         if (t.journalId != _selectedJournalFilter) return false;
       }
+      if (_selectedPeriodFilter != JournalPeriodFilter.allTime) {
+        final now = DateTime.now();
+        final txTime = t.timestamp.toLocal();
+        switch (_selectedPeriodFilter) {
+          case JournalPeriodFilter.today:
+            final startOfToday = DateTime(now.year, now.month, now.day);
+            final endOfToday = startOfToday.add(const Duration(days: 1));
+            if (txTime.isBefore(startOfToday) || !txTime.isBefore(endOfToday)) {
+              return false;
+            }
+            break;
+          case JournalPeriodFilter.last7Days:
+            final startOfWindow = DateTime(now.year, now.month, now.day).subtract(const Duration(days: 6));
+            final endOfWindow = DateTime(now.year, now.month, now.day).add(const Duration(days: 1));
+            if (txTime.isBefore(startOfWindow) || !txTime.isBefore(endOfWindow)) {
+              return false;
+            }
+            break;
+          case JournalPeriodFilter.thisMonth:
+            final startOfMonth = DateTime(now.year, now.month, 1);
+            final nextMonth = now.month == 12 ? DateTime(now.year + 1, 1, 1) : DateTime(now.year, now.month + 1, 1);
+            if (txTime.isBefore(startOfMonth) || !txTime.isBefore(nextMonth)) {
+              return false;
+            }
+            break;
+          case JournalPeriodFilter.custom:
+            if (_customDateRange != null) {
+              final start = DateTime(_customDateRange!.start.year, _customDateRange!.start.month, _customDateRange!.start.day);
+              final end = DateTime(_customDateRange!.end.year, _customDateRange!.end.month, _customDateRange!.end.day).add(const Duration(days: 1));
+              if (txTime.isBefore(start) || !txTime.isBefore(end)) {
+                return false;
+              }
+            }
+            break;
+          case JournalPeriodFilter.allTime:
+            break;
+        }
+      }
       return true;
     }).toList()
       ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
@@ -508,12 +576,20 @@ class RinariState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setPeriodFilter(JournalPeriodFilter filter, {DateTimeRange? customRange}) {
+    _selectedPeriodFilter = filter;
+    _customDateRange = customRange;
+    notifyListeners();
+  }
+
   void resetFilters() {
     _searchQuery = '';
     _selectedTypeFilter = null;
     _selectedCategoryFilter = null;
     _selectedWalletFilter = null;
     _selectedJournalFilter = null;
+    _selectedPeriodFilter = JournalPeriodFilter.allTime;
+    _customDateRange = null;
     notifyListeners();
   }
 
@@ -646,6 +722,11 @@ class RinariState extends ChangeNotifier {
 
   void addWallet(Wallet wallet) {
     _wallets.add(wallet);
+    if (!wallet.isArchived) {
+      if (_defaultWalletId == null || !_wallets.any((w) => w.id == _defaultWalletId && !w.isArchived)) {
+        _defaultWalletId = wallet.id;
+      }
+    }
     notifyListeners();
   }
 
@@ -653,6 +734,10 @@ class RinariState extends ChangeNotifier {
     final idx = _wallets.indexWhere((w) => w.id == id);
     if (idx != -1) {
       _wallets[idx] = _wallets[idx].copyWith(isArchived: true);
+      if (_defaultWalletId == id) {
+        final remainingActive = _wallets.where((w) => !w.isArchived);
+        _defaultWalletId = remainingActive.isNotEmpty ? remainingActive.first.id : null;
+      }
       notifyListeners();
     }
   }
@@ -669,6 +754,9 @@ class RinariState extends ChangeNotifier {
 
   void addJournal(JournalContext journal) {
     _journals.add(journal);
+    if (_activeJournalId == null || !_journals.any((j) => j.id == _activeJournalId)) {
+      _activeJournalId = journal.id;
+    }
     notifyListeners();
   }
 

@@ -31,6 +31,31 @@ class _JournalScreenState extends State<JournalScreen> {
     super.dispose();
   }
 
+  void _pickCustomDateRange() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(now.year - 5),
+      lastDate: DateTime(now.year + 2),
+      initialDateRange: widget.state.customDateRange ??
+          DateTimeRange(start: now.subtract(const Duration(days: 7)), end: now),
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: Theme.of(context).colorScheme.copyWith(
+                  primary: RinariColors.brandPrimary,
+                  onPrimary: RinariColors.textInverse,
+                ),
+          ),
+          child: child!,
+        );
+      },
+    );
+    if (picked != null) {
+      widget.state.setPeriodFilter(JournalPeriodFilter.custom, customRange: picked);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -40,7 +65,8 @@ class _JournalScreenState extends State<JournalScreen> {
         final hasFilters = widget.state.searchQuery.isNotEmpty ||
             widget.state.selectedTypeFilter != null ||
             widget.state.selectedCategoryFilter != null ||
-            widget.state.selectedWalletFilter != null;
+            widget.state.selectedWalletFilter != null ||
+            widget.state.selectedPeriodFilter != JournalPeriodFilter.allTime;
 
         return Column(
           children: [
@@ -73,7 +99,7 @@ class _JournalScreenState extends State<JournalScreen> {
                   ),
                   const SizedBox(height: 8),
 
-                  // Horizontal Filter Chips
+                  // Horizontal Filter Chips: Type
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
@@ -134,6 +160,52 @@ class _JournalScreenState extends State<JournalScreen> {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 6),
+
+                  // Horizontal Filter Chips: Period
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _buildFilterChip(
+                          context: context,
+                          label: 'Semua Waktu',
+                          isSelected: widget.state.selectedPeriodFilter == JournalPeriodFilter.allTime,
+                          onTap: () => widget.state.setPeriodFilter(JournalPeriodFilter.allTime),
+                        ),
+                        const SizedBox(width: 8),
+                        _buildFilterChip(
+                          context: context,
+                          label: 'Hari Ini',
+                          isSelected: widget.state.selectedPeriodFilter == JournalPeriodFilter.today,
+                          onTap: () => widget.state.setPeriodFilter(JournalPeriodFilter.today),
+                        ),
+                        const SizedBox(width: 8),
+                        _buildFilterChip(
+                          context: context,
+                          label: '7 Hari',
+                          isSelected: widget.state.selectedPeriodFilter == JournalPeriodFilter.last7Days,
+                          onTap: () => widget.state.setPeriodFilter(JournalPeriodFilter.last7Days),
+                        ),
+                        const SizedBox(width: 8),
+                        _buildFilterChip(
+                          context: context,
+                          label: 'Bulan Ini',
+                          isSelected: widget.state.selectedPeriodFilter == JournalPeriodFilter.thisMonth,
+                          onTap: () => widget.state.setPeriodFilter(JournalPeriodFilter.thisMonth),
+                        ),
+                        const SizedBox(width: 8),
+                        _buildFilterChip(
+                          context: context,
+                          label: widget.state.selectedPeriodFilter == JournalPeriodFilter.custom && widget.state.customDateRange != null
+                              ? '${widget.state.customDateRange!.start.day}/${widget.state.customDateRange!.start.month} - ${widget.state.customDateRange!.end.day}/${widget.state.customDateRange!.end.month}'
+                              : 'Pilih Tanggal',
+                          isSelected: widget.state.selectedPeriodFilter == JournalPeriodFilter.custom,
+                          onTap: _pickCustomDateRange,
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -179,6 +251,7 @@ class _JournalScreenState extends State<JournalScreen> {
                               return RinariJournalItemCard(
                                 item: item,
                                 walletName: walletName,
+                                currency: widget.state.getWalletCurrency(item.walletId),
                                 onTap: () {
                                   showModalBottomSheet(
                                     context: context,
@@ -262,7 +335,7 @@ class _JournalScreenState extends State<JournalScreen> {
             children: [
               if (dailyIncome > 0) ...[
                 Text(
-                  '+${CurrencyFormatter.format(dailyIncome)}',
+                  '+${CurrencyFormatter.format(dailyIncome, currency: widget.state.currencyCode)}',
                   style: RinariTypography.labelSmall.copyWith(
                     color: RinariColors.income,
                     fontSize: 11,
@@ -272,7 +345,7 @@ class _JournalScreenState extends State<JournalScreen> {
               ],
               if (dailyExpense > 0)
                 Text(
-                  '-${CurrencyFormatter.format(dailyExpense)}',
+                  '-${CurrencyFormatter.format(dailyExpense, currency: widget.state.currencyCode)}',
                   style: RinariTypography.labelSmall.copyWith(
                     color: RinariColors.expense,
                     fontSize: 11,

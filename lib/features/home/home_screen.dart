@@ -70,6 +70,7 @@ class HomeScreen extends StatelessWidget {
                   monthlyIncome: state.monthlyIncome,
                   monthlyExpense: state.monthlyExpense,
                   expenseChangePercent: state.expenseChangePercent,
+                  currency: state.currencyCode,
                 ),
                 const SizedBox(height: 16),
 
@@ -165,6 +166,7 @@ class HomeScreen extends StatelessWidget {
                     return RinariJournalItemCard(
                       item: item,
                       walletName: walletName,
+                      currency: state.getWalletCurrency(item.walletId),
                       onTap: () {
                         showModalBottomSheet(
                           context: context,
@@ -237,8 +239,8 @@ class HomeScreen extends StatelessWidget {
                   alignment: Alignment.centerLeft,
                   child: Text(
                     state.isBalanceMasked
-                        ? 'Rp ••••••'
-                        : CurrencyFormatter.format(wallet.balance),
+                        ? '${wallet.currency} ••••••'
+                        : CurrencyFormatter.format(wallet.balance, currency: wallet.currency),
                     style: RinariTypography.financialAmount.copyWith(
                       fontSize: 13,
                       color: RinariColors.textPrimaryOf(context),

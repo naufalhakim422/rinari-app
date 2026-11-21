@@ -10,6 +10,7 @@ class RinariBalanceCard extends StatelessWidget {
   final double monthlyIncome;
   final double monthlyExpense;
   final double expenseChangePercent;
+  final String currency;
 
   const RinariBalanceCard({
     super.key,
@@ -19,10 +20,13 @@ class RinariBalanceCard extends StatelessWidget {
     required this.monthlyIncome,
     required this.monthlyExpense,
     required this.expenseChangePercent,
+    this.currency = 'IDR',
   });
 
   @override
   Widget build(BuildContext context) {
+    final symbol = currency == 'IDR' ? 'Rp' : currency;
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -91,19 +95,19 @@ class RinariBalanceCard extends StatelessWidget {
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
-              isMasked ? 'Rp •••••••••' : CurrencyFormatter.format(totalBalance),
+              isMasked ? '$symbol •••••••••' : CurrencyFormatter.format(totalBalance, currency: currency),
               style: RinariTypography.display.copyWith(
                 color: RinariColors.textPrimaryOf(context),
                 fontWeight: FontWeight.w700,
               ),
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
 
           Divider(height: 1, color: RinariColors.dividerOf(context)),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
-          // Monthly In & Out Row
+          // Month Stats Row: Income & Expense
           Row(
             children: [
               // Income
@@ -130,7 +134,7 @@ class RinariBalanceCard extends StatelessWidget {
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        isMasked ? 'Rp ••••••' : CurrencyFormatter.format(monthlyIncome),
+                        isMasked ? '$symbol ••••••' : CurrencyFormatter.format(monthlyIncome, currency: currency),
                         style: RinariTypography.financialAmount.copyWith(
                           color: RinariColors.income,
                           fontSize: 15,
@@ -172,7 +176,7 @@ class RinariBalanceCard extends StatelessWidget {
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        isMasked ? 'Rp ••••••' : CurrencyFormatter.format(monthlyExpense),
+                        isMasked ? '$symbol ••••••' : CurrencyFormatter.format(monthlyExpense, currency: currency),
                         style: RinariTypography.financialAmount.copyWith(
                           color: RinariColors.expense,
                           fontSize: 15,
@@ -184,6 +188,37 @@ class RinariBalanceCard extends StatelessWidget {
               ),
             ],
           ),
+
+          if (expenseChangePercent != 0) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: expenseChangePercent > 0
+                    ? RinariColors.expenseLight
+                    : RinariColors.emeraldLight,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    expenseChangePercent > 0 ? Icons.trending_up : Icons.trending_down,
+                    size: 14,
+                    color: expenseChangePercent > 0 ? RinariColors.expense : RinariColors.emerald,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${expenseChangePercent.abs().toStringAsFixed(1)}% ${expenseChangePercent > 0 ? "lebih tinggi" : "lebih hemat"} dibanding bulan lalu',
+                    style: RinariTypography.labelSmall.copyWith(
+                      color: expenseChangePercent > 0 ? RinariColors.expense : RinariColors.emerald,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );

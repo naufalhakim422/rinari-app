@@ -477,7 +477,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerRight,
                   child: Text(
-                    CurrencyFormatter.format(item.amount),
+                    CurrencyFormatter.format(item.amount, currency: widget.state.defaultWallet?.currency ?? widget.state.currencyCode),
                     style: RinariTypography.financialAmount.copyWith(
                       color: item.type == TransactionType.expense ? RinariColors.expense : RinariColors.income,
                     ),

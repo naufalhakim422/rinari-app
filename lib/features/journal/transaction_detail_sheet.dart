@@ -215,7 +215,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                     if (!widget.item.isNote) ...[
                       const SizedBox(height: 8),
                       Text(
-                        CurrencyFormatter.format(widget.item.amount),
+                        CurrencyFormatter.format(widget.item.amount, currency: widget.state.getWalletCurrency(widget.item.walletId)),
                         style: RinariTypography.display.copyWith(
                           fontSize: 24,
                           color: widget.item.type == TransactionType.expense

@@ -41,6 +41,7 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
       name: name,
       type: _selectedType,
       balance: balance,
+      currency: widget.state.currencyCode,
     );
 
     widget.state.addWallet(newWallet);

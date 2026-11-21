@@ -98,7 +98,10 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
             onOpenQuickCapture: _openQuickCapture,
           ),
           InsightsScreen(state: widget.state),
-          ProfileScreen(state: widget.state),
+          ProfileScreen(
+            state: widget.state,
+            onNavigateToJournal: () => _onTabSelected(1),
+          ),
         ],
       ),
       bottomNavigationBar: Container(
