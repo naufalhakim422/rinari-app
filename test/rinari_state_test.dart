@@ -20,6 +20,14 @@ void main() {
       final targetWallet = state.activeWallets.first;
       final initialWalletBal = targetWallet.balance;
 
+      // Ensure test transaction has a timestamp strictly later than any existing transaction
+      final latestExistingTime = state.transactions.isEmpty
+          ? DateTime.now()
+          : state.transactions
+              .map((t) => t.timestamp)
+              .reduce((a, b) => a.isAfter(b) ? a : b);
+      final testTimestamp = latestExistingTime.add(const Duration(seconds: 1));
+
       final newExpense = TransactionItem(
         id: 'test_exp_1',
         description: 'Beli Kopi Test',
@@ -28,7 +36,7 @@ void main() {
         categoryId: 'food',
         walletId: targetWallet.id,
         journalId: 'personal',
-        timestamp: DateTime.now(),
+        timestamp: testTimestamp,
       );
 
       state.addTransaction(newExpense);
@@ -65,6 +73,14 @@ void main() {
       final state = RinariState();
       final initialBalance = state.totalBalance;
 
+      // Ensure test note has a timestamp strictly later than any existing transaction
+      final latestExistingTime = state.transactions.isEmpty
+          ? DateTime.now()
+          : state.transactions
+              .map((t) => t.timestamp)
+              .reduce((a, b) => a.isAfter(b) ? a : b);
+      final noteTimestamp = latestExistingTime.add(const Duration(seconds: 1));
+
       final note = TransactionItem(
         id: 'note_1',
         description: 'Niat berhemat minggu ini',
@@ -73,12 +89,13 @@ void main() {
         categoryId: 'other_expense',
         walletId: state.defaultWalletId,
         journalId: 'personal',
-        timestamp: DateTime.now(),
+        timestamp: noteTimestamp,
         isNote: true,
       );
 
       state.addTransaction(note);
       expect(state.totalBalance, initialBalance);
+      expect(state.recentTransactions.first.id, 'note_1');
       expect(state.recentTransactions.first.isNote, true);
     });
 
