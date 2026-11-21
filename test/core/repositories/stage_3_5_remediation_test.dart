@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rinari_app/core/models/category_item.dart';
-import 'package:rinari_app/core/models/journal_context.dart';
 import 'package:rinari_app/core/models/transaction_item.dart';
 import 'package:rinari_app/core/models/wallet.dart';
 import 'package:rinari_app/core/state/rinari_state.dart';
@@ -47,7 +46,7 @@ void main() {
       expect(state.defaultWalletIdOrNull, isNull);
 
       // User creates new wallet "Dana"
-      final danaWallet = Wallet(
+      const danaWallet = Wallet(
         id: 'wallet_dana_1',
         name: 'Dana',
         type: WalletType.ewallet,
@@ -68,8 +67,8 @@ void main() {
 
     test('2. GAP-3.5-01: Archiving default wallet auto-re-resolves to next remaining active wallet', () {
       final state = RinariState();
-      final w1 = Wallet(id: 'w_active_1', name: 'Dompet 1', type: WalletType.cash, balance: 100000);
-      final w2 = Wallet(id: 'w_active_2', name: 'Dompet 2', type: WalletType.bank, balance: 200000);
+      const w1 = Wallet(id: 'w_active_1', name: 'Dompet 1', type: WalletType.cash, balance: 100000);
+      const w2 = Wallet(id: 'w_active_2', name: 'Dompet 2', type: WalletType.bank, balance: 200000);
 
       state.addWallet(w1);
       state.addWallet(w2);

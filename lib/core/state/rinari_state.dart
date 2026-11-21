@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' show QueryExecutor;
 import '../models/rinari_tier.dart';
 import '../repositories/rinari_repositories.dart';
 import '../services/preferences_service.dart';
+import '../utils/currency_formatter.dart';
 
 enum StateStatus {
   initial,
