@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rinari_app/core/models/category_item.dart';
 import 'package:rinari_app/core/models/transaction_item.dart';
 import 'package:rinari_app/core/models/wallet.dart';
 import 'package:rinari_app/core/state/rinari_state.dart';

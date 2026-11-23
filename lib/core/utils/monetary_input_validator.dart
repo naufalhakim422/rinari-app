@@ -1,5 +1,3 @@
-import 'currency_formatter.dart';
-
 class MonetaryValidationResult {
   final double? amount;
   final bool isValid;
@@ -30,8 +28,6 @@ class MonetaryInputValidator {
         errorMessage: 'Nominal transaksi tidak boleh kosong',
       );
     }
-
-    final cleanCode = CurrencyFormatter.extractCurrencyCode(currencyCode);
 
     // 1. Format dengan titik dan koma (misal 1,250.50 atau 1.250,50)
     if (text.contains('.') && text.contains(',')) {
