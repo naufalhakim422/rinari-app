@@ -1,4 +1,5 @@
 import 'category_item.dart';
+export 'category_item.dart' show TransactionType;
 
 class TransactionItem {
   final String id;
