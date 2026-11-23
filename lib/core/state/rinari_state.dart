@@ -393,29 +393,83 @@ class RinariState extends ChangeNotifier {
   Map<String, bool> get reminderDays => Map.unmodifiable(_reminderDays);
   RinariTier get tier => _tier;
 
-  /// Total saldo riil seluruh dompet aktif
+  /// Kumpulan kode mata uang dari seluruh dompet aktif yang ada
+  Set<String> get activeCurrencies {
+    return activeWallets
+        .map((w) => CurrencyFormatter.extractCurrencyCode(w.currency))
+        .toSet();
+  }
+
+  /// Menandakan apakah portofolio keuangan mencakup lebih dari satu mata uang
+  bool get isMultiCurrency => activeCurrencies.length > 1;
+
+  /// Agregasi saldo per mata uang (menggunakan integer arithmetic akurat)
+  Map<String, int> get balancesByCurrency {
+    final map = <String, int>{};
+    for (final w in activeWallets) {
+      final code = CurrencyFormatter.extractCurrencyCode(w.currency);
+      map[code] = (map[code] ?? 0) + w.balance.round();
+    }
+    return Map.unmodifiable(map);
+  }
+
+  /// Pemasukan bulan berjalan yang dikelompokkan secara independen per mata uang
+  Map<String, int> get monthlyIncomeByCurrency {
+    final now = DateTime.now();
+    final map = <String, int>{};
+    for (final t in _transactions) {
+      if (t.isNote || t.type != TransactionType.income) continue;
+      if (t.timestamp.year == now.year && t.timestamp.month == now.month) {
+        final cur = getWalletCurrency(t.walletId);
+        map[cur] = (map[cur] ?? 0) + t.amount.round();
+      }
+    }
+    return Map.unmodifiable(map);
+  }
+
+  /// Pengeluaran bulan berjalan yang dikelompokkan secara independen per mata uang
+  Map<String, int> get monthlyExpenseByCurrency {
+    final now = DateTime.now();
+    final map = <String, int>{};
+    for (final t in _transactions) {
+      if (t.isNote || t.type != TransactionType.expense) continue;
+      if (t.timestamp.year == now.year && t.timestamp.month == now.month) {
+        final cur = getWalletCurrency(t.walletId);
+        map[cur] = (map[cur] ?? 0) + t.amount.round();
+      }
+    }
+    return Map.unmodifiable(map);
+  }
+
+  /// Total saldo riil seluruh dompet aktif.
+  /// Jika seluruh dompet menggunakan mata uang yang sama, mengembalikan saldo total tersebut.
+  /// Jika terdapat multi-mata uang, penjumlahan lintas mata uang dilarang (financial integrity invariant).
+  /// Dalam skenario multi-mata uang, getter ini mengembalikan saldo mata uang utama/terpilih (currencyCode).
   double get totalBalance {
-    return activeWallets.fold(0.0, (sum, w) => sum + w.balance);
+    if (activeWallets.isEmpty) return 0.0;
+    final distinctCurrencies = activeCurrencies;
+    if (distinctCurrencies.length == 1) {
+      return (balancesByCurrency[distinctCurrencies.first] ?? 0).toDouble();
+    }
+    return (balancesByCurrency[currencyCode] ?? 0).toDouble();
   }
 
-  /// Total pemasukan bulan berjalan
+  /// Total pemasukan bulan berjalan.
+  /// Untuk skenario multi-mata uang, mengembalikan pemasukan untuk mata uang utama (currencyCode).
   double get monthlyIncome {
-    final now = DateTime.now();
-    return _transactions
-        .where((t) => t.type == TransactionType.income &&
-                      t.timestamp.year == now.year &&
-                      t.timestamp.month == now.month)
-        .fold(0.0, (sum, t) => sum + t.amount);
+    final byCur = monthlyIncomeByCurrency;
+    if (byCur.isEmpty) return 0.0;
+    if (byCur.length == 1) return byCur.values.first.toDouble();
+    return (byCur[currencyCode] ?? 0).toDouble();
   }
 
-  /// Total pengeluaran bulan berjalan
+  /// Total pengeluaran bulan berjalan.
+  /// Untuk skenario multi-mata uang, mengembalikan pengeluaran untuk mata uang utama (currencyCode).
   double get monthlyExpense {
-    final now = DateTime.now();
-    return _transactions
-        .where((t) => t.type == TransactionType.expense &&
-                      t.timestamp.year == now.year &&
-                      t.timestamp.month == now.month)
-        .fold(0.0, (sum, t) => sum + t.amount);
+    final byCur = monthlyExpenseByCurrency;
+    if (byCur.isEmpty) return 0.0;
+    if (byCur.length == 1) return byCur.values.first.toDouble();
+    return (byCur[currencyCode] ?? 0).toDouble();
   }
 
   /// Pengeluaran bulan lalu sebagai acuan perbandingan
@@ -508,36 +562,68 @@ class RinariState extends ChangeNotifier {
     return map;
   }
 
-  /// Subtotal harian (income & expense) untuk header kelompok tanggal
-  ({double income, double expense}) getDailySubtotal(DateTime date) {
+  /// Subtotal harian yang dikelompokkan secara independen per mata uang
+  Map<String, ({int income, int expense})> getDailySubtotalsByCurrency(DateTime date) {
     final dayKey = DateTime(date.year, date.month, date.day);
     final items = _transactions.where((t) {
       final tDay = DateTime(t.timestamp.year, t.timestamp.month, t.timestamp.day);
-      return tDay == dayKey;
+      return tDay == dayKey && !t.isNote && t.type != TransactionType.note;
     });
 
-    double inc = 0;
-    double exp = 0;
+    final map = <String, ({int income, int expense})>{};
     for (final item in items) {
-      if (item.type == TransactionType.income) inc += item.amount;
-      if (item.type == TransactionType.expense) exp += item.amount;
-    }
-    return (income: inc, expense: exp);
-  }
-
-  /// Peta komposisi pengeluaran per kategori bulan ini
-  Map<String, double> get categoryExpenses {
-    final now = DateTime.now();
-    final map = <String, double>{};
-    for (final tx in _transactions) {
-      if (tx.type == TransactionType.expense &&
-          tx.timestamp.year == now.year &&
-          tx.timestamp.month == now.month) {
-        map[tx.categoryId] = (map[tx.categoryId] ?? 0.0) + tx.amount;
+      final cur = getWalletCurrency(item.walletId);
+      final current = map[cur] ?? (income: 0, expense: 0);
+      final amt = item.amount.round();
+      if (item.type == TransactionType.income) {
+        map[cur] = (income: current.income + amt, expense: current.expense);
+      } else if (item.type == TransactionType.expense) {
+        map[cur] = (income: current.income, expense: current.expense + amt);
       }
     }
-    return map;
+    return Map.unmodifiable(map);
   }
+
+  /// Subtotal harian (income & expense) untuk header kelompok tanggal.
+  /// Jika targetCurrency ditentukan, mengembalikan subtotal mata uang tersebut.
+  /// Jika tidak ditentukan dan multi-mata uang ada, mengembalikan subtotal mata uang terpilih (currencyCode).
+  ({double income, double expense}) getDailySubtotal(DateTime date, [String? targetCurrency]) {
+    final byCur = getDailySubtotalsByCurrency(date);
+    if (byCur.isEmpty) return (income: 0.0, expense: 0.0);
+    final cur = targetCurrency != null
+        ? CurrencyFormatter.extractCurrencyCode(targetCurrency)
+        : (byCur.length == 1 ? byCur.keys.first : currencyCode);
+    final val = byCur[cur];
+    return (income: (val?.income ?? 0).toDouble(), expense: (val?.expense ?? 0).toDouble());
+  }
+
+  /// Peta komposisi pengeluaran per kategori yang dikelompokkan secara terpisah per mata uang
+  Map<String, Map<String, int>> get categoryExpensesByCurrency {
+    final now = DateTime.now();
+    final result = <String, Map<String, int>>{};
+    for (final tx in _transactions) {
+      if (tx.isNote || tx.type != TransactionType.expense) continue;
+      if (tx.timestamp.year == now.year && tx.timestamp.month == now.month) {
+        final cur = getWalletCurrency(tx.walletId);
+        final catMap = result.putIfAbsent(cur, () => <String, int>{});
+        catMap[tx.categoryId] = (catMap[tx.categoryId] ?? 0) + tx.amount.round();
+      }
+    }
+    return Map.unmodifiable(result);
+  }
+
+  /// Peta komposisi pengeluaran per kategori bulan ini berdasarkan mata uang tertentu
+  Map<String, double> getCategoryExpenses([String? targetCurrency]) {
+    final all = categoryExpensesByCurrency;
+    if (all.isEmpty) return {};
+    final cur = targetCurrency != null
+        ? CurrencyFormatter.extractCurrencyCode(targetCurrency)
+        : (all.length == 1 ? all.keys.first : currencyCode);
+    final catMap = all[cur] ?? {};
+    return catMap.map((k, v) => MapEntry(k, v.toDouble()));
+  }
+
+  Map<String, double> get categoryExpenses => getCategoryExpenses();
 
   // ================= MUTATIONS =================
 
@@ -711,13 +797,15 @@ class RinariState extends ChangeNotifier {
     final wIndex = _wallets.indexWhere((w) => w.id == item.walletId);
     if (wIndex != -1) {
       final current = _wallets[wIndex];
-      double newBal = current.balance;
+      final currentBalInt = current.balance.round();
+      final itemAmtInt = item.amount.round();
+      int newBalInt = currentBalInt;
       if (item.type == TransactionType.expense) {
-        newBal = isAddition ? (newBal - item.amount) : (newBal + item.amount);
+        newBalInt = isAddition ? (currentBalInt - itemAmtInt) : (currentBalInt + itemAmtInt);
       } else if (item.type == TransactionType.income) {
-        newBal = isAddition ? (newBal + item.amount) : (newBal - item.amount);
+        newBalInt = isAddition ? (currentBalInt + itemAmtInt) : (currentBalInt - itemAmtInt);
       }
-      _wallets[wIndex] = current.copyWith(balance: newBal);
+      _wallets[wIndex] = current.copyWith(balance: newBalInt.toDouble());
     }
   }
 
@@ -764,7 +852,7 @@ class RinariState extends ChangeNotifier {
   /// Ekspor seluruh data transaksi dalam format CSV standar (RFC 4180)
   String exportTransactionsAsCsv() {
     final buffer = StringBuffer();
-    buffer.writeln('ID,Tanggal,Waktu,Tipe,Deskripsi,Kategori,Nominal,Dompet,Jurnal,CatatanReflektif');
+    buffer.writeln('ID,Tanggal,Waktu,Tipe,Deskripsi,Kategori,Nominal,Dompet,Jurnal,CatatanReflektif,MataUang');
 
     for (final tx in _transactions) {
       final category = getCategoryName(tx.categoryId).replaceAll('"', '""');
@@ -775,8 +863,10 @@ class RinariState extends ChangeNotifier {
       final typeStr = tx.isNote ? 'Catatan' : (tx.type == TransactionType.expense ? 'Pengeluaran' : 'Pemasukan');
       final descEscaped = '"${tx.description.replaceAll('"', '""')}"';
       final noteFlag = tx.isNote ? 'Ya' : 'Tidak';
+      final currency = tx.isNote ? '' : getWalletCurrency(tx.walletId);
+      final nominalStr = tx.isNote ? '0' : tx.amount.round().toString();
 
-      buffer.writeln('${tx.id},$dateStr,$timeStr,$typeStr,$descEscaped,"$category",${tx.amount.toStringAsFixed(0)},"$wallet","$journal",$noteFlag');
+      buffer.writeln('${tx.id},$dateStr,$timeStr,$typeStr,$descEscaped,"$category",$nominalStr,"$wallet","$journal",$noteFlag,$currency');
     }
     return buffer.toString();
   }

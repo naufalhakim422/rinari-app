@@ -4,6 +4,7 @@ import '../../core/models/transaction_item.dart';
 import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
+import '../../core/utils/monetary_input_validator.dart';
 
 class ManualEntrySheet extends StatefulWidget {
   final RinariState state;
@@ -52,18 +53,8 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
       return;
     }
 
-    final double amount = _selectedType == TransactionType.note
-        ? 0.0
-        : (double.tryParse(_amountController.text.replaceAll('.', '')) ?? 0.0);
-
     final isFinancial = _selectedType != TransactionType.note;
-
-    if (isFinancial && amount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Masukkan nominal transaksi yang valid')),
-      );
-      return;
-    }
+    double amount = 0.0;
 
     if (isFinancial) {
       if (_selectedWalletId == null ||
@@ -76,6 +67,24 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
         );
         return;
       }
+
+      final walletCurrency = widget.state.getWalletCurrency(_selectedWalletId!);
+      final validation = MonetaryInputValidator.parseAndValidate(
+        rawText: _amountController.text,
+        currencyCode: walletCurrency,
+      );
+
+      if (!validation.isValid) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(validation.errorMessage ?? 'Masukkan nominal transaksi yang valid'),
+            backgroundColor: RinariColors.expense,
+          ),
+        );
+        return;
+      }
+
+      amount = validation.amount!;
     }
 
     final now = DateTime.now();

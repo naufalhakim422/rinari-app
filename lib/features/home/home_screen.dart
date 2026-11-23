@@ -71,6 +71,9 @@ class HomeScreen extends StatelessWidget {
                   monthlyExpense: state.monthlyExpense,
                   expenseChangePercent: state.expenseChangePercent,
                   currency: state.currencyCode,
+                  balancesByCurrency: state.balancesByCurrency,
+                  monthlyIncomeByCurrency: state.monthlyIncomeByCurrency,
+                  monthlyExpenseByCurrency: state.monthlyExpenseByCurrency,
                 ),
                 const SizedBox(height: 16),
 

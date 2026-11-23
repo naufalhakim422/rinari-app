@@ -74,6 +74,19 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
   void _saveAll() {
     if (_parsedResults.isEmpty) return;
 
+    final invalidFractionItem = _parsedResults.where((p) => p.hasUnsupportedFraction).firstOrNull;
+    if (invalidFractionItem != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Transaksi "${invalidFractionItem.description}" memiliki nominal pecahan (${invalidFractionItem.fractionalPart}) yang belum didukung. Hapus atau gunakan nominal bulat.',
+          ),
+          backgroundColor: RinariColors.expense,
+        ),
+      );
+      return;
+    }
+
     final hasFinancial = _parsedResults.any((p) => !p.isNote);
     if (hasFinancial && !widget.state.hasDefaultWallet) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -496,6 +509,35 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                 ),
             ],
           ),
+          if (item.hasUnsupportedFraction) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: RinariColors.expenseLight,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: RinariColors.expense.withOpacity(0.3)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.warning_amber_rounded, size: 14, color: RinariColors.expense),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      item.validationError ??
+                          'Nominal pecahan (${item.fractionalPart}) belum didukung pada penyimpanan saat ini. Gunakan nominal bulat.',
+                      style: RinariTypography.labelSmall.copyWith(
+                        color: RinariColors.expense,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );

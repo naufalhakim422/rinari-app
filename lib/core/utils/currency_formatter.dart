@@ -31,12 +31,40 @@ class CurrencyFormatter {
           decimalDigits: decimalDigits ?? 2,
         );
         break;
+      case 'MYR':
+        nf = NumberFormat.currency(
+          locale: 'ms_MY',
+          symbol: 'RM ',
+          decimalDigits: decimalDigits ?? 2,
+        );
+        break;
+      case 'JPY':
+        nf = NumberFormat.currency(
+          locale: 'ja_JP',
+          symbol: '¥ ',
+          decimalDigits: decimalDigits ?? 0,
+        );
+        break;
+      case 'SAR':
+        nf = NumberFormat.currency(
+          locale: 'en_SA',
+          symbol: 'SAR ',
+          decimalDigits: decimalDigits ?? 2,
+        );
+        break;
       case 'IDR':
-      default:
         nf = NumberFormat.currency(
           locale: 'id_ID',
           symbol: 'Rp ',
           decimalDigits: decimalDigits ?? 0,
+        );
+        break;
+      default:
+        // Multi-currency safety: NEVER silently fallback to IDR (Rp) for unknown currencies
+        nf = NumberFormat.currency(
+          locale: 'en_US',
+          symbol: '$cleanCode ',
+          decimalDigits: decimalDigits ?? 2,
         );
         break;
     }
@@ -50,20 +78,24 @@ class CurrencyFormatter {
     if (upper.contains('USD')) return 'USD';
     if (upper.contains('EUR')) return 'EUR';
     if (upper.contains('SGD')) return 'SGD';
+    if (upper.contains('MYR')) return 'MYR';
+    if (upper.contains('JPY')) return 'JPY';
+    if (upper.contains('SAR')) return 'SAR';
     if (upper.contains('IDR')) return 'IDR';
     final match = RegExp(r'[A-Z]{3}').firstMatch(upper);
     if (match != null) return match.group(0)!;
-    return 'IDR';
+    return upper.length <= 4 ? upper : 'IDR';
   }
 
   static String format(
-    double amount, {
+    num amount, {
     String? currency = 'IDR',
     bool showSign = false,
     bool isExpense = false,
     int? decimalDigits,
   }) {
-    final formatter = _getFormatter(currency ?? 'IDR', decimalDigits: decimalDigits);
+    final cleanCode = extractCurrencyCode(currency);
+    final formatter = _getFormatter(cleanCode, decimalDigits: decimalDigits);
     final formatted = formatter.format(amount.abs());
     if (showSign) {
       if (isExpense) {

@@ -235,13 +235,13 @@ class _JournalScreenState extends State<JournalScreen> {
                       itemBuilder: (context, index) {
                         final dateKey = grouped.keys.elementAt(index);
                         final items = grouped[dateKey]!;
-                        final subtotal = widget.state.getDailySubtotal(dateKey);
+                        final subtotalsByCurrency = widget.state.getDailySubtotalsByCurrency(dateKey);
 
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             // Daily Group Header
-                            _buildDailyHeader(context, dateKey, subtotal.income, subtotal.expense),
+                            _buildDailyHeader(context, dateKey, subtotalsByCurrency),
                             const SizedBox(height: 6),
 
                             // Items for this day
@@ -312,7 +312,15 @@ class _JournalScreenState extends State<JournalScreen> {
     );
   }
 
-  Widget _buildDailyHeader(BuildContext context, DateTime date, double dailyIncome, double dailyExpense) {
+  Widget _buildDailyHeader(
+    BuildContext context,
+    DateTime date,
+    Map<String, ({int income, int expense})> subtotalsByCurrency,
+  ) {
+    final activeEntries = subtotalsByCurrency.entries
+        .where((e) => e.value.income > 0 || e.value.expense > 0)
+        .toList();
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -330,28 +338,39 @@ class _JournalScreenState extends State<JournalScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          Row(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
-            children: [
-              if (dailyIncome > 0) ...[
-                Text(
-                  '+${CurrencyFormatter.format(dailyIncome, currency: widget.state.currencyCode)}',
-                  style: RinariTypography.labelSmall.copyWith(
-                    color: RinariColors.income,
-                    fontSize: 11,
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              if (dailyExpense > 0)
-                Text(
-                  '-${CurrencyFormatter.format(dailyExpense, currency: widget.state.currencyCode)}',
-                  style: RinariTypography.labelSmall.copyWith(
-                    color: RinariColors.expense,
-                    fontSize: 11,
-                  ),
-                ),
-            ],
+            children: activeEntries.isEmpty
+                ? const [SizedBox.shrink()]
+                : activeEntries.map((entry) {
+                    final cur = entry.key;
+                    final inc = entry.value.income;
+                    final exp = entry.value.expense;
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (inc > 0) ...[
+                          Text(
+                            '+${CurrencyFormatter.format(inc, currency: cur)}',
+                            style: RinariTypography.labelSmall.copyWith(
+                              color: RinariColors.income,
+                              fontSize: 11,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        if (exp > 0)
+                          Text(
+                            '-${CurrencyFormatter.format(exp, currency: cur)}',
+                            style: RinariTypography.labelSmall.copyWith(
+                              color: RinariColors.expense,
+                              fontSize: 11,
+                            ),
+                          ),
+                      ],
+                    );
+                  }).toList(),
           ),
         ],
       ),

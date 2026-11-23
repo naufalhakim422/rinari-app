@@ -46,21 +46,56 @@ class WalletsScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'TOTAL LIKUIDITAS GABUNGAN',
+                      state.balancesByCurrency.length > 1
+                          ? 'TOTAL LIKUIDITAS PER MATA UANG'
+                          : 'TOTAL LIKUIDITAS GABUNGAN',
                       style: RinariTypography.labelSmall.copyWith(
                         letterSpacing: 0.8,
                         color: RinariColors.brandPrimary,
                       ),
                     ),
                     const SizedBox(height: 6),
-                    Text(
-                      CurrencyFormatter.format(state.totalBalance, currency: state.currencyCode),
-                      style: RinariTypography.display.copyWith(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w700,
-                        color: RinariColors.brandPrimary,
+                    if (state.balancesByCurrency.length <= 1)
+                      Text(
+                        CurrencyFormatter.format(
+                          state.balancesByCurrency.values.firstOrNull ?? 0,
+                          currency: state.balancesByCurrency.keys.firstOrNull ?? state.currencyCode,
+                        ),
+                        style: RinariTypography.display.copyWith(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                          color: RinariColors.brandPrimary,
+                        ),
+                      )
+                    else
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: state.balancesByCurrency.entries.map((entry) {
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  entry.key,
+                                  style: RinariTypography.titleMedium.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: RinariColors.brandPrimary,
+                                  ),
+                                ),
+                                Text(
+                                  CurrencyFormatter.format(entry.value, currency: entry.key),
+                                  style: RinariTypography.financialAmount.copyWith(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w700,
+                                    color: RinariColors.brandPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList(),
                       ),
-                    ),
                     const SizedBox(height: 4),
                     Text(
                       'Dari ${active.length} dompet aktif.',

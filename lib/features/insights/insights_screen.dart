@@ -7,19 +7,35 @@ import '../../core/utils/currency_formatter.dart';
 import '../../core/widgets/rinari_category_progress_bar.dart';
 import '../../core/widgets/rinari_section_header.dart';
 
-class InsightsScreen extends StatelessWidget {
+class InsightsScreen extends StatefulWidget {
   final RinariState state;
 
   const InsightsScreen({super.key, required this.state});
 
   @override
+  State<InsightsScreen> createState() => _InsightsScreenState();
+}
+
+class _InsightsScreenState extends State<InsightsScreen> {
+  String? _selectedCurrency;
+
+  @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: state,
+      listenable: widget.state,
       builder: (context, _) {
-        final categoryMap = state.categoryExpenses;
-        final totalExpense = state.monthlyExpense;
-        final totalIncome = state.monthlyIncome;
+        final availableCurrencies = widget.state.activeCurrencies.isNotEmpty
+            ? widget.state.activeCurrencies.toList()
+            : [widget.state.currencyCode];
+        final activeCurrency = (_selectedCurrency != null && availableCurrencies.contains(_selectedCurrency))
+            ? _selectedCurrency!
+            : (availableCurrencies.contains(widget.state.currencyCode)
+                ? widget.state.currencyCode
+                : availableCurrencies.first);
+
+        final categoryMap = widget.state.getCategoryExpenses(activeCurrency);
+        final totalExpense = (widget.state.monthlyExpenseByCurrency[activeCurrency] ?? 0).toDouble();
+        final totalIncome = (widget.state.monthlyIncomeByCurrency[activeCurrency] ?? 0).toDouble();
         final netSavings = totalIncome - totalExpense;
         final double savingsRate = totalIncome > 0 ? (netSavings / totalIncome) * 100 : 0.0;
 
@@ -85,8 +101,30 @@ class InsightsScreen extends StatelessWidget {
               ),
               const SizedBox(height: 20),
 
+              // Currency Selector Chips if Multi-Currency
+              if (availableCurrencies.length > 1) ...[
+                Wrap(
+                  spacing: 8,
+                  children: availableCurrencies.map((cur) {
+                    final isSel = cur == activeCurrency;
+                    return ChoiceChip(
+                      label: Text(cur),
+                      selected: isSel,
+                      onSelected: (val) {
+                        if (val) setState(() => _selectedCurrency = cur);
+                      },
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 12),
+              ],
+
               // Arus Kas Ringkas (Cash Flow Overview)
-              const RinariSectionHeader(title: 'Arus Kas Bulan Berjalan'),
+              RinariSectionHeader(
+                title: availableCurrencies.length > 1
+                    ? 'Arus Kas Bulan Berjalan ($activeCurrency)'
+                    : 'Arus Kas Bulan Berjalan',
+              ),
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
@@ -96,9 +134,9 @@ class InsightsScreen extends StatelessWidget {
                 ),
                 child: Column(
                   children: [
-                    _buildCashFlowRow(context, 'Total Pemasukan', totalIncome, RinariColors.income),
+                    _buildCashFlowRow(context, 'Total Pemasukan', totalIncome, RinariColors.income, currency: activeCurrency),
                     Divider(height: 20, color: RinariColors.dividerOf(context)),
-                    _buildCashFlowRow(context, 'Total Pengeluaran', totalExpense, RinariColors.expense),
+                    _buildCashFlowRow(context, 'Total Pengeluaran', totalExpense, RinariColors.expense, currency: activeCurrency),
                     Divider(height: 20, color: RinariColors.dividerOf(context)),
                     _buildCashFlowRow(
                       context,
@@ -106,6 +144,7 @@ class InsightsScreen extends StatelessWidget {
                       netSavings,
                       netSavings >= 0 ? RinariColors.income : RinariColors.expense,
                       isBold: true,
+                      currency: activeCurrency,
                     ),
                   ],
                 ),
@@ -113,7 +152,11 @@ class InsightsScreen extends StatelessWidget {
               const SizedBox(height: 24),
 
               // Komposisi Kategori Pengeluaran
-              const RinariSectionHeader(title: 'Distribusi Kategori Pengeluaran'),
+              RinariSectionHeader(
+                title: availableCurrencies.length > 1
+                    ? 'Distribusi Kategori Pengeluaran ($activeCurrency)'
+                    : 'Distribusi Kategori Pengeluaran',
+              ),
               if (sortedEntries.isEmpty)
                 Container(
                   width: double.infinity,
@@ -145,6 +188,7 @@ class InsightsScreen extends StatelessWidget {
                         category: category,
                         amount: entry.value,
                         totalExpense: totalExpense,
+                        currency: activeCurrency,
                       );
                     }).toList(),
                   ),
@@ -158,7 +202,14 @@ class InsightsScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildCashFlowRow(BuildContext context, String label, double amount, Color color, {bool isBold = false}) {
+  Widget _buildCashFlowRow(
+    BuildContext context,
+    String label,
+    double amount,
+    Color color, {
+    bool isBold = false,
+    required String currency,
+  }) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -178,7 +229,7 @@ class InsightsScreen extends StatelessWidget {
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerRight,
           child: Text(
-            CurrencyFormatter.format(amount),
+            CurrencyFormatter.format(amount, currency: currency),
             style: RinariTypography.financialAmount.copyWith(
               color: color,
               fontWeight: isBold ? FontWeight.w700 : FontWeight.w600,

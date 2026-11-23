@@ -112,7 +112,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _showCurrencyPicker() {
     final current = widget.state.currency;
-    final options = ['IDR (Rp)', 'USD (\$)', 'EUR (€)', 'SGD (S\$)'];
+    final options = ['IDR (Rp)', 'MYR (RM)', 'SGD (S\$)', 'JPY (¥)', 'SAR (SAR)', 'USD (\$)', 'EUR (€)'];
 
     _showSimplePicker('Mata Uang Utama', options, current, (val) {
       widget.state.setCurrency(val);

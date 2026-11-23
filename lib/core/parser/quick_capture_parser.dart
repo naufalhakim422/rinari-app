@@ -8,6 +8,9 @@ class ParsedItem {
   final bool isAmbiguous;
   final bool isNote;
   final String rawSegment;
+  final bool hasUnsupportedFraction;
+  final String? fractionalPart;
+  final String? validationError;
 
   const ParsedItem({
     required this.description,
@@ -17,6 +20,9 @@ class ParsedItem {
     this.isAmbiguous = false,
     this.isNote = false,
     required this.rawSegment,
+    this.hasUnsupportedFraction = false,
+    this.fractionalPart,
+    this.validationError,
   });
 
   ParsedItem copyWith({
@@ -27,6 +33,9 @@ class ParsedItem {
     bool? isAmbiguous,
     bool? isNote,
     String? rawSegment,
+    bool? hasUnsupportedFraction,
+    String? fractionalPart,
+    String? validationError,
   }) {
     return ParsedItem(
       description: description ?? this.description,
@@ -36,6 +45,9 @@ class ParsedItem {
       isAmbiguous: isAmbiguous ?? this.isAmbiguous,
       isNote: isNote ?? this.isNote,
       rawSegment: rawSegment ?? this.rawSegment,
+      hasUnsupportedFraction: hasUnsupportedFraction ?? this.hasUnsupportedFraction,
+      fractionalPart: fractionalPart ?? this.fractionalPart,
+      validationError: validationError ?? this.validationError,
     );
   }
 }
@@ -73,8 +85,8 @@ class QuickCaptureParser {
     final double amount = amountResult.amount;
     final String textWithoutAmount = amountResult.cleanedText;
 
-    // Jika tidak ditemukan nominal sama sekali -> Catatan Jurnal (Financial Note)
-    if (amount <= 0) {
+    // Jika tidak ditemukan nominal sama sekali dan bukan pecahan ditolak -> Catatan Jurnal (Financial Note)
+    if (amount <= 0 && !amountResult.hasUnsupportedFraction) {
       return ParsedItem(
         description: text,
         amount: 0.0,
@@ -119,10 +131,20 @@ class QuickCaptureParser {
       isAmbiguous: isAmbiguous,
       isNote: false,
       rawSegment: text,
+      hasUnsupportedFraction: amountResult.hasUnsupportedFraction,
+      fractionalPart: amountResult.fractionalPart,
+      validationError: amountResult.hasUnsupportedFraction
+          ? 'Nominal pecahan (${amountResult.fractionalPart}) belum didukung pada penyimpanan saat ini. Masukkan nominal bulat.'
+          : null,
     );
   }
 
-  static ({double amount, String cleanedText}) _extractAmount(String text) {
+  static ({
+    double amount,
+    String cleanedText,
+    bool hasUnsupportedFraction,
+    String? fractionalPart,
+  }) _extractAmount(String text) {
     String workingText = text;
 
     // 1. Kamus Slang Khusus Indonesia
@@ -137,7 +159,12 @@ class QuickCaptureParser {
     for (final entry in slangMap.entries) {
       if (entry.key.hasMatch(workingText)) {
         final cleaned = workingText.replaceAll(entry.key, ' ').trim();
-        return (amount: entry.value, cleanedText: cleaned);
+        return (
+          amount: entry.value,
+          cleanedText: cleaned,
+          hasUnsupportedFraction: false,
+          fractionalPart: null,
+        );
       }
     }
 
@@ -148,7 +175,12 @@ class QuickCaptureParser {
       final numStr = jutaMatch.group(1)!.replaceAll(',', '.');
       final val = double.tryParse(numStr) ?? 0.0;
       final cleaned = (workingText.substring(0, jutaMatch.start) + ' ' + workingText.substring(jutaMatch.end)).trim();
-      return (amount: val * 1000000, cleanedText: cleaned);
+      return (
+        amount: val * 1000000,
+        cleanedText: cleaned,
+        hasUnsupportedFraction: false,
+        fractionalPart: null,
+      );
     }
 
     // 3. Ekstraksi Pola: angka + ribu/rb/k (e.g. "18 ribu", "18rb", "18k")
@@ -158,10 +190,63 @@ class QuickCaptureParser {
       final numStr = ribuMatch.group(1)!.replaceAll(',', '.');
       final val = double.tryParse(numStr) ?? 0.0;
       final cleaned = (workingText.substring(0, ribuMatch.start) + ' ' + workingText.substring(ribuMatch.end)).trim();
-      return (amount: val * 1000, cleanedText: cleaned);
+      return (
+        amount: val * 1000,
+        cleanedText: cleaned,
+        hasUnsupportedFraction: false,
+        fractionalPart: null,
+      );
     }
 
-    // 4. Ekstraksi Pola Angka Standar Rupiah: "Rp 25.000", "25,000", "25000"
+    // 4. Deteksi Angka Desimal / Pecahan (misal "150.50", "250,75", "19.99", "$ 19.99", "150.00")
+    // Cocokkan angka yang memiliki tepat 1 atau 2 digit setelah titik atau koma (bukan 3 digit pemisah ribuan)
+    final decimalRegex = RegExp(
+      r'(?:(?:rp|sgd|usd|rm|myr|jpy|eur|sar|\$)\.?\s*)?(\d{1,3}(?:[.,]\d{3})*[.,]\d{1,2}|\d+[.,]\d{1,2})(?!\d)',
+      caseSensitive: false,
+    );
+    final decMatch = decimalRegex.firstMatch(workingText);
+    if (decMatch != null) {
+      final rawNum = decMatch.group(1)!;
+
+      // Ekstrak bagian pecahan
+      String decPart = '';
+      if (rawNum.contains('.') && rawNum.contains(',')) {
+        if (rawNum.lastIndexOf('.') > rawNum.lastIndexOf(',')) {
+          decPart = rawNum.substring(rawNum.lastIndexOf('.') + 1);
+        } else {
+          decPart = rawNum.substring(rawNum.lastIndexOf(',') + 1);
+        }
+      } else if (rawNum.contains('.')) {
+        decPart = rawNum.substring(rawNum.indexOf('.') + 1);
+      } else if (rawNum.contains(',')) {
+        decPart = rawNum.substring(rawNum.indexOf(',') + 1);
+      }
+
+      final isNonZeroFraction = decPart.isNotEmpty && (int.tryParse(decPart) ?? 0) > 0;
+      final cleaned = (workingText.substring(0, decMatch.start) + ' ' + workingText.substring(decMatch.end)).trim();
+
+      String normalizedNum = rawNum;
+      if (normalizedNum.contains(',') && normalizedNum.contains('.')) {
+        if (normalizedNum.lastIndexOf('.') > normalizedNum.lastIndexOf(',')) {
+          normalizedNum = normalizedNum.replaceAll(',', '');
+        } else {
+          normalizedNum = normalizedNum.replaceAll('.', '').replaceAll(',', '.');
+        }
+      } else if (normalizedNum.contains(',')) {
+        normalizedNum = normalizedNum.replaceAll(',', '.');
+      }
+
+      final val = double.tryParse(normalizedNum) ?? 0.0;
+
+      return (
+        amount: val,
+        cleanedText: cleaned,
+        hasUnsupportedFraction: isNonZeroFraction,
+        fractionalPart: isNonZeroFraction ? '.$decPart' : null,
+      );
+    }
+
+    // 5. Ekstraksi Pola Angka Standar Rupiah: "Rp 25.000", "25,000", "25000", "1500"
     final rawNumberRegex = RegExp(r'(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d+)', caseSensitive: false);
     final rawMatch = rawNumberRegex.firstMatch(workingText);
     if (rawMatch != null) {
@@ -169,11 +254,21 @@ class QuickCaptureParser {
       final val = double.tryParse(numCleaned) ?? 0.0;
       if (val > 0) {
         final cleaned = (workingText.substring(0, rawMatch.start) + ' ' + workingText.substring(rawMatch.end)).trim();
-        return (amount: val, cleanedText: cleaned);
+        return (
+          amount: val,
+          cleanedText: cleaned,
+          hasUnsupportedFraction: false,
+          fractionalPart: null,
+        );
       }
     }
 
-    return (amount: 0.0, cleanedText: workingText);
+    return (
+      amount: 0.0,
+      cleanedText: workingText,
+      hasUnsupportedFraction: false,
+      fractionalPart: null,
+    );
   }
 
   static bool _isIncomeContext(String lower) {

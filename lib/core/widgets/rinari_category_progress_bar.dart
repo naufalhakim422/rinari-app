@@ -8,12 +8,14 @@ class RinariCategoryProgressBar extends StatelessWidget {
   final CategoryItem category;
   final double amount;
   final double totalExpense;
+  final String currency;
 
   const RinariCategoryProgressBar({
     super.key,
     required this.category,
     required this.amount,
     required this.totalExpense,
+    this.currency = 'IDR',
   });
 
   @override
@@ -45,7 +47,7 @@ class RinariCategoryProgressBar extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                CurrencyFormatter.format(amount),
+                CurrencyFormatter.format(amount, currency: currency),
                 style: RinariTypography.financialAmount.copyWith(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
