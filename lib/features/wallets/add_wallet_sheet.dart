@@ -3,6 +3,8 @@ import '../../core/models/wallet.dart';
 import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
+import '../../core/utils/monetary_input_validator.dart';
+import '../../l10n/app_localizations.dart';
 
 class AddWalletSheet extends StatefulWidget {
   final RinariState state;
@@ -37,10 +39,11 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
   }
 
   void _saveWallet() {
+    final l10n = AppLocalizations.of(context);
     final name = _nameController.text.trim();
     if (name.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Nama dompet tidak boleh kosong')),
+        SnackBar(content: Text(l10n?.walletNameEmptyError ?? 'Nama dompet tidak boleh kosong')),
       );
       return;
     }
@@ -48,26 +51,35 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
     final rawText = _balanceController.text.trim();
     double balance = 0.0;
     if (rawText.isNotEmpty) {
-      if (_selectedCurrency == 'IDR' || _selectedCurrency == 'JPY') {
-        balance = (double.tryParse(rawText.replaceAll('.', '').replaceAll(',', '')) ?? 0.0).roundToDouble();
-      } else {
-        String sanitized = rawText;
-        if (sanitized.contains(',') && sanitized.contains('.')) {
-          if (sanitized.lastIndexOf('.') > sanitized.lastIndexOf(',')) {
-            sanitized = sanitized.replaceAll(',', '');
-          } else {
-            sanitized = sanitized.replaceAll('.', '').replaceAll(',', '.');
-          }
-        } else if (sanitized.contains(',')) {
-          sanitized = sanitized.replaceAll(',', '.');
-        }
-        balance = double.tryParse(sanitized) ?? 0.0;
+      final validation = MonetaryInputValidator.parseAndValidate(
+        rawText: rawText,
+        currencyCode: _selectedCurrency,
+      );
+      if (!validation.isValid) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(validation.errorMessage ?? (l10n?.invalidAmountError ?? 'Nominal saldo awal tidak valid')),
+            backgroundColor: RinariColors.expense,
+          ),
+        );
+        return;
+      }
+      balance = validation.amount ?? 0.0;
+      if (balance < 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n?.initialBalanceNegativeError ?? 'Saldo awal tidak boleh negatif'),
+            backgroundColor: RinariColors.expense,
+          ),
+        );
+        return;
       }
     }
 
     final now = DateTime.now();
     final newWallet = Wallet(
       id: 'wallet_${now.millisecondsSinceEpoch}',
+      journalId: widget.state.activeJournalId,
       name: name,
       type: _selectedType,
       balance: balance,
@@ -79,7 +91,10 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Dompet "$name" berhasil ditambahkan'),
+        content: Text(
+          l10n?.walletAddedSuccess(name, widget.state.activeJournal?.name ?? '') ??
+              'Dompet "$name" berhasil ditambahkan ke jurnal ${widget.state.activeJournal?.name ?? ''}',
+        ),
         backgroundColor: Theme.of(context).brightness == Brightness.dark
             ? RinariColors.emerald
             : RinariColors.brandPrimary,
@@ -87,8 +102,37 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
     );
   }
 
+  String _getWalletTypeTitle(WalletType type, AppLocalizations? l10n) {
+    switch (type) {
+      case WalletType.cash:
+        return l10n?.typeCash ?? 'Kas Tunai (Cash)';
+      case WalletType.bank:
+        return l10n?.typeBank ?? 'Rekening Bank (Bank)';
+      case WalletType.ewallet:
+        return l10n?.typeEwallet ?? 'Dompet Digital (E-Wallet)';
+      case WalletType.savings:
+        return l10n?.typeSavings ?? 'Tabungan Khusus (Savings)';
+    }
+  }
+
+  IconData _getWalletTypeIcon(WalletType type) {
+    switch (type) {
+      case WalletType.cash:
+        return Icons.account_balance_wallet_outlined;
+      case WalletType.bank:
+        return Icons.account_balance_outlined;
+      case WalletType.ewallet:
+        return Icons.phone_android_outlined;
+      case WalletType.savings:
+        return Icons.savings_outlined;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final activeJournalName = widget.state.activeJournal?.name ?? 'Personal';
+
     return Container(
       decoration: BoxDecoration(
         color: RinariColors.surfaceOf(context),
@@ -116,21 +160,53 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
               ),
             ),
             const SizedBox(height: 16),
-            Text('Tambah Sumber Dana Baru', style: RinariTypography.titleLargeOf(context)),
+            Text(l10n?.addWalletTitle ?? 'Tambah Sumber Dana', style: RinariTypography.titleLargeOf(context)),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Icon(Icons.book_outlined, size: 14, color: RinariColors.textSecondaryOf(context)),
+                const SizedBox(width: 6),
+                Text(
+                  l10n?.destinationJournalPrefix(activeJournalName) ?? 'Dimasukkan ke Jurnal: $activeJournalName',
+                  style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
+                ),
+              ],
+            ),
             const SizedBox(height: 16),
 
             TextField(
               controller: _nameController,
-              decoration: const InputDecoration(
-                labelText: 'Nama Dompet / Rekening',
-                hintText: 'Misal: Bank Mandiri, OVO, Kas Harian',
+              decoration: InputDecoration(
+                labelText: l10n?.walletNameLabel ?? 'Nama Dompet / Rekening',
+                hintText: l10n?.walletNameHint ?? 'Misal: Kas Harian, BCA Utama, GoPay, Tabungan Haji',
               ),
+            ),
+            const SizedBox(height: 12),
+
+            DropdownButtonFormField<WalletType>(
+              value: _selectedType,
+              decoration: InputDecoration(labelText: l10n?.walletTypeLabel ?? 'Jenis Sumber Dana'),
+              items: WalletType.values.map((type) {
+                return DropdownMenuItem(
+                  value: type,
+                  child: Row(
+                    children: [
+                      Icon(_getWalletTypeIcon(type), size: 18, color: RinariColors.brandPrimary),
+                      const SizedBox(width: 10),
+                      Text(_getWalletTypeTitle(type, l10n)),
+                    ],
+                  ),
+                );
+              }).toList(),
+              onChanged: (val) {
+                if (val != null) setState(() => _selectedType = val);
+              },
             ),
             const SizedBox(height: 12),
 
             DropdownButtonFormField<String>(
               value: _selectedCurrency,
-              decoration: const InputDecoration(labelText: 'Mata Uang Dompet'),
+              decoration: InputDecoration(labelText: l10n?.currencyLabel ?? 'Mata Uang Dompet'),
               items: _supportedCurrencies.map((cur) {
                 return DropdownMenuItem(
                   value: cur,
@@ -147,24 +223,10 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
               controller: _balanceController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
-                labelText: 'Saldo Awal ($_selectedCurrency)',
+                labelText: '${l10n?.initialBalanceLabel ?? 'Saldo Awal'} ($_selectedCurrency)',
+                hintText: l10n?.initialBalanceHint ?? '0',
                 prefixText: '$_selectedCurrency ',
               ),
-            ),
-            const SizedBox(height: 12),
-
-            DropdownButtonFormField<WalletType>(
-              value: _selectedType,
-              decoration: const InputDecoration(labelText: 'Tipe Dompet'),
-              items: WalletType.values.map((type) {
-                return DropdownMenuItem(
-                  value: type,
-                  child: Text(type.name.toUpperCase()),
-                );
-              }).toList(),
-              onChanged: (val) {
-                if (val != null) setState(() => _selectedType = val);
-              },
             ),
             const SizedBox(height: 20),
 
@@ -172,7 +234,7 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
               width: double.infinity,
               child: ElevatedButton(
                 onPressed: _saveWallet,
-                child: const Text('Simpan Dompet'),
+                child: Text(l10n?.saveWallet ?? 'Simpan Sumber Dana'),
               ),
             ),
           ],

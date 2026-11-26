@@ -10,16 +10,21 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   drift: ^2.24.2
   drift_flutter: ^0.2.4
+  flutter_local_notifications: ^23.0.4
+  flutter_timezone: ^5.1.1
   image_picker: ^1.2.4
-  intl: ^0.19.0
+  intl: '>=0.19.0 <1.0.0'
   path: ^1.9.0
   path_provider: ^2.1.6
   share_plus: ^13.3.1
   shared_preferences: ^2.5.6
   sqlite3: ^2.4.6
   sqlite3_flutter_libs: ^0.5.28
+  timezone: ^0.11.2
 
 dev_dependencies:
   flutter_test:
@@ -30,6 +35,7 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  generate: true
 
   assets:
     - assets/branding/

@@ -348,7 +348,7 @@ BEGIN
       SELECT 1 FROM quarantined_transactions WHERE wallet_id = OLD.id
     ) THEN
       RAISE(ABORT, 'WALLET_CURRENCY_LOCKED_QUARANTINE: currency_code dompet dilarang diubah karena masih dirujuk oleh data karantina.')
-    WHEN NEW.initial_balance != OLD.initial_balance AND EXISTS (
+    WHEN NEW.initial_balance != OLD.initial_balance AND OLD.reconciliation_status != 'PENDING_USER_RESOLUTION' AND EXISTS (
       SELECT 1 FROM transactions WHERE wallet_id = OLD.id
     ) THEN
       RAISE(ABORT, 'WALLET_INITIAL_BALANCE_LOCKED: initial_balance dompet dilarang diubah setelah riwayat transaksi terbentuk. Gunakan transaksi penyesuaian sistem.')
@@ -1005,19 +1005,158 @@ END;
 ];
 
 // ----------------------------------------------------------------------------
-// ALL 30 TRIGGERS IN CANONICAL INSTALLATION ORDER
+// GROUP F: JOURNAL ISOLATION & MULTI-JOURNAL INTEGRITY (9 triggers - Step 3.5.6)
 // ----------------------------------------------------------------------------
-const List<String> all30Triggers = [
+const List<String> groupJournalIsolationTriggers = [
+  // Trigger 31: Validasi Relasi Jurnal saat INSERT Dompet
+  r"""
+CREATE TRIGGER IF NOT EXISTS trg_validate_wallet_journal_insert
+BEFORE INSERT ON wallets
+FOR EACH ROW
+BEGIN
+  SELECT CASE
+    WHEN (SELECT id FROM journal_contexts WHERE id = NEW.journal_id) IS NULL THEN
+      RAISE(ABORT, 'WALLET_JOURNAL_NOT_FOUND: journal_id dompet tidak ditemukan dalam basis data.')
+  END;
+END;
+""",
+  // Trigger 32: Proteksi Immutabilitas Jurnal Dompet saat UPDATE
+  r"""
+CREATE TRIGGER IF NOT EXISTS trg_validate_wallet_journal_update
+BEFORE UPDATE OF journal_id ON wallets
+FOR EACH ROW
+WHEN NEW.journal_id != OLD.journal_id
+BEGIN
+  SELECT CASE
+    WHEN (SELECT id FROM journal_contexts WHERE id = NEW.journal_id) IS NULL THEN
+      RAISE(ABORT, 'WALLET_JOURNAL_NOT_FOUND: journal_id dompet baru tidak ditemukan dalam basis data.')
+    WHEN EXISTS (SELECT 1 FROM transactions WHERE wallet_id = OLD.id) THEN
+      RAISE(ABORT, 'WALLET_JOURNAL_LOCKED: Jurnal dompet dilarang diubah karena telah memiliki riwayat transaksi.')
+  END;
+END;
+""",
+  // Trigger 33: Validasi Relasi Jurnal saat INSERT Kategori
+  r"""
+CREATE TRIGGER IF NOT EXISTS trg_validate_category_journal_insert
+BEFORE INSERT ON categories
+FOR EACH ROW
+BEGIN
+  SELECT CASE
+    WHEN (SELECT id FROM journal_contexts WHERE id = NEW.journal_id) IS NULL THEN
+      RAISE(ABORT, 'CATEGORY_JOURNAL_NOT_FOUND: journal_id kategori tidak ditemukan dalam basis data.')
+  END;
+END;
+""",
+  // Trigger 34: Proteksi Immutabilitas Jurnal Kategori saat UPDATE
+  r"""
+CREATE TRIGGER IF NOT EXISTS trg_validate_category_journal_update
+BEFORE UPDATE OF journal_id ON categories
+FOR EACH ROW
+WHEN NEW.journal_id != OLD.journal_id
+BEGIN
+  SELECT CASE
+    WHEN (SELECT id FROM journal_contexts WHERE id = NEW.journal_id) IS NULL THEN
+      RAISE(ABORT, 'CATEGORY_JOURNAL_NOT_FOUND: journal_id kategori baru tidak ditemukan dalam basis data.')
+    WHEN EXISTS (SELECT 1 FROM transactions WHERE category_id = OLD.id) THEN
+      RAISE(ABORT, 'CATEGORY_JOURNAL_LOCKED: Jurnal kategori dilarang diubah karena telah dirujuk oleh transaksi.')
+  END;
+END;
+""",
+  // Trigger 35: Validasi Integritas Transaksi-Dompet saat INSERT
+  r"""
+CREATE TRIGGER IF NOT EXISTS trg_validate_tx_wallet_journal_insert
+BEFORE INSERT ON transactions
+FOR EACH ROW
+WHEN NEW.wallet_id IS NOT NULL
+BEGIN
+  SELECT CASE
+    WHEN (SELECT journal_id FROM wallets WHERE id = NEW.wallet_id) != NEW.journal_id THEN
+      RAISE(ABORT, 'TX_WALLET_JOURNAL_MISMATCH: Dompet transaksi wajib dimiliki oleh jurnal yang sama dengan transaksi.')
+    WHEN (SELECT is_archived FROM wallets WHERE id = NEW.wallet_id) = 1 THEN
+      RAISE(ABORT, 'TX_WALLET_ARCHIVED: Tidak dapat mencatat transaksi pada dompet yang telah diarsipkan.')
+  END;
+END;
+""",
+  // Trigger 36: Validasi Integritas Transaksi-Dompet saat UPDATE
+  r"""
+CREATE TRIGGER IF NOT EXISTS trg_validate_tx_wallet_journal_update
+BEFORE UPDATE OF wallet_id, journal_id ON transactions
+FOR EACH ROW
+WHEN NEW.wallet_id IS NOT NULL
+BEGIN
+  SELECT CASE
+    WHEN (SELECT journal_id FROM wallets WHERE id = NEW.wallet_id) != NEW.journal_id THEN
+      RAISE(ABORT, 'TX_WALLET_JOURNAL_MISMATCH: Dompet transaksi wajib dimiliki oleh jurnal yang sama dengan transaksi.')
+    WHEN (SELECT is_archived FROM wallets WHERE id = NEW.wallet_id) = 1 THEN
+      RAISE(ABORT, 'TX_WALLET_ARCHIVED: Tidak dapat mencatat transaksi pada dompet yang telah diarsipkan.')
+  END;
+END;
+""",
+  // Trigger 37: Validasi Integritas Transaksi-Kategori saat INSERT
+  r"""
+CREATE TRIGGER IF NOT EXISTS trg_validate_tx_category_journal_insert
+BEFORE INSERT ON transactions
+FOR EACH ROW
+WHEN NEW.category_id IS NOT NULL
+BEGIN
+  SELECT CASE
+    WHEN (SELECT journal_id FROM categories WHERE id = NEW.category_id) != NEW.journal_id THEN
+      RAISE(ABORT, 'TX_CATEGORY_JOURNAL_MISMATCH: Kategori transaksi wajib dimiliki oleh jurnal yang sama dengan transaksi.')
+  END;
+END;
+""",
+  // Trigger 38: Validasi Integritas Transaksi-Kategori saat UPDATE
+  r"""
+CREATE TRIGGER IF NOT EXISTS trg_validate_tx_category_journal_update
+BEFORE UPDATE OF category_id, journal_id ON transactions
+FOR EACH ROW
+WHEN NEW.category_id IS NOT NULL
+BEGIN
+  SELECT CASE
+    WHEN (SELECT journal_id FROM categories WHERE id = NEW.category_id) != NEW.journal_id THEN
+      RAISE(ABORT, 'TX_CATEGORY_JOURNAL_MISMATCH: Kategori transaksi wajib dimiliki oleh jurnal yang sama dengan transaksi.')
+  END;
+END;
+""",
+  // Trigger 39: Proteksi Penghapusan Jurnal Fisik jika Memiliki Entitas Terkait
+  r"""
+CREATE TRIGGER IF NOT EXISTS trg_block_journal_delete_with_entities
+BEFORE DELETE ON journal_contexts
+FOR EACH ROW
+BEGIN
+  SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM wallets WHERE journal_id = OLD.id) THEN
+      RAISE(ABORT, 'JOURNAL_DELETE_RESTRICT_WALLETS: Jurnal tidak dapat dihapus karena masih memiliki dompet.')
+    WHEN EXISTS (SELECT 1 FROM categories WHERE journal_id = OLD.id) THEN
+      RAISE(ABORT, 'JOURNAL_DELETE_RESTRICT_CATEGORIES: Jurnal tidak dapat dihapus karena masih memiliki kategori.')
+    WHEN EXISTS (SELECT 1 FROM transactions WHERE journal_id = OLD.id) THEN
+      RAISE(ABORT, 'JOURNAL_DELETE_RESTRICT_TRANSACTIONS: Jurnal tidak dapat dihapus karena masih memiliki riwayat transaksi.')
+  END;
+END;
+""",
+];
+
+// ----------------------------------------------------------------------------
+// ALL 39 TRIGGERS IN CANONICAL INSTALLATION ORDER (Step 3.5.6)
+// ----------------------------------------------------------------------------
+const List<String> allTriggers = [
   ...groupATriggers,
   ...groupBTriggers,
   ...groupCTriggers,
   ...groupDTriggers,
   ...groupETriggers,
+  ...groupJournalIsolationTriggers,
 ];
 
-/// Memasang seluruh 30 database triggers ke dalam database SQLite secara aman.
+// Backward compatibility alias:
+const List<String> all30Triggers = allTriggers;
+
+/// Memasang seluruh database triggers ke dalam database SQLite secara aman dan idempoten.
 Future<void> installDatabaseTriggers(Future<void> Function(String sql) executeSql) async {
-  for (final triggerSql in all30Triggers) {
-    await executeSql(triggerSql);
+  for (final triggerSql in allTriggers) {
+    final idempotentSql = triggerSql.contains('CREATE TRIGGER IF NOT EXISTS')
+        ? triggerSql
+        : triggerSql.replaceFirst('CREATE TRIGGER', 'CREATE TRIGGER IF NOT EXISTS');
+    await executeSql(idempotentSql);
   }
 }

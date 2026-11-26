@@ -1,8 +1,11 @@
 import '../../models/wallet.dart';
 
 abstract class WalletRepository {
-  /// Mengambil semua dompet dengan opsi menyertakan dompet yang diarsipkan
-  Future<List<Wallet>> getAllWallets({bool includeArchived = false});
+  /// Mengambil semua dompet dengan opsi menyertakan dompet yang diarsipkan dan filter jurnal
+  Future<List<Wallet>> getAllWallets({bool includeArchived = false, String? journalId});
+
+  /// Mengambil dompet milik jurnal tertentu
+  Future<List<Wallet>> getWalletsByJournal(String journalId, {bool includeArchived = false});
 
   /// Mengambil dompet berdasarkan ID dengan saldo terkalkulasi
   Future<Wallet?> getWalletById(String id);
@@ -27,6 +30,13 @@ abstract class WalletRepository {
   /// Mengambil saldo riil dompet (saldo awal + akumulasi transaksi non-deleted)
   Future<int> getCalculatedBalance(String id);
 
+  /// Menyelesaikan rekonsiliasi dompet ambigu dengan mengalokasikan saldo awal
+  /// ke jurnal terkait dan membuat dompet pendamping jika diperlukan
+  Future<void> reconcileWallet({
+    required String walletId,
+    required Map<String, int> initialBalanceByJournal,
+  });
+
   /// Reactive stream untuk memantau perubahan dompet secara real-time
-  Stream<List<Wallet>> watchWallets({bool includeArchived = false});
+  Stream<List<Wallet>> watchWallets({bool includeArchived = false, String? journalId});
 }

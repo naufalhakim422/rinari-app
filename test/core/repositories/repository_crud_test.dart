@@ -172,7 +172,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'food',
         walletId: 'w_cash_ledger',
-        journalId: 'j_ledger',
+        journalId: 'journal_default',
         timestamp: now,
       );
       await txRepo.createTransaction(txExpense);
@@ -189,7 +189,7 @@ void main() {
         type: TransactionType.income,
         categoryId: 'freelance',
         walletId: 'w_cash_ledger',
-        journalId: 'j_ledger',
+        journalId: 'journal_default',
         timestamp: now.add(const Duration(hours: 1)),
       );
       await txRepo.createTransaction(txIncome);
@@ -206,7 +206,7 @@ void main() {
         type: TransactionType.note,
         categoryId: '',
         walletId: '',
-        journalId: 'j_ledger',
+        journalId: 'journal_default',
         timestamp: now.add(const Duration(hours: 2)),
         isNote: true,
       );
@@ -283,7 +283,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'bills',
         walletId: 'w_idr_multi',
-        journalId: 'j_multicurrency',
+        journalId: 'journal_default',
         timestamp: now,
       );
 
@@ -325,7 +325,7 @@ void main() {
       await txRepo.createSystemAdjustment(
         id: 'tx_adj_1',
         walletId: 'w_adj',
-        journalId: 'j_adj',
+        journalId: 'journal_default',
         categoryId: 'salary',
         type: TransactionType.income,
         amount: 50000,
@@ -391,7 +391,7 @@ void main() {
         id: 'q_legacy_01',
         legacyTransactionId: 'leg_v0_01',
         walletId: 'w_quarantine',
-        journalId: 'j_quarantine',
+        journalId: 'journal_default',
         categoryId: 'food',
         type: TransactionType.expense,
         amount: 35000,
@@ -415,7 +415,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'food',
         walletId: 'w_quarantine',
-        journalId: 'j_quarantine',
+        journalId: 'journal_default',
         timestamp: now,
         rawInputText: 'makan siang 35k',
       );
@@ -550,7 +550,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'salary',
         walletId: 'w_security',
-        journalId: 'j_security',
+        journalId: 'journal_default',
         timestamp: DateTime.utc(2026, 5, 10, 15, 0),
       );
 

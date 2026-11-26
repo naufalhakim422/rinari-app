@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/reminder_item.dart';
 
 class PreferencesService {
   static const String _keyThemeMode = 'rinari_pref_theme_mode';
@@ -13,6 +15,8 @@ class PreferencesService {
   static const String _keyReminderHour = 'rinari_pref_reminder_hour';
   static const String _keyReminderMinute = 'rinari_pref_reminder_minute';
   static const String _keyReminderDays = 'rinari_pref_reminder_days';
+  static const String _keyReminderList = 'rinari_pref_reminder_list';
+  static const String _keyNextReminderSlotId = 'rinari_pref_next_reminder_slot_id';
 
   SharedPreferences? _prefs;
 
@@ -96,7 +100,99 @@ class PreferencesService {
     }
   }
 
-  // --- REMINDER ---
+  // --- MULTIPLE CUSTOM REMINDERS ---
+  List<ReminderItem> getReminders() {
+    final rawList = _prefs?.getString(_keyReminderList);
+    if (rawList != null && rawList.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawList);
+        if (decoded is List) {
+          return decoded
+              .map((e) => ReminderItem.fromJson(Map<String, dynamic>.from(e as Map)))
+              .toList();
+        }
+      } catch (e) {
+        debugPrint('PreferencesService: failed to decode reminders list: $e');
+      }
+    }
+
+    // Fallback / migrasi mundur dari preferensi legacy
+    final legacyItem = ReminderItem(
+      id: 'rem_default',
+      slotId: 0,
+      title: 'Jurnal Keuangan RINARI',
+      body:
+          'Ada pengeluaran atau pemasukan yang belum dicatat hari ini? Yuk luangkan waktu sejenak.',
+      time: getReminderTime(),
+      days: getReminderDays(),
+      isEnabled: isReminderEnabled(),
+      soundType: ReminderSoundType.custom,
+    );
+    return [legacyItem];
+  }
+
+  /// Mengambil kandidat slot ID berikutnya dari persistence.
+  int getNextSlotCandidate() {
+    return _prefs?.getInt(_keyNextReminderSlotId) ?? 1;
+  }
+
+  /// Menyimpan kandidat slot ID berikutnya secara persisten.
+  Future<bool> setNextReminderSlotId(int nextSlot) async {
+    return await _prefs?.setInt(_keyNextReminderSlotId, nextSlot) ?? false;
+  }
+
+  /// Mengalokasikan slot integer ID unik yang stabil dan belum pernah dipakai.
+  /// Memeriksa ID yang sudah digunakan sebelum memberikan slot baru.
+  Future<int> allocateReminderSlot({List<ReminderItem>? currentReminders}) async {
+    final reminders = currentReminders ?? getReminders();
+    final usedSlots = reminders
+        .map((r) => r.slotId)
+        .whereType<int>()
+        .where((s) => s > 0)
+        .toSet();
+
+    int candidate = _prefs?.getInt(_keyNextReminderSlotId) ?? 1;
+    if (candidate < 1) candidate = 1;
+
+    while (usedSlots.contains(candidate)) {
+      candidate++;
+    }
+
+    final success = await _prefs?.setInt(_keyNextReminderSlotId, candidate + 1) ?? false;
+    if (!success && _prefs != null) {
+      throw StateError('PERSISTENCE_FAILURE: Gagal menyimpan next slot ID ke SharedPreferences');
+    }
+    return candidate;
+  }
+
+  Future<bool> saveReminders(List<ReminderItem> reminders) async {
+    try {
+      final jsonList = reminders.map((r) => r.toJson()).toList();
+      final str = jsonEncode(jsonList);
+      final success = await _prefs?.setString(_keyReminderList, str) ?? false;
+      if (!success && _prefs != null) {
+        debugPrint('PreferencesService: failed to save reminders');
+        return false;
+      }
+
+      // Sinkronisasi preferensi legacy dengan item pertama jika ada
+      if (reminders.isNotEmpty) {
+        final first = reminders.first;
+        await _prefs?.setBool(_keyReminderEnabled, first.isEnabled);
+        await _prefs?.setInt(_keyReminderHour, first.time.hour);
+        await _prefs?.setInt(_keyReminderMinute, first.time.minute);
+        await setReminderDays(first.days);
+      } else {
+        await _prefs?.setBool(_keyReminderEnabled, false);
+      }
+      return true;
+    } catch (e) {
+      debugPrint('PreferencesService: failed to save reminders: $e');
+      return false;
+    }
+  }
+
+  // --- LEGACY REMINDER GETTERS/SETTERS (BACKWARD COMPATIBILITY) ---
   bool isReminderEnabled() {
     return _prefs?.getBool(_keyReminderEnabled) ?? true;
   }
@@ -118,7 +214,7 @@ class PreferencesService {
 
   Map<String, bool> getReminderDays() {
     final raw = _prefs?.getString(_keyReminderDays);
-    final defaultDays = {
+    const defaultDays = {
       'Sen': true,
       'Sel': true,
       'Rab': true,

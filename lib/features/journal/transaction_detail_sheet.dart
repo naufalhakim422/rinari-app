@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import '../../core/models/category_item.dart';
 import '../../core/models/transaction_item.dart';
+import '../../core/models/wallet.dart';
 import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
 import '../../core/utils/currency_formatter.dart';
+import '../../core/utils/monetary_input_validator.dart';
+import '../../l10n/app_localizations.dart';
 
 class TransactionDetailSheet extends StatefulWidget {
   final TransactionItem item;
@@ -28,6 +31,20 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
   late TransactionType _selectedType;
   bool _isEditing = false;
 
+  List<CategoryItem> get _availableCategories {
+    final jId = widget.item.journalId;
+    final list = widget.state.allCategoriesGlobal.where((c) => c.journalId == jId).toList();
+    if (list.isNotEmpty) return list;
+    return widget.state.categories;
+  }
+
+  List<Wallet> get _availableWallets {
+    final jId = widget.item.journalId;
+    final list = widget.state.allWalletsGlobal.where((w) => w.journalId == jId).toList();
+    if (list.isNotEmpty) return list;
+    return widget.state.wallets;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -48,21 +65,49 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
   }
 
   void _saveChanges() {
+    final l10n = AppLocalizations.of(context);
     final desc = _descController.text.trim();
     if (desc.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Deskripsi tidak boleh kosong'),
+        SnackBar(
+          content: Text(l10n?.descEmptyError ?? 'Deskripsi tidak boleh kosong'),
           backgroundColor: RinariColors.expense,
-          duration: Duration(seconds: 2),
+          duration: const Duration(seconds: 2),
         ),
       );
       return;
     }
 
-    final double amount = widget.item.isNote
-        ? 0.0
-        : (double.tryParse(_amountController.text.replaceAll('.', '').replaceAll(',', '')) ?? 0.0);
+    double amount = 0.0;
+    if (_selectedType != TransactionType.note) {
+      final selectedWalletCur = widget.state.getWalletCurrency(_selectedWalletId);
+      final rawText = _amountController.text.trim();
+      final validation = MonetaryInputValidator.parseAndValidate(
+        rawText: rawText,
+        currencyCode: selectedWalletCur,
+      );
+      if (!validation.isValid) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(validation.errorMessage ?? (l10n?.invalidAmountError ?? 'Nominal transaksi tidak valid')),
+            backgroundColor: RinariColors.expense,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+        return;
+      }
+      amount = validation.amount ?? 0.0;
+      if (amount <= 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n?.amountMustBePositive ?? 'Nominal transaksi harus lebih dari 0'),
+            backgroundColor: RinariColors.expense,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+        return;
+      }
+    }
 
     final updated = widget.item.copyWith(
       description: desc,
@@ -77,29 +122,31 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
     Navigator.pop(context);
 
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Perubahan catatan berhasil disimpan'),
+      SnackBar(
+        content: Text(l10n?.saveChangesSuccess ?? 'Perubahan catatan berhasil disimpan'),
         backgroundColor: RinariColors.brandPrimary,
-        duration: Duration(seconds: 2),
+        duration: const Duration(seconds: 2),
       ),
     );
   }
 
   void _confirmDelete() {
+    final l10n = AppLocalizations.of(context);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: RinariColors.surfaceOf(context),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Hapus Catatan?', style: RinariTypography.titleMedium),
+        title: Text(l10n?.deleteConfirmTitle ?? 'Hapus Catatan?', style: RinariTypography.titleMedium),
         content: Text(
-          'Catatan "${widget.item.description}" akan dihapus permanen dan saldo dompet akan dikembalikan.',
+          l10n?.deleteConfirmMessage(widget.item.description) ??
+              'Catatan "${widget.item.description}" akan dihapus permanen dan saldo dompet akan dikembalikan.',
           style: RinariTypography.bodyMediumOf(context),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
+            child: Text(l10n?.cancel ?? 'Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
           ),
           ElevatedButton(
             onPressed: () {
@@ -108,15 +155,15 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
               widget.state.deleteTransaction(widget.item.id);
 
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Catatan berhasil dihapus'),
+                SnackBar(
+                  content: Text(l10n?.deleteSuccess ?? 'Catatan berhasil dihapus'),
                   backgroundColor: RinariColors.expense,
-                  duration: Duration(seconds: 2),
+                  duration: const Duration(seconds: 2),
                 ),
               );
             },
             style: ElevatedButton.styleFrom(backgroundColor: RinariColors.expense),
-            child: const Text('Hapus Permanen'),
+            child: Text(l10n?.deletePermanently ?? 'Hapus Permanen'),
           ),
         ],
       ),
@@ -125,6 +172,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final category = CategoryItem.getById(_selectedCategoryId);
     final walletName = widget.state.getWalletName(_selectedWalletId);
 
@@ -172,17 +220,16 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      _isEditing ? 'Edit Catatan' : 'Detail Aktivitas',
+                      _isEditing
+                          ? (l10n?.edit ?? 'Edit')
+                          : (l10n?.transactionDetailTitle ?? 'Detail Catatan'),
                       style: RinariTypography.titleLargeOf(context),
                     ),
                   ],
                 ),
                 IconButton(
-                  icon: Icon(
-                    _isEditing ? Icons.close : Icons.close,
-                    size: 20,
-                    color: RinariColors.textSecondaryOf(context),
-                  ),
+                  icon: const Icon(Icons.close, size: 20),
+                  color: RinariColors.textSecondaryOf(context),
                   onPressed: () {
                     if (_isEditing) {
                       setState(() => _isEditing = false);
@@ -234,20 +281,22 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                 context,
                 'Tipe',
                 widget.item.isNote
-                    ? 'Catatan Reflektif'
-                    : (widget.item.type == TransactionType.expense ? 'Pengeluaran' : 'Pemasukan'),
+                    ? (l10n?.filterNote ?? 'Catatan Reflektif')
+                    : (widget.item.type == TransactionType.expense
+                        ? (l10n?.expense ?? 'Pengeluaran')
+                        : (l10n?.income ?? 'Pemasukan')),
               ),
               if (!widget.item.isNote) ...[
-                _buildMetaRow(context, 'Kategori', category.name),
-                _buildMetaRow(context, 'Sumber Dana', walletName),
+                _buildMetaRow(context, l10n?.categoryLabel ?? 'Kategori', category.name),
+                _buildMetaRow(context, l10n?.walletLabel ?? 'Sumber Dana', walletName),
               ],
               _buildMetaRow(
                 context,
-                'Waktu',
-                '${CurrencyFormatter.formatDate(widget.item.timestamp, pattern: widget.state.dateFormat)} • ${CurrencyFormatter.formatTime(widget.item.timestamp)}',
+                l10n?.timeCreated ?? 'Waktu Dicatat',
+                '${CurrencyFormatter.formatDate(widget.item.timestamp, pattern: widget.state.dateFormat, locale: widget.state.currentLocale.languageCode)} • ${CurrencyFormatter.formatTime(widget.item.timestamp)}',
               ),
               if (widget.item.rawInputText != null)
-                _buildMetaRow(context, 'Teks Asli Input', '"${widget.item.rawInputText}"'),
+                _buildMetaRow(context, l10n?.rawInputTextLabel ?? 'Teks Input Asli', '"${widget.item.rawInputText}"'),
 
               const SizedBox(height: 20),
 
@@ -258,7 +307,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                     child: OutlinedButton.icon(
                       onPressed: () => setState(() => _isEditing = true),
                       icon: const Icon(Icons.edit_outlined, size: 18),
-                      label: const Text('Edit Catatan'),
+                      label: Text(l10n?.edit ?? 'Edit Catatan'),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -266,7 +315,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                     child: OutlinedButton.icon(
                       onPressed: _confirmDelete,
                       icon: const Icon(Icons.delete_outline, size: 18, color: RinariColors.expense),
-                      label: const Text('Hapus Data', style: TextStyle(color: RinariColors.expense)),
+                      label: Text(l10n?.deletePermanently ?? 'Hapus Data', style: const TextStyle(color: RinariColors.expense)),
                       style: OutlinedButton.styleFrom(
                         side: const BorderSide(color: RinariColors.expense, width: 1.0),
                       ),
@@ -284,7 +333,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                   textCapitalization: TextCapitalization.sentences,
                   style: RinariTypography.bodyLargeOf(context),
                   decoration: InputDecoration(
-                    labelText: 'Catatan Refleksi Finansial',
+                    labelText: l10n?.descNoteLabel ?? 'Catatan Refleksi Finansial',
                     labelStyle: TextStyle(color: RinariColors.textSecondaryOf(context)),
                     alignLabelWithHint: true,
                   ),
@@ -297,29 +346,38 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                   textCapitalization: TextCapitalization.sentences,
                   style: RinariTypography.bodyLargeOf(context),
                   decoration: InputDecoration(
-                    labelText: 'Deskripsi Transaksi',
+                    labelText: l10n?.descLabel ?? 'Deskripsi Transaksi',
                     labelStyle: TextStyle(color: RinariColors.textSecondaryOf(context)),
                   ),
                 ),
                 const SizedBox(height: 12),
-                TextField(
-                  controller: _amountController,
-                  keyboardType: TextInputType.number,
-                  style: RinariTypography.bodyLargeOf(context),
-                  decoration: InputDecoration(
-                    labelText: 'Nominal (Rp)',
-                    prefixText: 'Rp ',
-                    labelStyle: TextStyle(color: RinariColors.textSecondaryOf(context)),
-                  ),
+                Builder(
+                  builder: (context) {
+                    final cur = widget.state.getWalletCurrency(_selectedWalletId);
+                    final sym = CurrencyFormatter.getSymbol(cur);
+                    return TextField(
+                      controller: _amountController,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      style: RinariTypography.bodyLargeOf(context),
+                      decoration: InputDecoration(
+                        labelText: '${l10n?.amountLabel ?? 'Nominal'} ($cur)',
+                        prefixText: '$sym ',
+                        labelStyle: TextStyle(color: RinariColors.textSecondaryOf(context)),
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  value: _selectedCategoryId,
+                  value: _availableCategories.any((c) => c.id == _selectedCategoryId)
+                      ? _selectedCategoryId
+                      : (_availableCategories.isNotEmpty ? _availableCategories.first.id : null),
                   decoration: InputDecoration(
-                    labelText: 'Kategori',
+                    labelText: l10n?.categoryLabel ?? 'Kategori',
                     labelStyle: TextStyle(color: RinariColors.textSecondaryOf(context)),
                   ),
-                  items: CategoryItem.defaultCategories.map((cat) {
+                  hint: Text(_availableCategories.isNotEmpty ? (l10n?.categoryLabel ?? 'Pilih Kategori') : 'Tanpa Kategori'),
+                  items: _availableCategories.map((cat) {
                     return DropdownMenuItem(
                       value: cat.id,
                       child: Row(
@@ -331,23 +389,24 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                       ),
                     );
                   }).toList(),
-                  onChanged: (val) {
-                    if (val != null) setState(() => _selectedCategoryId = val);
-                  },
+                  onChanged: _availableCategories.isNotEmpty
+                      ? (val) {
+                          if (val != null) setState(() => _selectedCategoryId = val);
+                        }
+                      : null,
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  value: (widget.state.activeWallets.any((w) => w.id == _selectedWalletId) ||
-                          widget.state.wallets.any((w) => w.id == _selectedWalletId))
+                  value: _availableWallets.any((w) => w.id == _selectedWalletId)
                       ? _selectedWalletId
                       : null,
                   decoration: InputDecoration(
-                    labelText: 'Dompet / Rekening',
+                    labelText: l10n?.walletLabel ?? 'Dompet / Rekening',
                     labelStyle: TextStyle(color: RinariColors.textSecondaryOf(context)),
                   ),
                   hint: Text(walletName),
                   items: [
-                    ...widget.state.activeWallets.map((w) {
+                    ..._availableWallets.where((w) => !w.isArchived).map((w) {
                       return DropdownMenuItem(
                         value: w.id,
                         child: Row(
@@ -359,16 +418,18 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                         ),
                       );
                     }),
-                    if (!widget.state.activeWallets.any((w) => w.id == _selectedWalletId) &&
-                        widget.state.wallets.any((w) => w.id == _selectedWalletId))
-                      ...widget.state.wallets.where((w) => w.id == _selectedWalletId).map((w) {
+                    if (_availableWallets.any((w) => w.id == _selectedWalletId && w.isArchived))
+                      ..._availableWallets.where((w) => w.id == _selectedWalletId && w.isArchived).map((w) {
                         return DropdownMenuItem(
                           value: w.id,
                           child: Row(
                             children: [
                               Icon(w.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
                               const SizedBox(width: 8),
-                              Text('${w.name} (Diarsipkan)', style: RinariTypography.bodyMediumOf(context)),
+                              Text(
+                                l10n?.archivedItemLabel(w.name) ?? '${w.name} (Diarsipkan)',
+                                style: RinariTypography.bodyMediumOf(context),
+                              ),
                             ],
                           ),
                         );
@@ -393,7 +454,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                           _isEditing = false;
                         });
                       },
-                      child: const Text('Batal'),
+                      child: Text(l10n?.cancel ?? 'Batal'),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -401,7 +462,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                     flex: 2,
                     child: ElevatedButton(
                       onPressed: _saveChanges,
-                      child: const Text('Simpan Perubahan'),
+                      child: Text(l10n?.saveChanges ?? 'Simpan Perubahan'),
                     ),
                   ),
                 ],

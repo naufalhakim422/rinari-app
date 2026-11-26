@@ -11,12 +11,15 @@ class DriftJournalRepository implements JournalRepository {
   DriftJournalRepository(this.db);
 
   @override
-  Future<List<JournalContext>> getAllJournals() async {
+  Future<List<JournalContext>> getAllJournals({bool includeArchived = false}) async {
     final query = db.select(db.journalContextEntries)
       ..orderBy([
         (t) => OrderingTerm(expression: t.isDefault, mode: OrderingMode.desc),
         (t) => OrderingTerm(expression: t.name, mode: OrderingMode.asc),
       ]);
+    if (!includeArchived) {
+      query.where((t) => t.isArchived.equals(0));
+    }
     final rows = await query.get();
     return rows.map(JournalMapper.toDomain).toList();
   }
@@ -45,7 +48,20 @@ class DriftJournalRepository implements JournalRepository {
       journal,
       colorValue: colorValue,
     );
-    await db.into(db.journalContextEntries).insert(companion);
+    if (journal.isDefault) {
+      await db.transaction(() async {
+        final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+        await (db.update(db.journalContextEntries)..where((t) => t.isDefault.equals(1))).write(
+          JournalContextEntriesCompanion(
+            isDefault: const Value(0),
+            updatedAt: Value(nowMs),
+          ),
+        );
+        await db.into(db.journalContextEntries).insert(companion);
+      });
+    } else {
+      await db.into(db.journalContextEntries).insert(companion);
+    }
   }
 
   @override
@@ -83,12 +99,39 @@ class DriftJournalRepository implements JournalRepository {
   }
 
   @override
-  Stream<List<JournalContext>> watchJournals() {
+  Future<void> archiveJournal(String id) async {
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    await (db.update(db.journalContextEntries)..where((t) => t.id.equals(id))).write(
+      JournalContextEntriesCompanion(
+        isArchived: const Value(1),
+        archivedAt: Value(nowMs),
+        updatedAt: Value(nowMs),
+      ),
+    );
+  }
+
+  @override
+  Future<void> unarchiveJournal(String id) async {
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    await (db.update(db.journalContextEntries)..where((t) => t.id.equals(id))).write(
+      JournalContextEntriesCompanion(
+        isArchived: const Value(0),
+        archivedAt: const Value(null),
+        updatedAt: Value(nowMs),
+      ),
+    );
+  }
+
+  @override
+  Stream<List<JournalContext>> watchJournals({bool includeArchived = false}) {
     final query = db.select(db.journalContextEntries)
       ..orderBy([
         (t) => OrderingTerm(expression: t.isDefault, mode: OrderingMode.desc),
         (t) => OrderingTerm(expression: t.name, mode: OrderingMode.asc),
       ]);
+    if (!includeArchived) {
+      query.where((t) => t.isArchived.equals(0));
+    }
     return query.watch().map((rows) => rows.map(JournalMapper.toDomain).toList());
   }
 }

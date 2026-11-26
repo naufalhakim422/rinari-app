@@ -18,6 +18,8 @@ class JournalContextEntries extends Table {
   TextColumn get iconCode => text().named('icon_code').withDefault(const Constant('book'))();
   IntColumn get colorValue => integer().named('color_value').withDefault(const Constant(4282548848))();
   IntColumn get isDefault => integer().named('is_default').withDefault(const Constant(0))();
+  IntColumn get isArchived => integer().named('is_archived').withDefault(const Constant(0))();
+  IntColumn get archivedAt => integer().named('archived_at').nullable()();
   IntColumn get createdAt => integer().named('created_at')();
   IntColumn get updatedAt => integer().named('updated_at')();
 
@@ -29,6 +31,8 @@ class JournalContextEntries extends Table {
     'CONSTRAINT chk_journal_id_nonempty CHECK (length(trim(id)) > 0)',
     'CONSTRAINT chk_journal_name_nonempty CHECK (length(trim(name)) > 0)',
     'CONSTRAINT chk_journal_is_default CHECK (is_default IN (0, 1))',
+    'CONSTRAINT chk_journal_is_archived CHECK (is_archived IN (0, 1))',
+    'CONSTRAINT chk_journal_archive_consistency CHECK ((is_archived = 0 AND archived_at IS NULL) OR (is_archived = 1 AND archived_at IS NOT NULL AND archived_at >= created_at))',
     'CONSTRAINT chk_journal_created_at_epoch CHECK (typeof(created_at) = \'integer\' AND created_at >= 1704067200000 AND created_at <= 2524608000000)',
     'CONSTRAINT chk_journal_updated_at_epoch CHECK (typeof(updated_at) = \'integer\' AND updated_at >= created_at AND updated_at <= 2524608000000)',
   ];
@@ -43,6 +47,7 @@ class CategoryEntries extends Table {
   String get tableName => 'categories';
 
   TextColumn get id => text()();
+  TextColumn get journalId => text().named('journal_id')();
   TextColumn get name => text()();
   TextColumn get type => text()(); // 'INCOME', 'EXPENSE', 'NOTE'
   TextColumn get iconCode => text().named('icon_code').withDefault(const Constant('category'))();
@@ -56,7 +61,9 @@ class CategoryEntries extends Table {
 
   @override
   List<String> get customConstraints => [
+    'FOREIGN KEY (journal_id) REFERENCES journal_contexts(id) ON DELETE RESTRICT',
     'CONSTRAINT chk_cat_id_nonempty CHECK (length(trim(id)) > 0)',
+    'CONSTRAINT chk_cat_journal_id_nonempty CHECK (length(trim(journal_id)) > 0)',
     'CONSTRAINT chk_cat_name_nonempty CHECK (length(trim(name)) > 0)',
     'CONSTRAINT chk_cat_type CHECK (type IN (\'INCOME\', \'EXPENSE\', \'NOTE\'))',
     'CONSTRAINT chk_cat_is_default CHECK (is_default IN (0, 1))',
@@ -74,12 +81,14 @@ class WalletEntries extends Table {
   String get tableName => 'wallets';
 
   TextColumn get id => text()();
+  TextColumn get journalId => text().named('journal_id')();
   TextColumn get name => text()();
   TextColumn get type => text()(); // 'CASH', 'BANK', 'EWALLET', 'SAVINGS'
   TextColumn get currencyCode => text().named('currency_code')();
   IntColumn get initialBalance => integer().named('initial_balance').withDefault(const Constant(0))();
   TextColumn get iconCode => text().named('icon_code').withDefault(const Constant('account_balance_wallet'))();
   IntColumn get colorValue => integer().named('color_value').withDefault(const Constant(4282548848))();
+  TextColumn get reconciliationStatus => text().named('reconciliation_status').withDefault(const Constant('RESOLVED'))();
   IntColumn get isArchived => integer().named('is_archived').withDefault(const Constant(0))();
   IntColumn get archivedAt => integer().named('archived_at').nullable()();
   IntColumn get createdAt => integer().named('created_at')();
@@ -90,11 +99,14 @@ class WalletEntries extends Table {
 
   @override
   List<String> get customConstraints => [
+    'FOREIGN KEY (journal_id) REFERENCES journal_contexts(id) ON DELETE RESTRICT',
     'CONSTRAINT chk_wallet_id_nonempty CHECK (length(trim(id)) > 0)',
+    'CONSTRAINT chk_wallet_journal_id_nonempty CHECK (length(trim(journal_id)) > 0)',
     'CONSTRAINT chk_wallet_name_nonempty CHECK (length(trim(name)) > 0)',
     'CONSTRAINT chk_wallet_type CHECK (type IN (\'CASH\', \'BANK\', \'EWALLET\', \'SAVINGS\'))',
     'CONSTRAINT chk_wallet_currency CHECK (length(currency_code) = 3 AND currency_code = upper(currency_code))',
     'CONSTRAINT chk_wallet_balance_type CHECK (typeof(initial_balance) = \'integer\')',
+    'CONSTRAINT chk_wallet_reconciliation_status CHECK (reconciliation_status IN (\'RESOLVED\', \'PENDING_USER_RESOLUTION\'))',
     'CONSTRAINT chk_wallet_is_archived CHECK (is_archived IN (0, 1))',
     'CONSTRAINT chk_wallet_archive_consistency CHECK ((is_archived = 0 AND archived_at IS NULL) OR (is_archived = 1 AND archived_at IS NOT NULL AND archived_at >= created_at))',
     'CONSTRAINT chk_wallet_created_at_epoch CHECK (typeof(created_at) = \'integer\' AND created_at >= 1704067200000 AND created_at <= 2524608000000)',
@@ -304,7 +316,7 @@ class RinariDatabase extends _$RinariDatabase {
   RinariDatabase([QueryExecutor? e]) : super(e ?? driftDatabase(name: 'rinari_app_db'));
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -316,10 +328,13 @@ class RinariDatabase extends _$RinariDatabase {
       // 1. Eksekusi pembuatan 7 tabel sesuai urutan dependensi
       await m.createAll();
 
-      // 2. Eksekusi pembuatan 10 indeks performa
+      // 2. Eksekusi pembuatan indeks performa dan unique constraints
       await customStatement('CREATE UNIQUE INDEX IF NOT EXISTS idx_journal_single_default ON journal_contexts(is_default) WHERE is_default = 1;');
       await customStatement('CREATE INDEX IF NOT EXISTS idx_categories_type ON categories(type);');
+      await customStatement('CREATE INDEX IF NOT EXISTS idx_categories_journal_id ON categories(journal_id, type);');
+      await customStatement('CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_journal_name_type ON categories(journal_id, name, type);');
       await customStatement('CREATE INDEX IF NOT EXISTS idx_wallets_archived ON wallets(is_archived);');
+      await customStatement('CREATE INDEX IF NOT EXISTS idx_wallets_journal_id ON wallets(journal_id, is_archived);');
       await customStatement('CREATE UNIQUE INDEX IF NOT EXISTS idx_exchange_rates_lookup ON exchange_rates(base_currency, target_currency, effective_date DESC);');
       await customStatement('CREATE INDEX IF NOT EXISTS idx_tx_journal_time ON transactions(journal_id, timestamp DESC) WHERE is_deleted = 0;');
       await customStatement('CREATE INDEX IF NOT EXISTS idx_tx_wallet_time ON transactions(wallet_id, timestamp DESC) WHERE is_deleted = 0;');
@@ -328,23 +343,189 @@ class RinariDatabase extends _$RinariDatabase {
       await customStatement('CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_events(entity_type, entity_id, created_at DESC);');
       await customStatement('CREATE INDEX IF NOT EXISTS idx_quarantine_status ON quarantined_transactions(status);');
 
-      // 3. Penyemaian Data Default Bersih (Idempotent Default Categories)
-      // Catatan: Tidak membuat dompet bawaan atau transaksi fiktif (Sesuai Ketentuan Step 3.2.C)
-      await _seedDefaultCategories();
+      // 3. Penyemaian Jurnal Default Bersih: 'Personal' (Step 3.5.6)
+      await _seedDefaultJournal();
 
-      // 4. Pemasangan 30 Database Triggers (Step 2.31 Final Design)
+      // 4. Penyemaian Kategori Default untuk Jurnal Default (Step 3.5.6)
+      await _seedDefaultCategories(journalId: 'journal_default');
+
+      // 5. Pemasangan seluruh 39 Database Triggers (Step 3.5.6)
       await installDatabaseTriggers(customStatement);
     },
     onUpgrade: (m, from, to) async {
-      if (from < 2) {
-        // Upgrade dari Skema Versi 1 ke 2: Pasang seluruh 30 database triggers
-        await installDatabaseTriggers(customStatement);
-      }
+      await transaction(() async {
+        if (from < 2) {
+          // Upgrade dari Skema Versi 1 ke 2: Pasang seluruh 30 database triggers
+          await installDatabaseTriggers(customStatement);
+        }
+        if (from < 3) {
+          final nowEpoch = DateTime.now().toUtc().millisecondsSinceEpoch;
+
+          // 1. Lepas sementara triggers mutasi dan audit agar penyesuaian struktural data historis
+          // tidak mencatat audit palsu di audit_events dan tidak diblokir oleh trigger validasi
+          await customStatement('DROP TRIGGER IF EXISTS trg_audit_tx_update;');
+          await customStatement('DROP TRIGGER IF EXISTS trg_audit_tx_insert;');
+          await customStatement('DROP TRIGGER IF EXISTS trg_journal_audit_insert;');
+          await customStatement('DROP TRIGGER IF EXISTS trg_journal_audit_update;');
+          await customStatement('DROP TRIGGER IF EXISTS trg_category_audit_insert;');
+          await customStatement('DROP TRIGGER IF EXISTS trg_category_audit_update;');
+          await customStatement('DROP TRIGGER IF EXISTS trg_wallet_audit_insert;');
+          await customStatement('DROP TRIGGER IF EXISTS trg_wallet_audit_update;');
+          await customStatement('DROP TRIGGER IF EXISTS trg_enforce_tx_sync_status_pending;');
+          await customStatement('DROP TRIGGER IF EXISTS trg_validate_tx_currency_wallet_update;');
+          await customStatement('DROP TRIGGER IF EXISTS trg_block_tx_class_mutation;');
+
+          // 2. Tambahkan kolom baru pada journal_contexts, wallets, dan categories (idempoten)
+          await _addColumnIfNotExists('journal_contexts', 'is_archived', "INTEGER NOT NULL DEFAULT 0");
+          await _addColumnIfNotExists('journal_contexts', 'archived_at', "INTEGER");
+          await _addColumnIfNotExists('wallets', 'journal_id', "TEXT NOT NULL DEFAULT 'journal_default'");
+          await _addColumnIfNotExists('wallets', 'reconciliation_status', "TEXT NOT NULL DEFAULT 'RESOLVED'");
+          await _addColumnIfNotExists('categories', 'journal_id', "TEXT NOT NULL DEFAULT 'journal_default'");
+
+          // 3. Pastikan Jurnal Default 'journal_default' tersedia secara idempoten
+          // Tangani kompatibilitas legacy journal_id 'personal' -> 'journal_default' (WARNING-1)
+          final legacyPersonal = await customSelect("SELECT * FROM journal_contexts WHERE id = 'personal' LIMIT 1;").get();
+          if (legacyPersonal.isNotEmpty) {
+            final pRow = legacyPersonal.first;
+            final pName = pRow.read<String>('name');
+            final pDesc = pRow.read<String>('description');
+            final pIcon = pRow.read<String>('icon_code');
+            final pColor = pRow.read<int>('color_value');
+            final pCreatedAt = pRow.read<int>('created_at');
+
+            // Unset is_default pada personal terlebih dahulu untuk mencegah pelanggaran unique index idx_journal_single_default
+            await customStatement("UPDATE journal_contexts SET is_default = 0 WHERE id = 'personal';");
+
+            await customStatement('''
+              INSERT OR IGNORE INTO journal_contexts (id, name, description, icon_code, color_value, is_default, is_archived, archived_at, created_at, updated_at)
+              VALUES ('journal_default', ?, ?, ?, ?, 1, 0, NULL, ?, ?);
+            ''', [pName, pDesc, pIcon, pColor, pCreatedAt, nowEpoch]);
+
+            // Jika journal_default sudah ada sebelumnya, perbarui dengan metadata kustom jika ada
+            await customStatement('''
+              UPDATE journal_contexts 
+              SET name = ?, description = ?, icon_code = ?, color_value = ?, is_default = 1, updated_at = ?
+              WHERE id = 'journal_default';
+            ''', [pName, pDesc, pIcon, pColor, nowEpoch]);
+          } else {
+            await _seedDefaultJournal();
+          }
+
+          // Remap seluruh referensi legacy 'personal' ke 'journal_default' secara konsisten dan idempoten
+          await customStatement("UPDATE transactions SET journal_id = 'journal_default' WHERE journal_id = 'personal';");
+          await customStatement("UPDATE wallets SET journal_id = 'journal_default' WHERE journal_id = 'personal';");
+          await customStatement("UPDATE categories SET journal_id = 'journal_default' WHERE journal_id = 'personal';");
+
+          // Arsipkan entri legacy 'personal' jika ada, agar tidak muncul pada jurnal aktif
+          // dan menjaga keutuhan relasi Foreign Key pada entri historis audit_events
+          await customStatement('''
+            UPDATE journal_contexts 
+            SET is_default = 0, is_archived = 1, archived_at = ?, updated_at = ?
+            WHERE id = 'personal';
+          ''', [nowEpoch, nowEpoch]);
+
+          // 4. Pastikan kategori default tersedia untuk journal_default
+          await _seedDefaultCategories(journalId: 'journal_default');
+
+          // 5. Asosiasikan dompet yang secara eksklusif hanya digunakan oleh 1 jurnal
+          await customStatement('''
+            UPDATE wallets 
+            SET journal_id = (
+              SELECT MIN(journal_id) 
+              FROM transactions 
+              WHERE transactions.wallet_id = wallets.id
+            ),
+            reconciliation_status = 'RESOLVED'
+            WHERE id IN (
+              SELECT wallet_id 
+              FROM transactions 
+              WHERE wallet_id IS NOT NULL 
+              GROUP BY wallet_id 
+              HAVING COUNT(DISTINCT journal_id) = 1
+            );
+          ''');
+
+          // 6. Identifikasi dompet ambigu (digunakan oleh lebih dari 1 jurnal)
+          await customStatement('''
+            UPDATE wallets 
+            SET reconciliation_status = 'PENDING_USER_RESOLUTION'
+            WHERE id IN (
+              SELECT wallet_id 
+              FROM transactions 
+              WHERE wallet_id IS NOT NULL 
+              GROUP BY wallet_id 
+              HAVING COUNT(DISTINCT journal_id) > 1
+            );
+          ''');
+
+          // 7. Migrasi Kategori Terisolasi untuk Transaksi Jurnal Sekunder (misal Business)
+          final secondaryRows = await customSelect('''
+            SELECT DISTINCT t.journal_id, c.id as cat_id, c.name, c.type, c.icon_code, c.color_value
+            FROM transactions t
+            JOIN categories c ON t.category_id = c.id
+            WHERE t.journal_id != 'journal_default'
+          ''').get();
+
+          for (final row in secondaryRows) {
+            final jId = row.read<String>('journal_id');
+            final cId = row.read<String>('cat_id');
+            final name = row.read<String>('name');
+            final type = row.read<String>('type');
+            final icon = row.read<String>('icon_code');
+            final color = row.read<int>('color_value');
+            final newCatId = 'cat_${jId}_$cId';
+
+            await customStatement('''
+              INSERT OR IGNORE INTO categories (id, journal_id, name, type, icon_code, color_value, is_default, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?);
+            ''', [newCatId, jId, name, type, icon, color, nowEpoch, nowEpoch]);
+
+            await customStatement('''
+              UPDATE transactions
+              SET category_id = ?
+              WHERE journal_id = ? AND category_id = ?;
+            ''', [newCatId, jId, cId]);
+          }
+
+          // 8. Buat Indeks Komposit Baru
+          await customStatement('CREATE INDEX IF NOT EXISTS idx_wallets_journal_id ON wallets(journal_id, is_archived);');
+          await customStatement('CREATE INDEX IF NOT EXISTS idx_categories_journal_id ON categories(journal_id, type);');
+          await customStatement('CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_journal_name_type ON categories(journal_id, name, type);');
+
+          // 9. Pasang kembali seluruh triggers (30 triggers lama + 9 triggers baru = 39 triggers)
+          await installDatabaseTriggers(customStatement);
+
+          // 10. Verifikasi Foreign Key
+          final fkCheck = await customSelect('PRAGMA foreign_key_check;').get();
+          if (fkCheck.isNotEmpty) {
+            final violations = fkCheck.map((r) => r.data).toList();
+            throw StateError('MIGRATION_V3_FAILED: Terdeteksi pelanggaran foreign key pasca migrasi: $violations');
+          }
+        }
+      });
     },
   );
 
-  /// Penyemaian kategori standar bawaan secara idempoten
-  Future<void> _seedDefaultCategories() async {
+  /// Helper untuk menambahkan kolom baru secara idempoten jika belum ada
+  Future<void> _addColumnIfNotExists(String tableName, String columnName, String columnDef) async {
+    final pragmaRows = await customSelect("PRAGMA table_info($tableName);").get();
+    final existingCols = pragmaRows.map((r) => r.read<String>('name')).toSet();
+    if (!existingCols.contains(columnName)) {
+      await customStatement('ALTER TABLE $tableName ADD COLUMN $columnName $columnDef;');
+    }
+  }
+
+  /// Penyemaian Jurnal Default Tunggal 'Personal' (Step 3.5.6)
+  Future<void> _seedDefaultJournal() async {
+    final nowEpoch = DateTime.now().toUtc().millisecondsSinceEpoch;
+    await customStatement('''
+      INSERT OR IGNORE INTO journal_contexts (id, name, description, icon_code, color_value, is_default, is_archived, archived_at, created_at, updated_at)
+      VALUES ('journal_default', 'Personal', 'Jurnal Keuangan Pribadi', 'person_outline', 4282548848, 1, 0, NULL, ?, ?);
+    ''', [nowEpoch, nowEpoch]);
+  }
+
+  /// Penyemaian kategori standar bawaan secara idempoten untuk suatu jurnal
+  Future<void> _seedDefaultCategories({String journalId = 'journal_default'}) async {
     final nowEpoch = DateTime.now().toUtc().millisecondsSinceEpoch;
     final defaultCategories = [
       // Kategori Pengeluaran
@@ -367,10 +548,11 @@ class RinariDatabase extends _$RinariDatabase {
     ];
 
     for (final cat in defaultCategories) {
+      final catId = journalId == 'journal_default' ? cat.$1 : 'cat_${journalId}_${cat.$1}';
       await customStatement('''
-        INSERT OR IGNORE INTO categories (id, name, type, icon_code, color_value, is_default, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 1, ?, ?);
-      ''', [cat.$1, cat.$2, cat.$3, cat.$4, cat.$5, nowEpoch, nowEpoch]);
+        INSERT OR IGNORE INTO categories (id, journal_id, name, type, icon_code, color_value, is_default, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?);
+      ''', [catId, journalId, cat.$2, cat.$3, cat.$4, cat.$5, nowEpoch, nowEpoch]);
     }
   }
 }

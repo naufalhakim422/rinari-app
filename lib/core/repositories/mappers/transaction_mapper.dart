@@ -76,6 +76,12 @@ class TransactionMapper {
       );
     }
 
+    if (!isNoteFlag && domain.amount != domain.amount.roundToDouble()) {
+      throw ArgumentError(
+        'FRACTIONAL_AMOUNT_NOT_SUPPORTED: Nominal pecahan (${domain.amount}) tidak didukung pada skema penyimpanan whole-unit integer SQLite RINARI.',
+      );
+    }
+
     final amt = domain.amount.round();
     final convAmt = convertedAmount ?? amt;
     final rateScaled = exchangeRateScaled ?? (origCurrency == convCurrency ? 100000000 : 100000000);

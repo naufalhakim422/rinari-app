@@ -6,6 +6,7 @@ import '../../core/theme/rinari_typography.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/widgets/rinari_empty_state.dart';
 import '../../core/widgets/rinari_journal_item_card.dart';
+import '../../l10n/app_localizations.dart';
 import 'transaction_detail_sheet.dart';
 
 class JournalScreen extends StatefulWidget {
@@ -58,6 +59,8 @@ class _JournalScreenState extends State<JournalScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+
     return ListenableBuilder(
       listenable: widget.state,
       builder: (context, _) {
@@ -81,7 +84,7 @@ class _JournalScreenState extends State<JournalScreen> {
                     controller: _searchController,
                     onChanged: (val) => widget.state.setSearchQuery(val),
                     decoration: InputDecoration(
-                      hintText: 'Cari catatan, nominal, atau nama...',
+                      hintText: l10n?.searchHint ?? 'Cari catatan, nominal, atau nama...',
                       prefixIcon: Icon(Icons.search, size: 20, color: RinariColors.textSecondaryOf(context)),
                       suffixIcon: _searchController.text.isNotEmpty
                           ? IconButton(
@@ -106,28 +109,28 @@ class _JournalScreenState extends State<JournalScreen> {
                       children: [
                         _buildFilterChip(
                           context: context,
-                          label: 'Semua',
+                          label: l10n?.filterAll ?? 'Semua',
                           isSelected: widget.state.selectedTypeFilter == null,
                           onTap: () => widget.state.setTypeFilter(null),
                         ),
                         const SizedBox(width: 8),
                         _buildFilterChip(
                           context: context,
-                          label: 'Pengeluaran',
+                          label: l10n?.filterExpense ?? 'Pengeluaran',
                           isSelected: widget.state.selectedTypeFilter == TransactionType.expense,
                           onTap: () => widget.state.setTypeFilter(TransactionType.expense),
                         ),
                         const SizedBox(width: 8),
                         _buildFilterChip(
                           context: context,
-                          label: 'Pemasukan',
+                          label: l10n?.filterIncome ?? 'Pemasukan',
                           isSelected: widget.state.selectedTypeFilter == TransactionType.income,
                           onTap: () => widget.state.setTypeFilter(TransactionType.income),
                         ),
                         const SizedBox(width: 8),
                         _buildFilterChip(
                           context: context,
-                          label: 'Catatan Refleksi',
+                          label: l10n?.filterNote ?? 'Catatan Refleksi',
                           isSelected: widget.state.selectedTypeFilter == TransactionType.note,
                           onTap: () => widget.state.setTypeFilter(TransactionType.note),
                         ),
@@ -149,7 +152,7 @@ class _JournalScreenState extends State<JournalScreen> {
                                   const Icon(Icons.close, size: 12, color: RinariColors.expense),
                                   const SizedBox(width: 4),
                                   Text(
-                                    'Reset',
+                                    l10n?.filterReset ?? 'Reset',
                                     style: RinariTypography.labelSmall.copyWith(color: RinariColors.expense),
                                   ),
                                 ],
@@ -169,28 +172,28 @@ class _JournalScreenState extends State<JournalScreen> {
                       children: [
                         _buildFilterChip(
                           context: context,
-                          label: 'Semua Waktu',
+                          label: l10n?.periodAllTime ?? 'Semua Waktu',
                           isSelected: widget.state.selectedPeriodFilter == JournalPeriodFilter.allTime,
                           onTap: () => widget.state.setPeriodFilter(JournalPeriodFilter.allTime),
                         ),
                         const SizedBox(width: 8),
                         _buildFilterChip(
                           context: context,
-                          label: 'Hari Ini',
+                          label: l10n?.periodToday ?? 'Hari Ini',
                           isSelected: widget.state.selectedPeriodFilter == JournalPeriodFilter.today,
                           onTap: () => widget.state.setPeriodFilter(JournalPeriodFilter.today),
                         ),
                         const SizedBox(width: 8),
                         _buildFilterChip(
                           context: context,
-                          label: '7 Hari',
+                          label: l10n?.period7Days ?? '7 Hari',
                           isSelected: widget.state.selectedPeriodFilter == JournalPeriodFilter.last7Days,
                           onTap: () => widget.state.setPeriodFilter(JournalPeriodFilter.last7Days),
                         ),
                         const SizedBox(width: 8),
                         _buildFilterChip(
                           context: context,
-                          label: 'Bulan Ini',
+                          label: l10n?.periodThisMonth ?? 'Bulan Ini',
                           isSelected: widget.state.selectedPeriodFilter == JournalPeriodFilter.thisMonth,
                           onTap: () => widget.state.setPeriodFilter(JournalPeriodFilter.thisMonth),
                         ),
@@ -199,7 +202,7 @@ class _JournalScreenState extends State<JournalScreen> {
                           context: context,
                           label: widget.state.selectedPeriodFilter == JournalPeriodFilter.custom && widget.state.customDateRange != null
                               ? '${widget.state.customDateRange!.start.day}/${widget.state.customDateRange!.start.month} - ${widget.state.customDateRange!.end.day}/${widget.state.customDateRange!.end.month}'
-                              : 'Pilih Tanggal',
+                              : (l10n?.periodCustom ?? 'Pilih Tanggal'),
                           isSelected: widget.state.selectedPeriodFilter == JournalPeriodFilter.custom,
                           onTap: _pickCustomDateRange,
                         ),
@@ -217,11 +220,13 @@ class _JournalScreenState extends State<JournalScreen> {
               child: grouped.isEmpty
                   ? RinariEmptyState(
                       icon: Icons.search_off_outlined,
-                      title: 'Tidak Ada Transaksi',
+                      title: l10n?.emptyJournalTitle ?? 'Tidak Ada Transaksi',
                       message: hasFilters
-                          ? 'Tidak ditemukan catatan dengan filter yang dipilih. Coba reset filter.'
-                          : 'Belum ada catatan jurnal. Mulai dengan satu kalimat singkat.',
-                      buttonText: hasFilters ? 'Reset Filter' : 'Catat Sekarang',
+                          ? (l10n?.emptyJournalFiltered ?? 'Tidak ditemukan catatan dengan filter yang dipilih. Coba reset filter.')
+                          : (l10n?.emptyJournalMessage ?? 'Belum ada catatan jurnal. Mulai dengan satu kalimat singkat.'),
+                      buttonText: hasFilters
+                          ? (l10n?.filterReset ?? 'Reset Filter')
+                          : (l10n?.emptyJournalRecordNow ?? 'Catat Sekarang'),
                       onButtonTap: hasFilters
                           ? () {
                               _searchController.clear();
@@ -317,6 +322,7 @@ class _JournalScreenState extends State<JournalScreen> {
     DateTime date,
     Map<String, ({int income, int expense})> subtotalsByCurrency,
   ) {
+    final l10n = AppLocalizations.of(context);
     final activeEntries = subtotalsByCurrency.entries
         .where((e) => e.value.income > 0 || e.value.expense > 0)
         .toList();
@@ -328,7 +334,13 @@ class _JournalScreenState extends State<JournalScreen> {
         children: [
           Expanded(
             child: Text(
-              CurrencyFormatter.formatRelativeDay(date, pattern: widget.state.dateFormat),
+              CurrencyFormatter.formatRelativeDay(
+                date,
+                pattern: widget.state.dateFormat,
+                locale: widget.state.currentLocale.languageCode,
+                todayLabel: l10n?.today,
+                yesterdayLabel: l10n?.yesterday,
+              ),
               style: RinariTypography.titleMediumOf(context).copyWith(
                 fontWeight: FontWeight.w700,
                 fontSize: 15,

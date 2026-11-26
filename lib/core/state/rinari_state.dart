@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:drift/drift.dart' show QueryExecutor;
 import '../models/rinari_tier.dart';
+import '../models/reminder_item.dart';
 import '../repositories/rinari_repositories.dart';
 import '../services/preferences_service.dart';
+import '../services/notification_service.dart';
 import '../utils/currency_formatter.dart';
 
 enum StateStatus {
@@ -86,30 +88,44 @@ class RinariState extends ChangeNotifier {
   String? _userPhotoPath;
   final bool _isPersonalMode = true;
 
-  // Pengingat Jurnal Harian (Persisten)
-  bool _isReminderEnabled = true;
-  TimeOfDay _reminderTime = const TimeOfDay(hour: 20, minute: 0);
-  Map<String, bool> _reminderDays = {
-    'Sen': true,
-    'Sel': true,
-    'Rab': true,
-    'Kam': true,
-    'Jum': true,
-    'Sab': true,
-    'Min': true,
-  };
+  // Pengingat Jurnal Harian (Persisten & Mandiri)
+  List<ReminderItem> _reminders = const [
+    ReminderItem(
+      id: 'rem_default',
+      title: 'Jurnal Keuangan RINARI',
+      body:
+          'Ada pengeluaran atau pemasukan yang belum dicatat hari ini? Yuk luangkan waktu sejenak.',
+      time: TimeOfDay(hour: 20, minute: 0),
+      days: {
+        'Sen': true,
+        'Sel': true,
+        'Rab': true,
+        'Kam': true,
+        'Jum': true,
+        'Sab': true,
+        'Min': true,
+      },
+      isEnabled: true,
+      soundType: ReminderSoundType.custom,
+    ),
+  ];
 
   // Model Fondasi Free & Pro
   final RinariTier _tier = RinariTier.free;
+
+  final NotificationService _notificationService;
 
   RinariState({
     PreferencesService? preferencesService,
     RinariRepositories? repositories,
     QueryExecutor? databaseExecutor,
+    NotificationService? notificationService,
     bool autoInitialize = false,
   })  : _prefs = preferencesService ?? PreferencesService(),
         _repos = repositories,
         _databaseExecutor = databaseExecutor,
+        _notificationService =
+            notificationService ?? LocalNotificationService(),
         _ownsRepositories = repositories == null {
     _initializeMockData();
     _initPreferences();
@@ -175,10 +191,11 @@ class RinariState extends ChangeNotifier {
       // Resolve Active Journal ID safely
       String? resolvedJournalId;
       if (loadedJournals.isNotEmpty) {
-        if (_activeJournalId != null && loadedJournals.any((j) => j.id == _activeJournalId)) {
-          resolvedJournalId = _activeJournalId;
-        } else if (defaultJournal != null) {
+        if (defaultJournal != null) {
           resolvedJournalId = defaultJournal!.id;
+        } else if (_activeJournalId != null &&
+            loadedJournals.any((j) => j.id == _activeJournalId)) {
+          resolvedJournalId = _activeJournalId;
         } else {
           resolvedJournalId = loadedJournals.first.id;
         }
@@ -186,19 +203,23 @@ class RinariState extends ChangeNotifier {
         resolvedJournalId = null;
       }
 
-      // Resolve Default Wallet ID safely (must ONLY point to an active, non-archived wallet)
+      // Resolve Default Wallet ID safely (must ONLY point to an active, non-archived wallet belonging to active journal)
       String? resolvedWalletId;
       if (loadedWallets.isNotEmpty) {
-        if (_defaultWalletId != null &&
-            loadedWallets.any((w) => w.id == _defaultWalletId && !w.isArchived)) {
-          resolvedWalletId = _defaultWalletId;
-        } else {
-          final activeWalletsList = loadedWallets.where((w) => !w.isArchived);
-          if (activeWalletsList.isNotEmpty) {
-            resolvedWalletId = activeWalletsList.first.id;
+        final journalWallets = resolvedJournalId != null
+            ? loadedWallets.where((w) => !w.isArchived && w.journalId == resolvedJournalId).toList()
+            : loadedWallets.where((w) => !w.isArchived).toList();
+
+        if (journalWallets.isNotEmpty) {
+          if (_status != StateStatus.initial &&
+              _defaultWalletId != null &&
+              journalWallets.any((w) => w.id == _defaultWalletId)) {
+            resolvedWalletId = _defaultWalletId;
           } else {
-            resolvedWalletId = null;
+            resolvedWalletId = journalWallets.first.id;
           }
+        } else {
+          resolvedWalletId = null;
         }
       } else {
         resolvedWalletId = null;
@@ -213,6 +234,18 @@ class RinariState extends ChangeNotifier {
       _defaultWalletId = resolvedWalletId;
 
       _status = StateStatus.ready;
+
+      // Inisialisasi & sinkronisasi notifikasi pengingat jika diaktifkan
+      try {
+        await _notificationService.initialize();
+        await _migrateRemindersIfNeeded();
+        if (_reminders.any((r) => r.isEnabled)) {
+          await _syncScheduledReminders();
+        }
+      } catch (e) {
+        debugPrint('RinariState: notification initialization error: $e');
+      }
+
       notifyListeners();
     } catch (e) {
       if (!_isDisposed) {
@@ -282,9 +315,7 @@ class RinariState extends ChangeNotifier {
     _userName = _prefs.getUserName();
     _userAvatar = _prefs.getUserAvatar();
     _userPhotoPath = _prefs.getUserPhotoPath();
-    _isReminderEnabled = _prefs.isReminderEnabled();
-    _reminderTime = _prefs.getReminderTime();
-    _reminderDays = _prefs.getReminderDays();
+    _reminders = _prefs.getReminders();
     if (!_isDisposed) {
       notifyListeners();
     }
@@ -303,23 +334,66 @@ class RinariState extends ChangeNotifier {
 
   // ================= GETTERS =================
 
-  List<TransactionItem> get transactions => List.unmodifiable(_transactions);
-  List<Wallet> get wallets => List.unmodifiable(_wallets);
-  List<Wallet> get activeWallets => _wallets.where((w) => !w.isArchived).toList();
-  List<JournalContext> get journals => List.unmodifiable(_journals);
-  List<CategoryItem> get categories => List.unmodifiable(_categories);
+  /// Transaksi milik jurnal aktif
+  List<TransactionItem> get transactions {
+    if (_activeJournalId == null || _activeJournalId!.isEmpty) {
+      return List.unmodifiable(_transactions);
+    }
+    return _transactions.where((t) => t.journalId == _activeJournalId).toList();
+  }
+
+  /// Seluruh transaksi global (tanpa memandang jurnal, untuk audit/ekspor global)
+  List<TransactionItem> get allTransactionsGlobal => List.unmodifiable(_transactions);
+
+  /// Seluruh transaksi milik jurnal aktif (kompatibilitas)
+  List<TransactionItem> get activeJournalTransactions => transactions;
+
+  /// Seluruh dompet milik jurnal aktif
+  List<Wallet> get wallets {
+    if (_activeJournalId == null || _activeJournalId!.isEmpty) {
+      return List.unmodifiable(_wallets);
+    }
+    return _wallets.where((w) => w.journalId == _activeJournalId).toList();
+  }
+
+  /// Seluruh dompet global (tanpa memandang jurnal, untuk audit/recovery)
+  List<Wallet> get allWalletsGlobal => List.unmodifiable(_wallets);
+
+  /// Dompet aktif non-arsip milik jurnal aktif
+  List<Wallet> get activeWallets {
+    if (_activeJournalId == null || _activeJournalId!.isEmpty) {
+      return _wallets.where((w) => !w.isArchived).toList();
+    }
+    return _wallets.where((w) => !w.isArchived && w.journalId == _activeJournalId).toList();
+  }
+
+  /// Seluruh jurnal (non-arsip secara default)
+  List<JournalContext> get journals => List.unmodifiable(_journals.where((j) => !j.isArchived));
+
+  /// Seluruh jurnal yang diarsipkan
+  List<JournalContext> get archivedJournals => List.unmodifiable(_journals.where((j) => j.isArchived));
+
+  /// Seluruh jurnal termasuk yang diarsipkan
+  List<JournalContext> get allJournalsWithArchived => List.unmodifiable(_journals);
+
+  /// Kategori milik jurnal aktif
+  List<CategoryItem> get categories {
+    if (_activeJournalId == null || _activeJournalId!.isEmpty) {
+      return List.unmodifiable(_categories);
+    }
+    return _categories.where((c) => c.journalId == _activeJournalId).toList();
+  }
+
+  /// Seluruh kategori global (tanpa filter jurnal)
+  List<CategoryItem> get allCategoriesGlobal => List.unmodifiable(_categories);
 
   String get activeJournalId => _activeJournalId ?? '';
   String get defaultWalletId => defaultWallet?.id ?? '';
   String? get activeJournalIdOrNull => _activeJournalId;
   String? get defaultWalletIdOrNull => defaultWallet?.id;
-  bool get hasActiveJournal => _activeJournalId != null && _journals.any((j) => j.id == _activeJournalId);
+  bool get hasActiveJournal => _activeJournalId != null && _journals.any((j) => j.id == _activeJournalId && !j.isArchived);
   bool get hasDefaultWallet {
-    if (_defaultWalletId != null &&
-        _wallets.any((w) => w.id == _defaultWalletId && !w.isArchived)) {
-      return true;
-    }
-    return activeWallets.isNotEmpty;
+    return defaultWallet != null;
   }
 
   JournalContext? get activeJournal {
@@ -330,15 +404,31 @@ class RinariState extends ChangeNotifier {
   }
 
   Wallet? get defaultWallet {
+    final scopedActive = activeWallets;
+    if (scopedActive.isEmpty) return null;
     if (_defaultWalletId != null && _defaultWalletId!.isNotEmpty) {
-      final match = _wallets.where((w) => w.id == _defaultWalletId && !w.isArchived);
+      final match = scopedActive.where((w) => w.id == _defaultWalletId);
       if (match.isNotEmpty) return match.first;
     }
-    if (activeWallets.isNotEmpty) return activeWallets.first;
-    return null;
+    return scopedActive.first;
   }
 
+  /// Preferensi mata uang bawaan untuk pembuatan dompet baru
   String get currencyCode => CurrencyFormatter.extractCurrencyCode(_currency);
+
+  /// Alias semantik untuk preferensi mata uang pembuatan dompet baru
+  String get defaultNewWalletCurrency => currencyCode;
+
+  /// Mata uang utama untuk jurnal aktif.
+  /// Jika seluruh dompet aktif pada jurnal ini memiliki 1 mata uang seragam, mengembalikan mata uang tersebut.
+  /// Jika belum ada dompet aktif atau terdapat multi-mata uang, mengembalikan preferensi mata uang bawaan (currencyCode).
+  String get activeJournalCurrency {
+    final currs = activeCurrencies;
+    if (currs.length == 1) {
+      return currs.first;
+    }
+    return currencyCode;
+  }
   JournalPeriodFilter get selectedPeriodFilter => _selectedPeriodFilter;
   DateTimeRange? get customDateRange => _customDateRange;
 
@@ -383,19 +473,47 @@ class RinariState extends ChangeNotifier {
   String get dateFormat => _dateFormat;
   String get currency => _currency;
   String get language => _language;
+  Locale get currentLocale {
+    if (_language.toLowerCase().contains('english') || _language == 'en') {
+      return const Locale('en');
+    }
+    return const Locale('id');
+  }
   String get userName => _userName;
   String get userAvatar => _userAvatar;
   String? get userPhotoPath => _userPhotoPath;
   bool get hasCustomPhoto => _userPhotoPath != null && _userPhotoPath!.isNotEmpty;
   bool get isPersonalMode => _isPersonalMode;
-  bool get isReminderEnabled => _isReminderEnabled;
-  TimeOfDay get reminderTime => _reminderTime;
-  Map<String, bool> get reminderDays => Map.unmodifiable(_reminderDays);
+  List<ReminderItem> get reminders => List.unmodifiable(_reminders);
+  bool get isReminderEnabled => _reminders.any((r) => r.isEnabled);
+  TimeOfDay get reminderTime =>
+      _reminders.isNotEmpty ? _reminders.first.time : const TimeOfDay(hour: 20, minute: 0);
+  Map<String, bool> get reminderDays =>
+      _reminders.isNotEmpty
+          ? Map.unmodifiable(_reminders.first.days)
+          : const {
+              'Sen': true,
+              'Sel': true,
+              'Rab': true,
+              'Kam': true,
+              'Jum': true,
+              'Sab': true,
+              'Min': true,
+            };
+  NotificationService get notificationService => _notificationService;
   RinariTier get tier => _tier;
 
-  /// Kumpulan kode mata uang dari seluruh dompet aktif yang ada
+  /// Seluruh dompet yang memerlukan rekonsiliasi pengguna (PENDING_USER_RESOLUTION)
+  List<Wallet> get pendingReconciliationWallets =>
+      _wallets.where((w) => w.isPendingReconciliation).toList();
+
+  /// Menandakan apakah terdapat dompet ambigu yang belum direkonsiliasi
+  bool get hasPendingReconciliation => pendingReconciliationWallets.isNotEmpty;
+
+  /// Kumpulan kode mata uang dari seluruh dompet aktif yang ada (mengecualikan saldo ambigu)
   Set<String> get activeCurrencies {
     return activeWallets
+        .where((w) => !w.isPendingReconciliation)
         .map((w) => CurrencyFormatter.extractCurrencyCode(w.currency))
         .toSet();
   }
@@ -404,20 +522,22 @@ class RinariState extends ChangeNotifier {
   bool get isMultiCurrency => activeCurrencies.length > 1;
 
   /// Agregasi saldo per mata uang (menggunakan integer arithmetic akurat)
+  /// Saldo dompet ambigu (PENDING_USER_RESOLUTION) dikecualikan sampai direkonsiliasi oleh pengguna
   Map<String, int> get balancesByCurrency {
     final map = <String, int>{};
     for (final w in activeWallets) {
+      if (w.isPendingReconciliation) continue;
       final code = CurrencyFormatter.extractCurrencyCode(w.currency);
       map[code] = (map[code] ?? 0) + w.balance.round();
     }
     return Map.unmodifiable(map);
   }
 
-  /// Pemasukan bulan berjalan yang dikelompokkan secara independen per mata uang
+  /// Pemasukan bulan berjalan yang dikelompokkan secara independen per mata uang (jurnal aktif)
   Map<String, int> get monthlyIncomeByCurrency {
     final now = DateTime.now();
     final map = <String, int>{};
-    for (final t in _transactions) {
+    for (final t in activeJournalTransactions) {
       if (t.isNote || t.type != TransactionType.income) continue;
       if (t.timestamp.year == now.year && t.timestamp.month == now.month) {
         final cur = getWalletCurrency(t.walletId);
@@ -427,11 +547,11 @@ class RinariState extends ChangeNotifier {
     return Map.unmodifiable(map);
   }
 
-  /// Pengeluaran bulan berjalan yang dikelompokkan secara independen per mata uang
+  /// Pengeluaran bulan berjalan yang dikelompokkan secara independen per mata uang (jurnal aktif)
   Map<String, int> get monthlyExpenseByCurrency {
     final now = DateTime.now();
     final map = <String, int>{};
-    for (final t in _transactions) {
+    for (final t in activeJournalTransactions) {
       if (t.isNote || t.type != TransactionType.expense) continue;
       if (t.timestamp.year == now.year && t.timestamp.month == now.month) {
         final cur = getWalletCurrency(t.walletId);
@@ -441,35 +561,35 @@ class RinariState extends ChangeNotifier {
     return Map.unmodifiable(map);
   }
 
-  /// Total saldo riil seluruh dompet aktif.
+  /// Total saldo riil seluruh dompet aktif pada jurnal aktif.
   /// Jika seluruh dompet menggunakan mata uang yang sama, mengembalikan saldo total tersebut.
   /// Jika terdapat multi-mata uang, penjumlahan lintas mata uang dilarang (financial integrity invariant).
-  /// Dalam skenario multi-mata uang, getter ini mengembalikan saldo mata uang utama/terpilih (currencyCode).
+  /// Dalam skenario multi-mata uang, getter ini mengembalikan saldo mata uang utama jurnal/terpilih (activeJournalCurrency).
   double get totalBalance {
     if (activeWallets.isEmpty) return 0.0;
     final distinctCurrencies = activeCurrencies;
     if (distinctCurrencies.length == 1) {
       return (balancesByCurrency[distinctCurrencies.first] ?? 0).toDouble();
     }
-    return (balancesByCurrency[currencyCode] ?? 0).toDouble();
+    return (balancesByCurrency[activeJournalCurrency] ?? 0).toDouble();
   }
 
   /// Total pemasukan bulan berjalan.
-  /// Untuk skenario multi-mata uang, mengembalikan pemasukan untuk mata uang utama (currencyCode).
+  /// Untuk skenario multi-mata uang, mengembalikan pemasukan untuk mata uang utama (activeJournalCurrency).
   double get monthlyIncome {
     final byCur = monthlyIncomeByCurrency;
     if (byCur.isEmpty) return 0.0;
     if (byCur.length == 1) return byCur.values.first.toDouble();
-    return (byCur[currencyCode] ?? 0).toDouble();
+    return (byCur[activeJournalCurrency] ?? 0).toDouble();
   }
 
   /// Total pengeluaran bulan berjalan.
-  /// Untuk skenario multi-mata uang, mengembalikan pengeluaran untuk mata uang utama (currencyCode).
+  /// Untuk skenario multi-mata uang, mengembalikan pengeluaran untuk mata uang utama (activeJournalCurrency).
   double get monthlyExpense {
     final byCur = monthlyExpenseByCurrency;
     if (byCur.isEmpty) return 0.0;
     if (byCur.length == 1) return byCur.values.first.toDouble();
-    return (byCur[currencyCode] ?? 0).toDouble();
+    return (byCur[activeJournalCurrency] ?? 0).toDouble();
   }
 
   /// Pengeluaran bulan lalu sebagai acuan perbandingan
@@ -481,16 +601,20 @@ class RinariState extends ChangeNotifier {
     return ((monthlyExpense - lastMonthExpense) / lastMonthExpense) * 100;
   }
 
-  /// 5 Transaksi mutakhir untuk ditampilkan di Home
+  /// 5 Transaksi mutakhir untuk ditampilkan di Home (khusus jurnal aktif)
   List<TransactionItem> get recentTransactions {
-    final sorted = List<TransactionItem>.from(_transactions)
+    final sorted = List<TransactionItem>.from(activeJournalTransactions)
       ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
     return sorted.take(5).toList();
   }
 
   /// Transaksi terfilter untuk halaman Journal
   List<TransactionItem> get filteredTransactions {
+    final effectiveJournal = _selectedJournalFilter ?? _activeJournalId;
     return _transactions.where((t) {
+      if (effectiveJournal != null && effectiveJournal.isNotEmpty) {
+        if (t.journalId != effectiveJournal) return false;
+      }
       if (_searchQuery.isNotEmpty) {
         final query = _searchQuery.toLowerCase();
         final matchDesc = t.description.toLowerCase().contains(query);
@@ -505,9 +629,6 @@ class RinariState extends ChangeNotifier {
       }
       if (_selectedWalletFilter != null) {
         if (t.walletId != _selectedWalletFilter) return false;
-      }
-      if (_selectedJournalFilter != null) {
-        if (t.journalId != _selectedJournalFilter) return false;
       }
       if (_selectedPeriodFilter != JournalPeriodFilter.allTime) {
         final now = DateTime.now();
@@ -562,10 +683,10 @@ class RinariState extends ChangeNotifier {
     return map;
   }
 
-  /// Subtotal harian yang dikelompokkan secara independen per mata uang
+  /// Subtotal harian yang dikelompokkan secara independen per mata uang (jurnal aktif)
   Map<String, ({int income, int expense})> getDailySubtotalsByCurrency(DateTime date) {
     final dayKey = DateTime(date.year, date.month, date.day);
-    final items = _transactions.where((t) {
+    final items = activeJournalTransactions.where((t) {
       final tDay = DateTime(t.timestamp.year, t.timestamp.month, t.timestamp.day);
       return tDay == dayKey && !t.isNote && t.type != TransactionType.note;
     });
@@ -586,22 +707,22 @@ class RinariState extends ChangeNotifier {
 
   /// Subtotal harian (income & expense) untuk header kelompok tanggal.
   /// Jika targetCurrency ditentukan, mengembalikan subtotal mata uang tersebut.
-  /// Jika tidak ditentukan dan multi-mata uang ada, mengembalikan subtotal mata uang terpilih (currencyCode).
+  /// Jika tidak ditentukan dan multi-mata uang ada, mengembalikan subtotal mata uang utama jurnal (activeJournalCurrency).
   ({double income, double expense}) getDailySubtotal(DateTime date, [String? targetCurrency]) {
     final byCur = getDailySubtotalsByCurrency(date);
     if (byCur.isEmpty) return (income: 0.0, expense: 0.0);
     final cur = targetCurrency != null
         ? CurrencyFormatter.extractCurrencyCode(targetCurrency)
-        : (byCur.length == 1 ? byCur.keys.first : currencyCode);
+        : (byCur.length == 1 ? byCur.keys.first : activeJournalCurrency);
     final val = byCur[cur];
     return (income: (val?.income ?? 0).toDouble(), expense: (val?.expense ?? 0).toDouble());
   }
 
-  /// Peta komposisi pengeluaran per kategori yang dikelompokkan secara terpisah per mata uang
+  /// Peta komposisi pengeluaran per kategori yang dikelompokkan secara terpisah per mata uang (jurnal aktif)
   Map<String, Map<String, int>> get categoryExpensesByCurrency {
     final now = DateTime.now();
     final result = <String, Map<String, int>>{};
-    for (final tx in _transactions) {
+    for (final tx in activeJournalTransactions) {
       if (tx.isNote || tx.type != TransactionType.expense) continue;
       if (tx.timestamp.year == now.year && tx.timestamp.month == now.month) {
         final cur = getWalletCurrency(tx.walletId);
@@ -618,7 +739,7 @@ class RinariState extends ChangeNotifier {
     if (all.isEmpty) return {};
     final cur = targetCurrency != null
         ? CurrencyFormatter.extractCurrencyCode(targetCurrency)
-        : (all.length == 1 ? all.keys.first : currencyCode);
+        : (all.length == 1 ? all.keys.first : activeJournalCurrency);
     final catMap = all[cur] ?? {};
     return catMap.map((k, v) => MapEntry(k, v.toDouble()));
   }
@@ -692,6 +813,8 @@ class RinariState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Mengatur preferensi mata uang bawaan untuk pembuatan dompet baru.
+  /// Perubahan preferensi ini TIDAK mengubah mata uang, nominal, atau saldo dompet dan transaksi yang sudah ada.
   void setCurrency(String currency) {
     _currency = currency;
     _prefs.setCurrency(currency);
@@ -701,6 +824,9 @@ class RinariState extends ChangeNotifier {
   void setLanguage(String lang) {
     _language = lang;
     _prefs.setLanguage(lang);
+    if (_reminders.any((r) => r.isEnabled)) {
+      _syncScheduledReminders();
+    }
     notifyListeners();
   }
 
@@ -738,22 +864,248 @@ class RinariState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateReminderSettings({
+  /// Mengalokasikan slot integer ID unik yang stabil untuk reminder baru.
+  Future<int> allocateSlotId() async {
+    return _prefs.allocateReminderSlot(currentReminders: _reminders);
+  }
+
+  /// Memeriksa dan memigrasikan reminder lama tanpa slotId ke skema stable integer ID.
+  /// Idempoten: jika seluruh reminder sudah memiliki slotId stabil, tidak ada operasi yang dijalankan.
+  /// Sebelum mengganti ID reminder lama, jadwal lama dibatalkan menggunakan algoritma lama (hash)
+  /// agar tidak meninggalkan orphaned alarms di Android AlarmManager.
+  Future<void> _migrateRemindersIfNeeded() async {
+    bool needsMigration = false;
+    for (final r in _reminders) {
+      if (r.id != 'rem_default' && (r.slotId == null || r.slotId! <= 0)) {
+        needsMigration = true;
+        break;
+      }
+    }
+
+    if (!needsMigration) return;
+
+    final updatedList = <ReminderItem>[];
+    final usedSlots = _reminders
+        .map((r) => r.slotId)
+        .whereType<int>()
+        .where((s) => s > 0)
+        .toSet();
+
+    int nextSlot = _prefs.getNextSlotCandidate();
+
+    for (final rem in _reminders) {
+      if (rem.id == 'rem_default') {
+        updatedList.add(rem.slotId == 0 ? rem : rem.copyWith(slotId: 0));
+      } else if (rem.slotId == null || rem.slotId! <= 0) {
+        // 1. Batalkan jadwal lama menggunakan algoritma ID lama (hash)
+        await _notificationService.cancelLegacyReminder(rem.id);
+
+        // 2. Alokasikan slot integer positif baru yang unik
+        while (usedSlots.contains(nextSlot)) {
+          nextSlot++;
+        }
+        usedSlots.add(nextSlot);
+        final migratedItem = rem.copyWith(slotId: nextSlot);
+        updatedList.add(migratedItem);
+        nextSlot++;
+      } else {
+        updatedList.add(rem);
+      }
+    }
+
+    final saved = await _prefs.saveReminders(updatedList);
+    if (saved) {
+      await _prefs.setNextReminderSlotId(nextSlot);
+      _reminders = updatedList;
+      notifyListeners();
+    } else {
+      debugPrint('RinariState: warning: gagal menyimpan hasil migrasi reminder');
+    }
+  }
+
+  @visibleForTesting
+  Future<void> migrateRemindersIfNeeded() => _migrateRemindersIfNeeded();
+
+  Future<void> addReminder(ReminderItem reminder) async {
+    final ReminderItem itemToAdd;
+    if (reminder.slotId == null || (reminder.id != 'rem_default' && reminder.slotId! <= 0)) {
+      final slot = await allocateSlotId();
+      itemToAdd = reminder.copyWith(slotId: slot);
+    } else {
+      itemToAdd = reminder;
+    }
+    _reminders = [..._reminders, itemToAdd];
+    notifyListeners();
+    await _prefs.saveReminders(_reminders);
+    if (itemToAdd.isEnabled) {
+      await _notificationService.scheduleReminder(itemToAdd);
+    }
+  }
+
+  Future<void> updateReminder(ReminderItem reminder) async {
+    final index = _reminders.indexWhere((r) => r.id == reminder.id);
+    if (index != -1) {
+      final updatedList = List<ReminderItem>.from(_reminders);
+      updatedList[index] = reminder;
+      _reminders = updatedList;
+      notifyListeners();
+      await _prefs.saveReminders(_reminders);
+      await _notificationService.cancelReminder(reminder.id, slotId: reminder.slotId);
+      if (reminder.isEnabled) {
+        await _notificationService.scheduleReminder(reminder);
+      }
+    }
+  }
+
+  Future<void> toggleReminder(String reminderId, bool isEnabled) async {
+    final index = _reminders.indexWhere((r) => r.id == reminderId);
+    if (index != -1) {
+      final updated = _reminders[index].copyWith(isEnabled: isEnabled);
+      final updatedList = List<ReminderItem>.from(_reminders);
+      updatedList[index] = updated;
+      _reminders = updatedList;
+      notifyListeners();
+      await _prefs.saveReminders(_reminders);
+      if (isEnabled) {
+        await _notificationService.scheduleReminder(updated);
+      } else {
+        await _notificationService.cancelReminder(reminderId, slotId: updated.slotId);
+      }
+    }
+  }
+
+  Future<void> deleteReminder(String reminderId) async {
+    final target = _reminders.where((r) => r.id == reminderId).firstOrNull;
+    _reminders = _reminders.where((r) => r.id != reminderId).toList();
+    notifyListeners();
+    await _notificationService.cancelReminder(reminderId, slotId: target?.slotId);
+    await _prefs.saveReminders(_reminders);
+  }
+
+  Future<void> updateReminderSettings({
     required bool isEnabled,
     required TimeOfDay time,
     required Map<String, bool> days,
-  }) {
-    _isReminderEnabled = isEnabled;
-    _reminderTime = time;
-    _reminderDays = Map.from(days);
-    _prefs.setReminderEnabled(isEnabled);
-    _prefs.setReminderTime(time);
-    _prefs.setReminderDays(days);
+    String? title,
+    String? body,
+    ReminderSoundType soundType = ReminderSoundType.custom,
+  }) async {
+    final isEn = currentLocale.languageCode == 'en';
+    final defTitle =
+        title ?? (isEn ? 'RINARI Money Journal' : 'Jurnal Keuangan RINARI');
+    final defBody = body ??
+        (isEn
+            ? 'Any expenses or income not logged today? Take a moment to reflect.'
+            : 'Ada pengeluaran atau pemasukan yang belum dicatat hari ini? Yuk luangkan waktu sejenak.');
+
+    final ReminderItem target;
+    if (_reminders.isEmpty) {
+      target = ReminderItem(
+        id: 'rem_default',
+        slotId: 0,
+        title: defTitle,
+        body: defBody,
+        time: time,
+        days: days,
+        isEnabled: isEnabled,
+        soundType: soundType,
+      );
+      _reminders = [target];
+    } else {
+      target = _reminders.first.copyWith(
+        title: title ?? _reminders.first.title,
+        body: body ?? _reminders.first.body,
+        time: time,
+        days: days,
+        isEnabled: isEnabled,
+        soundType: soundType,
+      );
+      _reminders = [target, ..._reminders.skip(1)];
+    }
     notifyListeners();
+
+    await _prefs.saveReminders(_reminders);
+    await _notificationService.cancelReminder(target.id, slotId: target.slotId);
+    if (isEnabled) {
+      await _notificationService.scheduleReminder(target);
+    } else {
+      if (_reminders.every((r) => !r.isEnabled)) {
+        await _notificationService.cancelAllReminders();
+      }
+    }
+  }
+
+  Future<void> _syncScheduledReminders({
+    String? customTitle,
+    String? customBody,
+  }) async {
+    final enabledReminders = _reminders.where((r) => r.isEnabled).toList();
+    if (enabledReminders.isEmpty) {
+      await _notificationService.cancelAllReminders();
+      return;
+    }
+
+    final isEn = currentLocale.languageCode == 'en';
+    final defaultTitle =
+        isEn ? 'RINARI Money Journal' : 'Jurnal Keuangan RINARI';
+    final defaultBody = isEn
+        ? 'Any expenses or income not logged today? Take a moment to reflect.'
+        : 'Ada pengeluaran atau pemasukan yang belum dicatat hari ini? Yuk luangkan waktu sejenak.';
+
+    for (final rem in enabledReminders) {
+      String effectiveTitle = rem.title;
+      String effectiveBody = rem.body;
+
+      if (customTitle != null && rem.id == 'rem_default') {
+        effectiveTitle = customTitle;
+      } else if (rem.title == 'Jurnal Keuangan RINARI' ||
+          rem.title == 'RINARI Money Journal') {
+        effectiveTitle = defaultTitle;
+      }
+
+      if (customBody != null && rem.id == 'rem_default') {
+        effectiveBody = customBody;
+      } else if (rem.body.contains('belum dicatat hari ini') ||
+          rem.body.contains('Any expenses or income not logged')) {
+        effectiveBody = defaultBody;
+      }
+
+      final toSchedule = rem.copyWith(
+        title: effectiveTitle,
+        body: effectiveBody,
+      );
+      await _notificationService.scheduleReminder(toSchedule);
+    }
+  }
+
+  void _validateTransactionJournalOwnership(TransactionItem item) {
+    if (item.walletId.isNotEmpty) {
+      final wMatches = _wallets.where((w) => w.id == item.walletId);
+      if (wMatches.isNotEmpty) {
+        final w = wMatches.first;
+        if (w.journalId.isNotEmpty && item.journalId.isNotEmpty && w.journalId != item.journalId) {
+          throw ArgumentError(
+            'TX_WALLET_JOURNAL_MISMATCH: Dompet ${w.id} (jurnal: ${w.journalId}) tidak cocok dengan jurnal transaksi (${item.journalId}).',
+          );
+        }
+      }
+    }
+    if (item.categoryId.isNotEmpty) {
+      final cMatches = _categories.where((c) => c.id == item.categoryId);
+      if (cMatches.isNotEmpty) {
+        final c = cMatches.first;
+        if (c.journalId.isNotEmpty && item.journalId.isNotEmpty && c.journalId != item.journalId) {
+          throw ArgumentError(
+            'TX_CATEGORY_JOURNAL_MISMATCH: Kategori ${c.id} (jurnal: ${c.journalId}) tidak cocok dengan jurnal transaksi (${item.journalId}).',
+          );
+        }
+      }
+    }
   }
 
   /// Tambah satu transaksi baru
   void addTransaction(TransactionItem item) {
+    _validateTransactionJournalOwnership(item);
     _transactions.insert(0, item);
     _applyWalletImpact(item, isAddition: true);
     notifyListeners();
@@ -762,6 +1114,7 @@ class RinariState extends ChangeNotifier {
   /// Tambah batch transaksi dari multi-item Quick Capture
   void addTransactions(List<TransactionItem> items) {
     for (final item in items) {
+      _validateTransactionJournalOwnership(item);
       _transactions.insert(0, item);
       _applyWalletImpact(item, isAddition: true);
     }
@@ -770,6 +1123,7 @@ class RinariState extends ChangeNotifier {
 
   /// Update / Edit transaksi
   void updateTransaction(TransactionItem updated) {
+    _validateTransactionJournalOwnership(updated);
     final index = _transactions.indexWhere((t) => t.id == updated.id);
     if (index != -1) {
       final old = _transactions[index];
@@ -793,6 +1147,11 @@ class RinariState extends ChangeNotifier {
 
   void _applyWalletImpact(TransactionItem item, {required bool isAddition}) {
     if (item.isNote || item.amount == 0) return;
+    if (item.amount != item.amount.roundToDouble()) {
+      throw ArgumentError(
+        'FRACTIONAL_AMOUNT_NOT_SUPPORTED: Nominal pecahan (${item.amount}) tidak didukung pada skema penyimpanan whole-unit integer RINARI.',
+      );
+    }
 
     final wIndex = _wallets.indexWhere((w) => w.id == item.walletId);
     if (wIndex != -1) {
@@ -810,10 +1169,24 @@ class RinariState extends ChangeNotifier {
   }
 
   void addWallet(Wallet wallet) {
-    _wallets.add(wallet);
-    if (!wallet.isArchived) {
-      if (_defaultWalletId == null || !_wallets.any((w) => w.id == _defaultWalletId && !w.isArchived)) {
-        _defaultWalletId = wallet.id;
+    if (wallet.balance != wallet.balance.roundToDouble()) {
+      throw ArgumentError(
+        'FRACTIONAL_BALANCE_NOT_SUPPORTED: Saldo dompet pecahan (${wallet.balance}) tidak didukung pada skema penyimpanan whole-unit integer RINARI.',
+      );
+    }
+
+    final assignedJournalId = wallet.journalId.isNotEmpty
+        ? wallet.journalId
+        : (_activeJournalId ?? 'journal_default');
+    final scopedWallet = wallet.copyWith(journalId: assignedJournalId);
+
+    _wallets.add(scopedWallet);
+    _repos?.wallets.createWallet(scopedWallet);
+
+    if (!scopedWallet.isArchived) {
+      final currentDefault = defaultWallet;
+      if (currentDefault == null) {
+        _defaultWalletId = scopedWallet.id;
       }
     }
     notifyListeners();
@@ -823,8 +1196,9 @@ class RinariState extends ChangeNotifier {
     final idx = _wallets.indexWhere((w) => w.id == id);
     if (idx != -1) {
       _wallets[idx] = _wallets[idx].copyWith(isArchived: true);
+      _repos?.wallets.archiveWallet(id);
       if (_defaultWalletId == id) {
-        final remainingActive = _wallets.where((w) => !w.isArchived);
+        final remainingActive = activeWallets;
         _defaultWalletId = remainingActive.isNotEmpty ? remainingActive.first.id : null;
       }
       notifyListeners();
@@ -832,8 +1206,16 @@ class RinariState extends ChangeNotifier {
   }
 
   void setActiveJournal(String id) {
-    _activeJournalId = id;
-    notifyListeners();
+    if (_activeJournalId != id) {
+      _activeJournalId = id;
+      // Re-evaluate default wallet for the new active journal
+      final journalActive = _wallets.where((w) => !w.isArchived && w.journalId == id);
+      _defaultWalletId = journalActive.isNotEmpty ? journalActive.first.id : null;
+      _selectedWalletFilter = null;
+      _selectedCategoryFilter = null;
+      _selectedJournalFilter = null;
+      notifyListeners();
+    }
   }
 
   void setDefaultWallet(String id) {
@@ -843,28 +1225,203 @@ class RinariState extends ChangeNotifier {
 
   void addJournal(JournalContext journal) {
     _journals.add(journal);
-    if (_activeJournalId == null || !_journals.any((j) => j.id == _activeJournalId)) {
-      _activeJournalId = journal.id;
+    _repos?.journals.createJournal(journal);
+    setActiveJournal(journal.id);
+  }
+
+  Future<void> createJournal(JournalContext journal) async {
+    _journals.add(journal);
+    if (_repos != null) {
+      await _repos!.journals.createJournal(journal);
+    }
+    setActiveJournal(journal.id);
+  }
+
+  void addCategory(CategoryItem category) {
+    final assignedJournalId = category.journalId.isNotEmpty
+        ? category.journalId
+        : (_activeJournalId ?? 'journal_default');
+    final scopedCategory = category.copyWith(journalId: assignedJournalId);
+    _categories.add(scopedCategory);
+    _repos?.categories.createCategory(scopedCategory);
+    notifyListeners();
+  }
+
+  Future<void> createCategory(CategoryItem category) async {
+    final assignedJournalId = category.journalId.isNotEmpty
+        ? category.journalId
+        : (_activeJournalId ?? 'journal_default');
+    final scopedCategory = category.copyWith(journalId: assignedJournalId);
+    _categories.add(scopedCategory);
+    if (_repos != null) {
+      await _repos!.categories.createCategory(scopedCategory);
     }
     notifyListeners();
   }
 
-  /// Ekspor seluruh data transaksi dalam format CSV standar (RFC 4180)
-  String exportTransactionsAsCsv() {
-    final buffer = StringBuffer();
-    buffer.writeln('ID,Tanggal,Waktu,Tipe,Deskripsi,Kategori,Nominal,Dompet,Jurnal,CatatanReflektif,MataUang');
+  Future<void> renameJournal(String id, String newName, {String? description}) async {
+    final idx = _journals.indexWhere((j) => j.id == id);
+    if (idx != -1) {
+      final updated = _journals[idx].copyWith(
+        name: newName,
+        description: description ?? _journals[idx].description,
+      );
+      _journals[idx] = updated;
+      if (_repos != null) {
+        await _repos!.journals.updateJournal(updated);
+      }
+      notifyListeners();
+    }
+  }
 
-    for (final tx in _transactions) {
+  Future<void> archiveJournal(String id) async {
+    final idx = _journals.indexWhere((j) => j.id == id);
+    if (idx != -1) {
+      final target = _journals[idx];
+      if (target.isDefault) {
+        throw StateError('JOURNAL_ARCHIVE_FORBIDDEN: Jurnal default utama tidak boleh diarsipkan.');
+      }
+      final updated = target.copyWith(isArchived: true, archivedAt: DateTime.now().toUtc());
+      _journals[idx] = updated;
+      if (_repos != null) {
+        await _repos!.journals.archiveJournal(id);
+      }
+      if (_activeJournalId == id) {
+        final remaining = _journals.where((j) => !j.isArchived);
+        final nextId = remaining.isNotEmpty ? remaining.first.id : 'journal_default';
+        setActiveJournal(nextId);
+      } else {
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Mengaktifkan kembali jurnal yang sebelumnya diarsipkan
+  Future<void> unarchiveJournal(String id) async {
+    final idx = _journals.indexWhere((j) => j.id == id);
+    if (idx != -1) {
+      final target = _journals[idx];
+      final updated = target.copyWith(isArchived: false, archivedAt: null);
+      _journals[idx] = updated;
+      if (_repos != null) {
+        await _repos!.journals.unarchiveJournal(id);
+      }
+      notifyListeners();
+    }
+  }
+
+  /// Menyelesaikan rekonsiliasi dompet ambigu dengan mengalokasikan saldo awal
+  /// secara sadar dan transaksional tanpa merusak data historis
+  Future<void> reconcileWallet({
+    required String walletId,
+    required Map<String, int> initialBalanceByJournal,
+  }) async {
+    if (_repos != null) {
+      await _repos!.wallets.reconcileWallet(
+        walletId: walletId,
+        initialBalanceByJournal: initialBalanceByJournal,
+      );
+      // Sinkronisasi data state pasca-rekonsiliasi
+      final loadedWallets = await _repos!.wallets.getAllWallets(includeArchived: true);
+      final loadedTransactions = await _repos!.transactions.getTransactions(includeDeleted: true);
+      _wallets = List<Wallet>.from(loadedWallets);
+      _transactions = List<TransactionItem>.from(loadedTransactions);
+      notifyListeners();
+    } else {
+      // In-memory fallback untuk test harness tanpa database
+      final idx = _wallets.indexWhere((w) => w.id == walletId);
+      if (idx == -1) {
+        throw ArgumentError('WALLET_NOT_FOUND: Dompet dengan ID "$walletId" tidak ditemukan.');
+      }
+      final target = _wallets[idx];
+      if (target.reconciliationStatus == 'RESOLVED') {
+        throw StateError(
+          'WALLET_ALREADY_RESOLVED: Dompet "${target.name}" ($walletId) telah selesai direkonsiliasi dan tidak dapat direkonsiliasi ulang.',
+        );
+      }
+
+      for (final entry in initialBalanceByJournal.entries) {
+        if (entry.value < 0) {
+          throw ArgumentError(
+            'INVALID_ALLOCATION_AMOUNT: Alokasi untuk jurnal "${entry.key}" bernilai negatif (${entry.value}). Alokasi saldo awal wajib berupa bilangan bulat non-negatif (>= 0).',
+          );
+        }
+      }
+
+      final allocatedTotal = initialBalanceByJournal.values.fold<int>(0, (sum, val) => sum + val);
+      if (allocatedTotal != target.balance.round()) {
+        throw ArgumentError(
+          'RECONCILIATION_BALANCE_MISMATCH: Total alokasi ($allocatedTotal) wajib sama persis dengan saldo awal historis (${target.balance.round()}).',
+        );
+      }
+
+      final baseJournalAlloc = initialBalanceByJournal[target.journalId] ?? 0;
+      _wallets[idx] = target.copyWith(
+        balance: baseJournalAlloc.toDouble(),
+        reconciliationStatus: 'RESOLVED',
+      );
+
+      final txJournalIds = _transactions.where((t) => t.walletId == walletId).map((t) => t.journalId).toSet();
+      final allInvolvedJournals = <String>{...initialBalanceByJournal.keys, ...txJournalIds};
+
+      for (final jId in allInvolvedJournals) {
+        if (jId == target.journalId) continue;
+        final companionId = '${walletId}_$jId';
+        final alloc = initialBalanceByJournal[jId] ?? 0;
+        _wallets.add(Wallet(
+          id: companionId,
+          journalId: jId,
+          name: '${target.name} (${getJournalName(jId)})',
+          type: target.type,
+          balance: alloc.toDouble(),
+          currency: target.currency,
+          reconciliationStatus: 'RESOLVED',
+        ));
+
+        for (int i = 0; i < _transactions.length; i++) {
+          if (_transactions[i].walletId == walletId && _transactions[i].journalId == jId) {
+            _transactions[i] = _transactions[i].copyWith(walletId: companionId);
+          }
+        }
+      }
+      notifyListeners();
+    }
+  }
+
+  /// Ekspor seluruh data transaksi dalam format CSV standar (RFC 4180)
+  /// Default hanya mengekspor transaksi milik jurnal aktif per aturan produk Step 3.5.6.3
+  String exportTransactionsAsCsv({bool activeJournalOnly = true, String? locale}) {
+    final isEn = (locale != null && locale.toLowerCase().startsWith('en')) ||
+        currentLocale.languageCode == 'en';
+    final buffer = StringBuffer();
+    if (isEn) {
+      buffer.writeln('ID,Date,Time,Type,Description,Category,Amount,Wallet,Journal,ReflectiveNote,Currency');
+    } else {
+      buffer.writeln('ID,Tanggal,Waktu,Tipe,Deskripsi,Kategori,Nominal,Dompet,Jurnal,CatatanReflektif,MataUang');
+    }
+
+    final exportList = activeJournalOnly ? activeJournalTransactions : _transactions;
+    for (final tx in exportList) {
       final category = getCategoryName(tx.categoryId).replaceAll('"', '""');
       final wallet = getWalletName(tx.walletId).replaceAll('"', '""');
       final journal = getJournalName(tx.journalId).replaceAll('"', '""');
       final dateStr = DateFormat('yyyy-MM-dd').format(tx.timestamp);
       final timeStr = DateFormat('HH:mm:ss').format(tx.timestamp);
-      final typeStr = tx.isNote ? 'Catatan' : (tx.type == TransactionType.expense ? 'Pengeluaran' : 'Pemasukan');
+      final typeStr = tx.isNote
+          ? (isEn ? 'Note' : 'Catatan')
+          : (tx.type == TransactionType.expense
+              ? (isEn ? 'Expense' : 'Pengeluaran')
+              : (isEn ? 'Income' : 'Pemasukan'));
       final descEscaped = '"${tx.description.replaceAll('"', '""')}"';
-      final noteFlag = tx.isNote ? 'Ya' : 'Tidak';
+      final noteFlag = tx.isNote ? (isEn ? 'Yes' : 'Ya') : (isEn ? 'No' : 'Tidak');
       final currency = tx.isNote ? '' : getWalletCurrency(tx.walletId);
-      final nominalStr = tx.isNote ? '0' : tx.amount.round().toString();
+      final nominalStr = tx.isNote
+          ? '0'
+          : (currency == 'IDR' || currency == 'JPY'
+              ? tx.amount.round().toString()
+              : (tx.amount == tx.amount.roundToDouble()
+                  ? tx.amount.round().toString()
+                  : tx.amount.toStringAsFixed(2)));
 
       buffer.writeln('${tx.id},$dateStr,$timeStr,$typeStr,$descEscaped,"$category",$nominalStr,"$wallet","$journal",$noteFlag,$currency');
     }
@@ -891,17 +1448,31 @@ class RinariState extends ChangeNotifier {
       } catch (_) {}
     }
     _userPhotoPath = null;
-    _isReminderEnabled = true;
-    _reminderTime = const TimeOfDay(hour: 20, minute: 0);
-    _reminderDays = {
-      'Sen': true,
-      'Sel': true,
-      'Rab': true,
-      'Kam': true,
-      'Jum': true,
-      'Sab': true,
-      'Min': true,
-    };
+    _reminders = const [
+      ReminderItem(
+        id: 'rem_default',
+        title: 'Jurnal Keuangan RINARI',
+        body:
+            'Ada pengeluaran atau pemasukan yang belum dicatat hari ini? Yuk luangkan waktu sejenak.',
+        time: TimeOfDay(hour: 20, minute: 0),
+        days: {
+          'Sen': true,
+          'Sel': true,
+          'Rab': true,
+          'Kam': true,
+          'Jum': true,
+          'Sab': true,
+          'Min': true,
+        },
+        isEnabled: true,
+        soundType: ReminderSoundType.custom,
+      ),
+    ];
+    _prefs.saveReminders(_reminders);
+    try {
+      _notificationService.cancelAllReminders();
+      _syncScheduledReminders();
+    } catch (_) {}
     notifyListeners();
   }
 
@@ -910,14 +1481,14 @@ class RinariState extends ChangeNotifier {
   void _initializeMockData() {
     _journals = List.from(JournalContext.defaultJournals);
     _categories = List.from(CategoryItem.defaultCategories);
-    _activeJournalId = 'personal';
+    _activeJournalId = 'journal_default';
     _defaultWalletId = 'wallet_cash';
 
     _wallets = [
-      const Wallet(id: 'wallet_cash', name: 'Kas Tunai', type: WalletType.cash, balance: 450000),
-      const Wallet(id: 'wallet_bca', name: 'Bank BCA', type: WalletType.bank, balance: 8250000),
-      const Wallet(id: 'wallet_gopay', name: 'GoPay', type: WalletType.ewallet, balance: 285000),
-      const Wallet(id: 'wallet_savings', name: 'Dana Darurat', type: WalletType.savings, balance: 15000000),
+      const Wallet(id: 'wallet_cash', name: 'Kas Tunai', type: WalletType.cash, balance: 450000, journalId: 'journal_default'),
+      const Wallet(id: 'wallet_bca', name: 'Bank BCA', type: WalletType.bank, balance: 8250000, journalId: 'journal_default'),
+      const Wallet(id: 'wallet_gopay', name: 'GoPay', type: WalletType.ewallet, balance: 285000, journalId: 'journal_default'),
+      const Wallet(id: 'wallet_savings', name: 'Dana Darurat', type: WalletType.savings, balance: 15000000, journalId: 'journal_default'),
     ];
 
     final now = DateTime.now();
@@ -934,7 +1505,7 @@ class RinariState extends ChangeNotifier {
         type: TransactionType.expense,
         categoryId: 'food',
         walletId: 'wallet_gopay',
-        journalId: 'personal',
+        journalId: 'journal_default',
         timestamp: today.add(const Duration(hours: 9, minutes: 15)),
         rawInputText: 'Kopi 38k',
       ),
@@ -945,7 +1516,7 @@ class RinariState extends ChangeNotifier {
         type: TransactionType.expense,
         categoryId: 'transport',
         walletId: 'wallet_cash',
-        journalId: 'personal',
+        journalId: 'journal_default',
         timestamp: today.add(const Duration(hours: 13, minutes: 30)),
         rawInputText: 'Bensin 45rb',
       ),
@@ -956,7 +1527,7 @@ class RinariState extends ChangeNotifier {
         type: TransactionType.note,
         categoryId: 'other_expense',
         walletId: 'wallet_cash',
-        journalId: 'personal',
+        journalId: 'journal_default',
         timestamp: today.add(const Duration(hours: 14, minutes: 0)),
         isNote: true,
       ),
@@ -969,7 +1540,7 @@ class RinariState extends ChangeNotifier {
         type: TransactionType.expense,
         categoryId: 'food',
         walletId: 'wallet_bca',
-        journalId: 'personal',
+        journalId: 'journal_default',
         timestamp: yesterday.add(const Duration(hours: 19, minutes: 45)),
         rawInputText: 'Makan malam 185rb di seafood',
       ),
@@ -980,7 +1551,7 @@ class RinariState extends ChangeNotifier {
         type: TransactionType.expense,
         categoryId: 'food',
         walletId: 'wallet_cash',
-        journalId: 'personal',
+        journalId: 'journal_default',
         timestamp: yesterday.add(const Duration(hours: 10, minutes: 20)),
       ),
       TransactionItem(
@@ -990,7 +1561,7 @@ class RinariState extends ChangeNotifier {
         type: TransactionType.income,
         categoryId: 'freelance',
         walletId: 'wallet_bca',
-        journalId: 'business',
+        journalId: 'journal_default',
         timestamp: yesterday.add(const Duration(hours: 15, minutes: 0)),
         rawInputText: 'DP proyek masuk 3.5jt',
       ),
@@ -1003,7 +1574,7 @@ class RinariState extends ChangeNotifier {
         type: TransactionType.expense,
         categoryId: 'bills',
         walletId: 'wallet_bca',
-        journalId: 'personal',
+        journalId: 'journal_default',
         timestamp: twoDaysAgo.add(const Duration(hours: 11, minutes: 10)),
         rawInputText: 'Listrik dan wifi 420rb',
       ),
@@ -1014,7 +1585,7 @@ class RinariState extends ChangeNotifier {
         type: TransactionType.expense,
         categoryId: 'entertainment',
         walletId: 'wallet_gopay',
-        journalId: 'personal',
+        journalId: 'journal_default',
         timestamp: twoDaysAgo.add(const Duration(hours: 20, minutes: 0)),
       ),
     ];

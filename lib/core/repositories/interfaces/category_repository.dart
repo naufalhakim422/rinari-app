@@ -1,8 +1,11 @@
 import '../../models/category_item.dart';
 
 abstract class CategoryRepository {
-  /// Mengambil semua kategori dengan filter tipe opsional
-  Future<List<CategoryItem>> getAllCategories({TransactionType? type});
+  /// Mengambil semua kategori dengan filter tipe dan jurnal opsional
+  Future<List<CategoryItem>> getAllCategories({TransactionType? type, String? journalId});
+
+  /// Mengambil semua kategori milik jurnal tertentu
+  Future<List<CategoryItem>> getCategoriesByJournal(String journalId, {TransactionType? type});
 
   /// Mengambil kategori berdasarkan ID
   Future<CategoryItem?> getCategoryById(String id);
@@ -19,5 +22,5 @@ abstract class CategoryRepository {
   Future<void> updateCategory(CategoryItem category);
 
   /// Reactive stream untuk memantau perubahan kategori secara real-time
-  Stream<List<CategoryItem>> watchCategories({TransactionType? type});
+  Stream<List<CategoryItem>> watchCategories({TransactionType? type, String? journalId});
 }

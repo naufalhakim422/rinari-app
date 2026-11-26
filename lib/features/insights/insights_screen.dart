@@ -6,6 +6,7 @@ import '../../core/theme/rinari_typography.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/widgets/rinari_category_progress_bar.dart';
 import '../../core/widgets/rinari_section_header.dart';
+import '../../l10n/app_localizations.dart';
 
 class InsightsScreen extends StatefulWidget {
   final RinariState state;
@@ -33,6 +34,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 ? widget.state.currencyCode
                 : availableCurrencies.first);
 
+        final l10n = AppLocalizations.of(context);
         final categoryMap = widget.state.getCategoryExpenses(activeCurrency);
         final totalExpense = (widget.state.monthlyExpenseByCurrency[activeCurrency] ?? 0).toDouble();
         final totalIncome = (widget.state.monthlyIncomeByCurrency[activeCurrency] ?? 0).toDouble();
@@ -49,12 +51,12 @@ class _InsightsScreenState extends State<InsightsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Wawasan & Refleksi Keuangan',
+                l10n?.insightsTitle ?? 'Wawasan & Refleksi Keuangan',
                 style: RinariTypography.titleLarge.copyWith(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 4),
               Text(
-                'Analisis pengeluaran dan arus kas bulan berjalan.',
+                l10n?.insightsSubtitle ?? 'Analisis pengeluaran dan arus kas bulan berjalan.',
                 style: RinariTypography.bodyMedium,
               ),
               const SizedBox(height: 16),
@@ -78,7 +80,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Refleksi Keuangan Minggu Ini',
+                            l10n?.weeklyReflectionTitle ?? 'Refleksi Keuangan Minggu Ini',
                             style: RinariTypography.labelSmall.copyWith(
                               color: RinariColors.brandAccent,
                               fontWeight: FontWeight.w700,
@@ -87,8 +89,12 @@ class _InsightsScreenState extends State<InsightsScreen> {
                           const SizedBox(height: 4),
                           Text(
                             sortedEntries.isNotEmpty
-                                ? 'Pengeluaran terbesarmu dialokasikan ke "${CategoryItem.getById(sortedEntries.first.key).name}". Kamu berhasil mempertahankan tingkat tabungan di angka ${savingsRate.clamp(0, 100).toStringAsFixed(0)}%.'
-                                : 'Belum cukup transaksi untuk membentuk pola analisis. Terus catat aktivitas harianmu!',
+                                ? (l10n?.reflectionWithData(
+                                        CategoryItem.getById(sortedEntries.first.key).name,
+                                        savingsRate.clamp(0, 100).toStringAsFixed(0)) ??
+                                    'Pengeluaran terbesarmu dialokasikan ke "${CategoryItem.getById(sortedEntries.first.key).name}". Kamu berhasil mempertahankan tingkat tabungan di angka ${savingsRate.clamp(0, 100).toStringAsFixed(0)}%.')
+                                : (l10n?.reflectionEmpty ??
+                                    'Belum cukup transaksi untuk membentuk pola analisis. Terus catat aktivitas harianmu!'),
                             style: RinariTypography.bodyMediumOf(context).copyWith(
                               height: 1.4,
                             ),
@@ -122,8 +128,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
               // Arus Kas Ringkas (Cash Flow Overview)
               RinariSectionHeader(
                 title: availableCurrencies.length > 1
-                    ? 'Arus Kas Bulan Berjalan ($activeCurrency)'
-                    : 'Arus Kas Bulan Berjalan',
+                    ? (l10n?.cashFlowMonthlyWithCurrency(activeCurrency) ?? 'Arus Kas Bulan Berjalan ($activeCurrency)')
+                    : (l10n?.cashFlowMonthly ?? 'Arus Kas Bulan Berjalan'),
               ),
               Container(
                 padding: const EdgeInsets.all(16),
@@ -134,13 +140,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 ),
                 child: Column(
                   children: [
-                    _buildCashFlowRow(context, 'Total Pemasukan', totalIncome, RinariColors.income, currency: activeCurrency),
+                    _buildCashFlowRow(context, l10n?.totalIncome ?? 'Total Pemasukan', totalIncome, RinariColors.income, currency: activeCurrency),
                     Divider(height: 20, color: RinariColors.dividerOf(context)),
-                    _buildCashFlowRow(context, 'Total Pengeluaran', totalExpense, RinariColors.expense, currency: activeCurrency),
+                    _buildCashFlowRow(context, l10n?.totalExpense ?? 'Total Pengeluaran', totalExpense, RinariColors.expense, currency: activeCurrency),
                     Divider(height: 20, color: RinariColors.dividerOf(context)),
                     _buildCashFlowRow(
                       context,
-                      'Sisa Arus Kas Bersih',
+                      l10n?.netCashFlow ?? 'Sisa Arus Kas Bersih',
                       netSavings,
                       netSavings >= 0 ? RinariColors.income : RinariColors.expense,
                       isBold: true,
@@ -154,8 +160,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
               // Komposisi Kategori Pengeluaran
               RinariSectionHeader(
                 title: availableCurrencies.length > 1
-                    ? 'Distribusi Kategori Pengeluaran ($activeCurrency)'
-                    : 'Distribusi Kategori Pengeluaran',
+                    ? (l10n?.expenseCompositionWithCurrency(activeCurrency) ?? 'Distribusi Kategori Pengeluaran ($activeCurrency)')
+                    : (l10n?.expenseComposition ?? 'Distribusi Kategori Pengeluaran'),
               ),
               if (sortedEntries.isEmpty)
                 Container(
@@ -168,7 +174,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                   ),
                   child: Center(
                     child: Text(
-                      'Belum ada data pengeluaran bulan ini.',
+                      l10n?.noExpenseData ?? 'Belum ada data pengeluaran bulan ini.',
                       style: RinariTypography.bodyMediumOf(context),
                     ),
                   ),

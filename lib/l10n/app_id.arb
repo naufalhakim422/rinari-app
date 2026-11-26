@@ -1,0 +1,640 @@
+{
+  "@@locale": "id",
+  "appTitle": "RINARI — Your Everyday Money Journal",
+
+  "navHome": "Beranda",
+  "navJournal": "Jurnal",
+  "navInsights": "Wawasan",
+  "navProfile": "Profil",
+  "noJournal": "Tanpa Jurnal",
+
+  "greetingMorning": "Selamat Pagi",
+  "greetingAfternoon": "Selamat Siang",
+  "greetingEvening": "Selamat Sore",
+  "greetingNight": "Selamat Malam",
+  "activeJournalPrefix": "Jurnal: {name}",
+  "@activeJournalPrefix": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "reconciliationRequiredBadge": "Rekonsiliasi ({count})",
+  "@reconciliationRequiredBadge": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "reconciliationWarningBanner": "Ada {count} dompet perlu rekonsiliasi kepemilikan. Ketuk untuk selesaikan.",
+  "@reconciliationWarningBanner": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "quickRecordNewExpense": "Catat Pengeluaran Baru",
+  "quickRecordHint": "Ketik \"Kopi 18k\" atau \"Makan siang 25rb\"...",
+  "walletsAndAccounts": "Dompet & Rekening",
+  "manage": "Kelola",
+  "recentActivity": "Aktivitas Terbaru",
+  "viewAllJournal": "Lihat Semua Jurnal",
+  "noTransactionsToday": "Belum ada transaksi tercatat hari ini.",
+
+  "totalActiveBalance": "TOTAL SALDO AKTIF",
+  "totalActiveBalanceMulti": "TOTAL SALDO AKTIF (MULTI-MATA UANG)",
+  "showBalance": "Tampilkan",
+  "hideBalance": "Sembunyikan",
+  "income": "Pemasukan",
+  "expense": "Pengeluaran",
+
+  "searchHint": "Cari catatan, nominal, atau nama...",
+  "filterAll": "Semua",
+  "filterExpense": "Pengeluaran",
+  "filterIncome": "Pemasukan",
+  "filterNote": "Catatan Refleksi",
+  "filterReset": "Reset",
+  "periodAllTime": "Semua Waktu",
+  "periodToday": "Hari Ini",
+  "period7Days": "7 Hari",
+  "periodThisMonth": "Bulan Ini",
+  "periodCustom": "Pilih Tanggal",
+  "emptyJournalTitle": "Tidak Ada Transaksi",
+  "emptyJournalFiltered": "Tidak ditemukan catatan dengan filter yang dipilih. Coba reset filter.",
+  "emptyJournalMessage": "Belum ada catatan jurnal. Mulai dengan satu kalimat singkat.",
+  "emptyJournalRecordNow": "Catat Sekarang",
+  "today": "Hari Ini",
+  "yesterday": "Kemarin",
+  "reflectiveJournalNote": "Catatan Jurnal Reflektif",
+
+  "quickCaptureTitle": "Quick Capture",
+  "confirmNoteTitle": "Konfirmasi Catatan",
+  "manualFormButton": "Form Manual",
+  "quickCaptureHint": "Ketik secepat bercerita...\nContoh: \"Beli kopi 18k\", \"Warteg 25rb sama parkir 2rb\"",
+  "analyzing": "Menganalisis...",
+  "processInput": "Proses Masukan",
+  "inspirationExamples": "CONTOH INSPIRASI CEPAT",
+  "originalText": "Teks Asli: \"{text}\"",
+  "@originalText": {
+    "placeholders": {
+      "text": { "type": "String" }
+    }
+  },
+  "rewriteInput": "Ketik Ulang",
+  "saveNote": "Simpan Catatan",
+  "saveTransaction": "Simpan Transaksi",
+  "saveMultipleNotes": "Simpan {count} Catatan",
+  "@saveMultipleNotes": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "ambiguousWarning": "Arah transaksi belum jelas. Pilih salah satu:",
+  "noActiveWalletWarning": "Belum ada dompet aktif. Tambahkan dompet di menu Sumber Dana sebelum mencatat transaksi finansial.",
+  "unsupportedFractionWarning": "Transaksi \"{desc}\" memiliki nominal pecahan ({part}) yang belum didukung. Hapus atau gunakan nominal bulat.",
+  "@unsupportedFractionWarning": {
+    "placeholders": {
+      "desc": { "type": "String" },
+      "part": { "type": "String" }
+    }
+  },
+  "noteSavedSuccess": "Tersimpan: {desc}",
+  "@noteSavedSuccess": {
+    "placeholders": {
+      "desc": { "type": "String" }
+    }
+  },
+  "multipleNotesSavedSuccess": "{count} catatan berhasil disimpan",
+  "@multipleNotesSavedSuccess": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "manualEntryTitle": "Pencatatan Manual",
+  "noteTypeTab": "Catatan",
+  "descLabel": "Deskripsi Transaksi",
+  "descNoteLabel": "Isi Catatan Refleksi",
+  "descHint": "Misal: Kopi, Makan Siang...",
+  "descNoteHint": "Tulis rencanamu...",
+  "amountLabel": "Nominal",
+  "categoryLabel": "Kategori",
+  "walletLabel": "Sumber Dompet",
+  "descEmptyError": "Deskripsi catatan tidak boleh kosong",
+  "selectActiveWalletError": "Pilih dompet aktif sebelum menyimpan transaksi finansial",
+  "invalidAmountError": "Masukkan nominal transaksi yang valid",
+  "save": "Simpan",
+  "cancel": "Batal",
+  "delete": "Hapus",
+  "close": "Tutup",
+
+  "transactionDetailTitle": "Detail Catatan",
+  "edit": "Ubah",
+  "deletePermanently": "Hapus Permanen",
+  "deleteConfirmTitle": "Hapus Catatan?",
+  "deleteConfirmMessage": "Catatan \"{desc}\" akan dihapus permanen dan saldo dompet akan dikembalikan.",
+  "@deleteConfirmMessage": {
+    "placeholders": {
+      "desc": { "type": "String" }
+    }
+  },
+  "deleteSuccess": "Catatan berhasil dihapus",
+  "saveChangesSuccess": "Perubahan catatan berhasil disimpan",
+  "amountMustBePositive": "Nominal transaksi harus lebih dari 0",
+  "timeCreated": "Waktu Dicatat",
+  "journalContext": "Konteks Jurnal",
+  "rawInputTextLabel": "Teks Input Asli",
+  "reflectiveNoteBadge": "CATATAN REFLEKSI",
+  "saveChanges": "Simpan Perubahan",
+
+  "journalContextTitle": "Konteks Jurnal",
+  "financialContextSeparation": "Pemisahan Konteks Keuangan",
+  "journalSubtitle": "Gunakan jurnal berbeda untuk memisahkan pengeluaran pribadi dari usaha freelance atau rencana liburan.",
+  "activeBadge": "AKTIF",
+  "createJournal": "Buat Jurnal Baru",
+  "createJournalDialogTitle": "Buat Jurnal Konteks Baru",
+  "journalNameLabel": "Nama Jurnal",
+  "journalNameHint": "Misal: Usaha Kopi, Liburan Jepang",
+  "journalDescLabel": "Deskripsi Singkat",
+  "journalDescHint": "Tujuan pemisahan catatan ini...",
+  "createJournalSubmit": "Buat Jurnal",
+  "renameJournalTitle": "Ubah Nama Jurnal",
+  "renameAndDesc": "Ubah Nama & Deskripsi",
+  "archiveJournalOption": "Arsipkan Jurnal",
+  "archiveJournalTitle": "Arsipkan Jurnal?",
+  "archiveJournalMessage": "Jurnal \"{name}\" akan diarsipkan dan disembunyikan dari daftar aktif. Seluruh data transaksi dan dompet historis tetap aman.",
+  "@archiveJournalMessage": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "cannotArchiveDefaultJournal": "Jurnal utama tidak dapat diarsipkan.",
+  "journalArchivedSuccess": "Jurnal \"{name}\" berhasil diarsipkan",
+  "@journalArchivedSuccess": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "journalSwitchedSuccess": "Jurnal aktif beralih ke \"{name}\"",
+  "@journalSwitchedSuccess": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "archivedJournalsSection": "Jurnal Diarsipkan ({count})",
+  "@archivedJournalsSection": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "archivedJournalsSubtitle": "Jurnal yang diarsipkan disembunyikan dari pilihan aktif. Data historis transaksi dan dompetnya tetap aman dan utuh.",
+  "unarchive": "Aktifkan",
+  "unarchiveSuccess": "Jurnal \"{name}\" telah diaktifkan kembali",
+  "@unarchiveSuccess": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+
+  "manageFundsTitle": "Kelola Sumber Dana",
+  "activeJournalPrefixLabel": "Jurnal Aktif: ",
+  "pendingReconTitle": "Rekonsiliasi Kepemilikan Dompet",
+  "pendingReconDesc": "Ditemukan {count} dompet yang memerlukan penegasan alokasi kepemilikan antarjurnal. Selesaikan segera agar saldo terhitung akurat.",
+  "@pendingReconDesc": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "resolveNow": "Selesaikan Sekarang",
+  "activeWalletsSection": "Dompet Aktif Jurnal Ini",
+  "activeWalletsSubtitle": "Sumber dana yang langsung dapat digunakan untuk mencatat pengeluaran di jurnal {name}.",
+  "@activeWalletsSubtitle": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "addNewWallet": "Tambah Dompet Baru",
+  "defaultWalletBadge": "DEFAULT",
+  "archivedWalletsSection": "Dompet Diarsipkan",
+  "archivedWalletsSubtitle": "Dompet yang dinonaktifkan tidak muncul pada pilihan input transaksi baru. Data historis transaksi tetap aman dan utuh.",
+  "noArchivedWallets": "Tidak ada dompet yang diarsipkan.",
+  "archiveWallet": "Arsipkan Dompet",
+  "setAsDefaultWallet": "Jadikan Dompet Utama",
+  "archiveWalletConfirmTitle": "Arsipkan Dompet?",
+  "archiveWalletConfirmMessage": "Dompet \"{name}\" akan disembunyikan dari pilihan transaksi baru. Riwayat transaksi masa lalu tetap tersimpan utuh.",
+  "@archiveWalletConfirmMessage": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "walletArchivedSuccess": "Dompet \"{name}\" berhasil diarsipkan",
+  "@walletArchivedSuccess": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "walletSetDefaultSuccess": "Dompet \"{name}\" sekarang menjadi dompet default",
+  "@walletSetDefaultSuccess": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "walletUnarchivedSuccess": "Dompet \"{name}\" diaktifkan kembali",
+  "@walletUnarchivedSuccess": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "cannotArchiveSingleWallet": "Tidak dapat mengarsipkan satu-satunya dompet aktif.",
+
+  "addWalletTitle": "Tambah Dompet Baru",
+  "walletNameLabel": "Nama Dompet",
+  "walletNameHint": "Misal: Dompet Saku, BCA Utama, GoPay",
+  "walletTypeLabel": "Jenis Dompet",
+  "typeCash": "Kas Tunai (Cash)",
+  "typeBank": "Rekening Bank (Bank)",
+  "typeEwallet": "Dompet Digital (E-Wallet)",
+  "typeSavings": "Tabungan Khusus (Savings)",
+  "initialBalanceLabel": "Saldo Awal",
+  "initialBalanceHint": "0 jika belum ada saldo",
+  "currencyLabel": "Mata Uang Dompet",
+  "currencyHint": "Mata uang bawaan mengikuti pengaturan profil ({code}).",
+  "@currencyHint": {
+    "placeholders": {
+      "code": { "type": "String" }
+    }
+  },
+  "walletNameEmptyError": "Nama dompet tidak boleh kosong",
+  "initialBalanceNegativeError": "Saldo awal tidak boleh negatif",
+  "walletAddedSuccess": "Dompet \"{name}\" berhasil ditambahkan ke jurnal {journal}",
+  "@walletAddedSuccess": {
+    "placeholders": {
+      "name": { "type": "String" },
+      "journal": { "type": "String" }
+    }
+  },
+  "saveWallet": "Simpan Dompet",
+
+  "reconcileWalletTitle": "Rekonsiliasi Kepemilikan Dompet",
+  "reconcileWalletSubtitle": "Dompet ini digunakan sebelum pemisahan jurnal multi-konteks. Tentukan apakah dompet ini sepenuhnya milik satu jurnal atau saldo awalnya dibagi ke beberapa jurnal.",
+  "modeSingleTitle": "Milik Sepenuhnya 1 Jurnal",
+  "modeSingleSubtitle": "Seluruh saldo awal historis dialokasikan ke jurnal yang Anda pilih.",
+  "modeSplitTitle": "Bagi Saldo Awal ke Beberapa Jurnal",
+  "modeSplitSubtitle": "Buat companion wallet otomatis pada jurnal lain dengan membagi saldo awal secara sadar.",
+  "selectOwnerJournal": "Pilih Jurnal Pemilik",
+  "allocateInitialBalance": "Alokasikan Saldo Awal ({currency})",
+  "@allocateInitialBalance": {
+    "placeholders": {
+      "currency": { "type": "String" }
+    }
+  },
+  "historicalTotal": "Total Historis: {amount}",
+  "@historicalTotal": {
+    "placeholders": {
+      "amount": { "type": "String" }
+    }
+  },
+  "currentTotal": "Total Alokasi: {amount}",
+  "@currentTotal": {
+    "placeholders": {
+      "amount": { "type": "String" }
+    }
+  },
+  "remainingAllocation": "Selisih: {amount}",
+  "@remainingAllocation": {
+    "placeholders": {
+      "amount": { "type": "String" }
+    }
+  },
+  "allocationNegativeError": "Nilai alokasi tidak boleh negatif",
+  "allocationMismatchError": "Total alokasi harus persis sama dengan total saldo historis",
+  "confirmReconciliation": "Konfirmasi Rekonsiliasi",
+  "reconciliationSuccess": "Rekonsiliasi dompet \"{name}\" berhasil diselesaikan",
+  "@reconciliationSuccess": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+
+  "insightsTitle": "Wawasan & Refleksi Keuangan",
+  "insightsSubtitle": "Analisis pengeluaran dan arus kas bulan berjalan.",
+  "weeklyReflectionTitle": "Refleksi Keuangan Minggu Ini",
+  "reflectionWithData": "Pengeluaran terbesarmu dialokasikan ke \"{category}\". Kamu berhasil mempertahankan tingkat tabungan di angka {rate}%.",
+  "@reflectionWithData": {
+    "placeholders": {
+      "category": { "type": "String" },
+      "rate": { "type": "String" }
+    }
+  },
+  "reflectionEmpty": "Belum cukup transaksi untuk membentuk pola analisis. Terus catat aktivitas harianmu!",
+  "cashFlowMonthly": "Arus Kas Bulan Berjalan",
+  "cashFlowMonthlyWithCurrency": "Arus Kas Bulan Berjalan ({currency})",
+  "@cashFlowMonthlyWithCurrency": {
+    "placeholders": {
+      "currency": { "type": "String" }
+    }
+  },
+  "totalIncome": "Total Pemasukan",
+  "totalExpense": "Total Pengeluaran",
+  "netCashFlow": "Sisa Arus Kas Bersih",
+  "expenseComposition": "Distribusi Kategori Pengeluaran",
+  "expenseCompositionWithCurrency": "Distribusi Kategori Pengeluaran ({currency})",
+  "@expenseCompositionWithCurrency": {
+    "placeholders": {
+      "currency": { "type": "String" }
+    }
+  },
+  "noExpenseData": "Belum ada data pengeluaran bulan ini.",
+
+  "editUserProfile": "Ubah Profil Pengguna",
+  "changePhoto": "Ganti Foto",
+  "chooseGalleryPhoto": "Pilih Foto Galeri",
+  "deletePersonalPhoto": "Hapus Foto Pribadi",
+  "userNameLabel": "Nama Pengguna",
+  "userNameHint": "Masukkan nama Anda",
+  "rinariAvatarOptions": "Pilihan Avatar Ilustratif RINARI",
+  "profileUpdatedSuccess": "Profil berhasil diperbarui",
+  "personalModeOffline": "Personal Mode • Offline-First",
+  "editProfileTooltip": "Ubah Profil",
+  "totalTransactions": "Total Transaksi",
+  "activeWallets": "Dompet Aktif",
+  "journalContexts": "Konteks Jurnal",
+  "accountPackageTitle": "Paket Akun RINARI",
+  "freeTierActive": "FREE TIER AKTIF",
+  "freeTierDesc": "Semua fitur esensial pencatatan, multi-dompet, refleksi jurnal, dan ekspor CSV dapat Anda nikmati tanpa batas dan tanpa biaya.",
+  "viewProRoadmap": "Lihat Rencana Fitur Pro (Masa Depan)",
+  "managementSection": "MANAJEMEN",
+  "walletManagement": "Manajemen Dompet",
+  "walletsSavedSubtitle": "{count} dompet tersimpan",
+  "@walletsSavedSubtitle": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "journalContextSubtitle": "{count} konteks pembukuan aktif",
+  "@journalContextSubtitle": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "fullSettings": "Pengaturan Lengkap",
+  "fullSettingsSubtitle": "Personalisasi tema, tanggal, pengingat, dan data",
+  "settingsTitle": "Pengaturan",
+  "appearanceSection": "TAMPILAN & PREFERENSI",
+  "displayMode": "Mode Tampilan",
+  "themeSystem": "Mengikuti Sistem",
+  "themeSystemDesc": "Tema otomatis menyesuaikan pengaturan perangkat",
+  "themeLight": "Terang (Light Mode)",
+  "themeLightDesc": "Latar bersih #FAF9F6 dengan tinta gelap",
+  "themeDark": "Gelap (OLED Dark Mode)",
+  "themeDarkDesc": "Latar hitam pekat #0D0D0F ramah baterai OLED",
+  "dateFormat": "Format Tanggal",
+  "selectDateFormat": "Pilih Format Tanggal",
+  "defaultWalletCurrency": "Mata Uang Bawaan Dompet Baru",
+  "defaultWalletCurrencyDesc": "Menentukan mata uang awal secara otomatis saat Anda membuat dompet baru. Mengubah preferensi ini TIDAK akan mengubah mata uang, nominal, atau saldo dompet dan riwayat transaksi yang sudah ada.",
+  "appLanguage": "Bahasa Aplikasi",
+  "reminderSection": "PENGINGAT & KEBIASAAN",
+  "dailyJournalReminder": "Pengingat Jurnal Harian",
+  "dailyJournalReminderDesc": "Notifikasi santai setiap malam untuk membantu membangun kebiasaan mencatat tanpa rasa bersalah.",
+  "reminderActive": "Aktif pukul {time}",
+  "@reminderActive": {
+    "placeholders": {
+      "time": { "type": "String" }
+    }
+  },
+  "reminderInactive": "Nonaktif",
+  "reminderTime": "Waktu Pengingat",
+  "activeDays": "Hari Aktif",
+  "saveReminder": "Simpan Pengingat",
+  "reminderSavedSuccess": "Pengaturan pengingat berhasil disimpan",
+  "dataAndPrivacySection": "DATA & PRIVASI",
+  "exportTransactionsCsv": "Ekspor Transaksi (CSV)",
+  "exportTransactionsSubtitle": "Unduh atau bagikan seluruh riwayat jurnal ini ke CSV",
+  "exportTransactionsDialogTitle": "Ekspor Data Transaksi",
+  "exportEmptyMessage": "Belum ada catatan transaksi di jurnal \"{journal}\" untuk diekspor ke file CSV.",
+  "@exportEmptyMessage": {
+    "placeholders": {
+      "journal": { "type": "String" }
+    }
+  },
+  "exportReadyMessage": "{count} catatan transaksi dari jurnal \"{journal}\" siap diekspor dalam format file CSV standar (RFC 4180).",
+  "@exportReadyMessage": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "journal": { "type": "String" }
+    }
+  },
+  "exportColumnsPreview": "Kolom: ID, Tanggal, Waktu, Tipe, Deskripsi, Kategori, Nominal, Dompet, Jurnal, Catatan, MataUang",
+  "copyCsv": "Salin",
+  "saveOrShareCsv": "Simpan / Bagikan CSV",
+  "csvCopiedSuccess": "Berhasil: {count} baris CSV jurnal \"{journal}\" telah disalin ke Clipboard!",
+  "@csvCopiedSuccess": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "journal": { "type": "String" }
+    }
+  },
+  "csvFileReady": "File {fileName} siap disimpan atau dibagikan.",
+  "@csvFileReady": {
+    "placeholders": {
+      "fileName": { "type": "String" }
+    }
+  },
+  "csvExportFailed": "Gagal mengekspor file CSV: {error}",
+  "@csvExportFailed": {
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "offlineStorageAndPrivacy": "Penyimpanan Offline & Privasi",
+  "offlineStorageSubtitle": "100% data tersimpan lokal di perangkat Anda",
+  "offlineStorageExplanation": "RINARI dibangun dengan arsitektur Offline-First murni:\n\n• Seluruh data dompet, transaksi, dan refleksi jurnal hanya disimpan di memori internal perangkat Anda.\n• Tidak ada transmisi data ke server analitik atau pihak ketiga.\n• Anda memegang kendali penuh untuk mengekspor atau menghapus seluruh catatan kapan saja.",
+  "iUnderstand": "Saya Mengerti",
+  "dangerZoneSection": "ZONA BAHAYA",
+  "resetAllData": "Hapus & Reset Seluruh Data",
+  "resetAllDataSubtitle": "Bersihkan semua catatan, dompet, dan kembalikan ke awal",
+  "resetAllDataConfirmTitle": "Hapus Seluruh Data?",
+  "resetAllDataConfirmMessage": "Peringatan: Seluruh data catatan, riwayat transaksi, dompet, dan profil akan dibersihkan permanen dan dikembalikan ke kondisi awal aplikasi.\n\nTindakan ini tidak dapat dibatalkan.",
+  "resetAllDataSuccess": "Seluruh data lokal telah dibersihkan dan dipulihkan ke awal.",
+  "supportSection": "DUKUNGAN & TENTANG",
+  "helpCenter": "Pusat Bantuan & FAQ",
+  "helpCenterSubtitle": "Panduan penggunaan dan pertanyaan umum",
+  "helpCenterTitle": "Pusat Bantuan RINARI",
+  "sendFeedback": "Kirim Masukan",
+  "sendFeedbackSubtitle": "Beri tahu kami saran perbaikan atau ide fitur",
+  "sendFeedbackDialogTitle": "Kirim Masukan",
+  "sendFeedbackPrompt": "Kami senang mendengar masukan Anda untuk menyempurnakan RINARI.",
+  "sendFeedbackHint": "Tulis ide, kritik, atau saran Anda...",
+  "sendFeedbackSuccess": "Terima kasih! Masukan Anda sangat berharga bagi kami.",
+  "privacyPolicy": "Kebijakan Privasi",
+  "privacyPolicySubtitle": "Transparansi perlindungan data pribadi Anda",
+  "aboutRinari": "Tentang RINARI",
+  "aboutRinariSubtitle": "Versi 1.0.0+1 (Offline-First Edition)",
+  "aboutRinariDescription": "Aplikasi jurnal keuangan harian berbasis refleksi dan bahasa alami. Dirancang untuk membangun kesadaran finansial yang tenang dan bermakna.",
+  "proRoadmapTitle": "Rencana Masa Depan: RINARI Pro",
+  "proRoadmapDesc": "RINARI berkomitmen menjaga seluruh fitur dasar gratis dan offline selamanya. Di masa mendatang, paket Pro opsional akan menghadirkan kapabilitas AI lanjutan:",
+  "failedPickPhoto": "Gagal memilih foto: format tidak didukung atau dibatalkan.",
+  "appMotto": "RINARI — Your Everyday Money Journal",
+  "appVersionInfo": "Versi 1.0.0+1 (Offline-First Edition)",
+  "personalizationSection": "PERSONALISASI",
+  "accountAndSecuritySection": "AKUN & KEAMANAN",
+  "profileInfo": "Informasi Profil",
+  "customPhotoSubtitle": "{name} (Foto Pribadi)",
+  "@customPhotoSubtitle": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "presetAvatarSubtitle": "{name} ({preset})",
+  "@presetAvatarSubtitle": {
+    "placeholders": {
+      "name": { "type": "String" },
+      "preset": { "type": "String" }
+    }
+  },
+  "personalModeStatus": "Status Personal Mode",
+  "personalModeStatusSubtitle": "Aktif • 100% Offline di Perangkat",
+  "cloudAccountTitle": "Akun Cloud & Kata Sandi",
+  "cloudAccountSubtitle": "Segera Hadir di Rilis Mendatang (Opsional)",
+  "cloudAccountNotice": "Fitur akun cloud opsional akan hadir di versi mendatang tanpa mengubah model offline saat ini.",
+  "exportJournalCsvTitle": "Ekspor Data Jurnal (CSV)",
+  "exportJournalCsvSubtitle": "Salin seluruh riwayat pembukuan format CSV",
+  "localStorageInfoTitle": "Informasi Penyimpanan Lokal",
+  "localStorageInfoSubtitle": "Tersimpan lokal di memori internal perangkat",
+  "deleteAllDataTitle": "Hapus Seluruh Data",
+  "deleteAllDataSubtitle": "Bersihkan seluruh riwayat transaksi & reset akun",
+  "helpAndInfoSection": "BANTUAN & INFORMASI",
+  "faqQ1": "Bagaimana cara kerja Quick Capture?",
+  "faqA1": "Cukup ketik pengeluaran atau pemasukan dengan bahasa santai, seperti \"Beli kopi 18k\" atau \"Makan siang 25rb sama parkir 2rb\". Sistem akan otomatis mengekstrak nominal, kategori, dan deskripsi.",
+  "faqQ2": "Apa bedanya transaksi dengan catatan jurnal?",
+  "faqA2": "Catatan jurnal adalah renungan emosional tentang uang (\"Hari ini harus lebih hemat\") tanpa nominal, sedangkan transaksi mencatat nominal riil yang memengaruhi saldo dompet.",
+  "faqQ3": "Apakah data saya aman?",
+  "faqA3": "Sangat aman. Data tersimpan 100% di penyimpanan internal perangkat Anda tanpa pelacakan atau server backend.",
+  "privacyPolicyTitle": "Kebijakan Privasi RINARI",
+  "privacyPolicyContent": "Prinsip Privasi Kami Sederhana:\n\n1. Data Keuangan adalah Hak Pribadi: Tidak ada data transaksi yang dijual, disewakan, atau dianalisis untuk profil iklan.\n2. Nol Pelacakan Pihak Ketiga: RINARI tidak memasang SDK analitik invasif.\n3. Hak Ekspor & Hapus Penuh: Anda memiliki kontrol mutlak untuk mengekspor data ke CSV atau menghapusnya kapan pun.",
+  "deletePermanently": "Hapus Permanen",
+  "sendFeedbackButton": "Kirim",
+  "defaultWalletCurrencySubtitle": "{currency} • Hanya untuk dompet baru",
+  "@defaultWalletCurrencySubtitle": {
+    "placeholders": {
+      "currency": { "type": "String" }
+    }
+  },
+  "reminderSubtitleActive": "Aktif • Setiap hari pukul {time}",
+  "@reminderSubtitleActive": {
+    "placeholders": {
+      "time": { "type": "String" }
+    }
+  },
+  "reminderSubtitleInactive": "Nonaktif",
+  "dayMon": "Sen",
+  "dayTue": "Sel",
+  "dayWed": "Rab",
+  "dayThu": "Kam",
+  "dayFri": "Jum",
+  "daySat": "Sab",
+  "daySun": "Min",
+  "reconConfirmDialogTitle": "Konfirmasi Rekonsiliasi Dompet",
+  "reconConfirmDialogMessage": "Anda akan menyelesaikan rekonsiliasi untuk dompet \"{name}\" dengan alokasi saldo awal:",
+  "@reconConfirmDialogMessage": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "reconConfirmDialogLockNotice": "Tindakan ini akan mengunci kepemilikan dompet dan menyelaraskan seluruh transaksi historis. Lanjutkan?",
+  "reconSelectMethodTitle": "Pilih Metode Rekonsiliasi",
+  "reconExcludedLiquidityNotice": "Perhatian: Saldo dompet ini sementara dikecualikan dari total likuiditas seluruh jurnal hingga rekonsiliasi selesai.",
+  "statusAmbiguousBadge": "STATUS AMBIGU",
+  "allocateForJournal": "Alokasi untuk {journal} ({currency})",
+  "@allocateForJournal": {
+    "placeholders": {
+      "journal": { "type": "String" },
+      "currency": { "type": "String" }
+    }
+  },
+  "journalCreatedSuccess": "Jurnal \"{name}\" berhasil dibuat",
+  "@journalCreatedSuccess": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "journalRenamedSuccess": "Jurnal diubah menjadi \"{name}\"",
+  "@journalRenamedSuccess": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "journalOptionsTooltip": "Opsi Jurnal",
+  "journalBadgeArchived": "DIARSIPKAN",
+  "noWalletsInJournalDesc": "Jurnal \"{name}\" belum memiliki dompet atau rekening. Tambahkan dompet (Cash, Bank, E-Wallet, Savings) untuk mulai mencatat keuangan.",
+  "@noWalletsInJournalDesc": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "walletBadgeNeedsReconciliation": "Perlu Rekonsiliasi",
+  "destinationJournalPrefix": "Dimasukkan ke Jurnal: {name}",
+  "@destinationJournalPrefix": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "archivedItemLabel": "{name} (Diarsipkan)",
+  "@archivedItemLabel": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "avatarPresetMonogram": "Monogram R",
+  "avatarPresetLeaf": "Daun Tumbuh",
+  "avatarPresetVault": "Brankas Aman",
+  "avatarPresetGrowth": "Pertumbuhan",
+  "avatarPresetCompass": "Kompas Arah",
+  "avatarPresetJournal": "Buku Jurnal",
+  "avatarPresetZen": "Ketenangan",
+  "avatarPresetUser": "Siluet Profil",
+  "reminderNotificationTitle": "Jurnal Keuangan RINARI",
+  "reminderNotificationBody": "Ada pengeluaran atau pemasukan yang belum dicatat hari ini? Yuk luangkan waktu sejenak.",
+  "reminderPermissionDenied": "Izin notifikasi belum diaktifkan. Buka Pengaturan untuk mengizinkan.",
+  "reminderPermissionRequired": "Izin Notifikasi Diperlukan",
+  "reminderPermissionDesc": "Aktifkan izin notifikasi agar RINARI dapat mengingatkanmu mengisi jurnal keuangan tepat waktu.",
+  "reminderPermissionSettingsButton": "Buka Pengaturan",
+  "reminderNoDaysSelected": "Pilih minimal satu hari untuk mengaktifkan pengingat",
+  "reminderScheduledStatus": "Pengingat dijadwalkan untuk {daysCount} hari pada {time}",
+  "@reminderScheduledStatus": {
+    "placeholders": {
+      "daysCount": { "type": "String" },
+      "time": { "type": "String" }
+    }
+  },
+  "reminderScheduleFailed": "Gagal menjadwalkan pengingat",
+  "addReminder": "Tambah Pengingat",
+  "deleteReminder": "Hapus Pengingat",
+  "deleteReminderConfirmTitle": "Hapus Pengingat?",
+  "deleteReminderConfirmMessage": "Apakah kamu yakin ingin menghapus pengingat \"{title}\"?",
+  "@deleteReminderConfirmMessage": {
+    "placeholders": {
+      "title": { "type": "String" }
+    }
+  },
+  "reminderTitleLabel": "Judul Pengingat",
+  "reminderTitleHint": "Contoh: Jurnal Malam",
+  "reminderTitleRequired": "Judul tidak boleh kosong",
+  "reminderBodyLabel": "Pesan Pengingat",
+  "reminderBodyHint": "Contoh: Sudah catat pengeluaran hari ini?",
+  "reminderBodyRequired": "Pesan tidak boleh kosong",
+  "reminderSoundSection": "Pilihan Suara Notifikasi",
+  "reminderSoundCustom": "Melodi Khas RINARI",
+  "reminderSoundCustomDesc": "Nada santai dan ramah bawaan RINARI",
+  "reminderSoundDefault": "Bawaan Sistem",
+  "reminderSoundDefaultDesc": "Suara notifikasi standar perangkat",
+  "reminderSoundSilent": "Hening",
+  "reminderSoundSilentDesc": "Tanpa nada dering dan getaran",
+  "reminderListTitle": "Daftar Pengingat",
+  "reminderListEmpty": "Belum ada pengingat terjadwal",
+  "reminderListEmptyDesc": "Tambahkan pengingat untuk membantumu mencatat keuangan tepat waktu.",
+  "reminderSaved": "Pengingat berhasil disimpan",
+  "reminderDeleted": "Pengingat berhasil dihapus",
+  "reminderSubtitleMultiple": "{count} pengingat aktif",
+  "@reminderSubtitleMultiple": {
+    "placeholders": {
+      "count": { "type": "String" }
+    }
+  }
+}

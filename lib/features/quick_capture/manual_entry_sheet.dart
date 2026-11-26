@@ -4,7 +4,9 @@ import '../../core/models/transaction_item.dart';
 import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
+import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/monetary_input_validator.dart';
+import '../../l10n/app_localizations.dart';
 
 class ManualEntrySheet extends StatefulWidget {
   final RinariState state;
@@ -23,10 +25,18 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
   late String _selectedCategoryId;
   String? _selectedWalletId;
 
+  List<CategoryItem> _getJournalCategories() {
+    final journalCats = widget.state.categories;
+    if (journalCats.isEmpty) return const [];
+    final filtered = journalCats.where((c) => c.type == _selectedType).toList();
+    return filtered.isNotEmpty ? filtered : journalCats;
+  }
+
   @override
   void initState() {
     super.initState();
-    _selectedCategoryId = 'food';
+    final cats = _getJournalCategories();
+    _selectedCategoryId = cats.isNotEmpty ? cats.first.id : '';
     final defaultId = widget.state.defaultWalletIdOrNull;
     if (defaultId != null && widget.state.activeWallets.any((w) => w.id == defaultId)) {
       _selectedWalletId = defaultId;
@@ -45,10 +55,11 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
   }
 
   void _save() {
+    final l10n = AppLocalizations.of(context);
     final desc = _descController.text.trim();
     if (desc.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Deskripsi catatan tidak boleh kosong')),
+        SnackBar(content: Text(l10n?.descEmptyError ?? 'Deskripsi catatan tidak boleh kosong')),
       );
       return;
     }
@@ -60,8 +71,8 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
       if (_selectedWalletId == null ||
           !widget.state.activeWallets.any((w) => w.id == _selectedWalletId)) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Pilih dompet aktif sebelum menyimpan transaksi finansial'),
+          SnackBar(
+            content: Text(l10n?.selectActiveWalletError ?? 'Pilih dompet aktif sebelum menyimpan transaksi finansial'),
             backgroundColor: RinariColors.expense,
           ),
         );
@@ -77,7 +88,7 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
       if (!validation.isValid) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(validation.errorMessage ?? 'Masukkan nominal transaksi yang valid'),
+            content: Text(validation.errorMessage ?? (l10n?.invalidAmountError ?? 'Masukkan nominal transaksi yang valid')),
             backgroundColor: RinariColors.expense,
           ),
         );
@@ -105,7 +116,7 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Tersimpan: $desc'),
+        content: Text(l10n?.noteSavedSuccess(desc) ?? 'Tersimpan: $desc'),
         backgroundColor: RinariColors.brandPrimary,
       ),
     );
@@ -113,6 +124,8 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+
     return Container(
       decoration: BoxDecoration(
         color: RinariColors.surfaceOf(context),
@@ -144,7 +157,7 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Pencatatan Manual', style: RinariTypography.titleLargeOf(context)),
+                Text(l10n?.manualEntryTitle ?? 'Pencatatan Manual', style: RinariTypography.titleLargeOf(context)),
                 IconButton(
                   icon: Icon(Icons.close, size: 20, color: RinariColors.textSecondaryOf(context)),
                   onPressed: () => Navigator.pop(context),
@@ -156,11 +169,11 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
             // Segmented Type Selector
             Row(
               children: [
-                _buildTypeTab('Pengeluaran', TransactionType.expense),
+                _buildTypeTab(l10n?.expense ?? 'Pengeluaran', TransactionType.expense),
                 const SizedBox(width: 8),
-                _buildTypeTab('Pemasukan', TransactionType.income),
+                _buildTypeTab(l10n?.income ?? 'Pemasukan', TransactionType.income),
                 const SizedBox(width: 8),
-                _buildTypeTab('Catatan', TransactionType.note),
+                _buildTypeTab(l10n?.noteTypeTab ?? 'Catatan', TransactionType.note),
               ],
             ),
             const SizedBox(height: 16),
@@ -168,41 +181,63 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
             TextField(
               controller: _descController,
               decoration: InputDecoration(
-                labelText: _selectedType == TransactionType.note ? 'Isi Catatan Refleksi' : 'Deskripsi Transaksi',
-                hintText: _selectedType == TransactionType.note ? 'Tulis rencanamu...' : 'Misal: Kopi, Makan Siang...',
+                labelText: _selectedType == TransactionType.note
+                    ? (l10n?.descNoteLabel ?? 'Isi Catatan Refleksi')
+                    : (l10n?.descLabel ?? 'Deskripsi Transaksi'),
+                hintText: _selectedType == TransactionType.note
+                    ? (l10n?.descNoteHint ?? 'Tulis rencanamu...')
+                    : (l10n?.descHint ?? 'Misal: Kopi, Makan Siang...'),
               ),
             ),
             const SizedBox(height: 12),
 
             if (_selectedType != TransactionType.note) ...[
-              TextField(
-                controller: _amountController,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Nominal',
-                  prefixText: 'Rp ',
-                ),
+              Builder(
+                builder: (context) {
+                  final cur = _selectedWalletId != null && _selectedWalletId!.isNotEmpty
+                      ? widget.state.getWalletCurrency(_selectedWalletId!)
+                      : widget.state.activeJournalCurrency;
+                  final sym = CurrencyFormatter.getSymbol(cur);
+                  return TextField(
+                    controller: _amountController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: l10n?.amountLabel ?? 'Nominal',
+                      prefixText: '$sym ',
+                    ),
+                  );
+                },
               ),
               const SizedBox(height: 12),
             ],
 
-            DropdownButtonFormField<String>(
-              value: _selectedCategoryId,
-              decoration: const InputDecoration(labelText: 'Kategori'),
-              items: CategoryItem.defaultCategories.map((cat) {
-                return DropdownMenuItem(
-                  value: cat.id,
-                  child: Row(
-                    children: [
-                      Icon(cat.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
-                      const SizedBox(width: 8),
-                      Text(cat.name, style: RinariTypography.bodyMediumOf(context)),
-                    ],
-                  ),
+            Builder(
+              builder: (context) {
+                final cats = _getJournalCategories();
+                return DropdownButtonFormField<String>(
+                  value: cats.any((c) => c.id == _selectedCategoryId)
+                      ? _selectedCategoryId
+                      : (cats.isNotEmpty ? cats.first.id : null),
+                  decoration: InputDecoration(labelText: l10n?.categoryLabel ?? 'Kategori'),
+                  hint: Text(cats.isNotEmpty ? (l10n?.categoryLabel ?? 'Pilih Kategori') : 'Tanpa Kategori'),
+                  items: cats.map((cat) {
+                    return DropdownMenuItem(
+                      value: cat.id,
+                      child: Row(
+                        children: [
+                          Icon(cat.icon, size: 16, color: RinariColors.textSecondaryOf(context)),
+                          const SizedBox(width: 8),
+                          Text(cat.name, style: RinariTypography.bodyMediumOf(context)),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: cats.isNotEmpty
+                      ? (val) {
+                          if (val != null) setState(() => _selectedCategoryId = val);
+                        }
+                      : null,
                 );
-              }).toList(),
-              onChanged: (val) {
-                if (val != null) setState(() => _selectedCategoryId = val);
               },
             ),
             const SizedBox(height: 12),
@@ -222,7 +257,8 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Belum ada dompet aktif. Tambahkan dompet di menu Sumber Dana sebelum mencatat transaksi finansial.',
+                        l10n?.noActiveWalletWarning ??
+                            'Belum ada dompet aktif. Tambahkan dompet di menu Sumber Dana sebelum mencatat transaksi finansial.',
                         style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
                       ),
                     ),
@@ -235,8 +271,8 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
               value: widget.state.activeWallets.any((w) => w.id == _selectedWalletId)
                   ? _selectedWalletId
                   : null,
-              decoration: const InputDecoration(labelText: 'Sumber Dana'),
-              hint: Text(widget.state.activeWallets.isNotEmpty ? 'Pilih Dompet' : 'Belum ada dompet aktif'),
+              decoration: InputDecoration(labelText: l10n?.walletLabel ?? 'Sumber Dana'),
+              hint: Text(widget.state.activeWallets.isNotEmpty ? (l10n?.walletLabel ?? 'Pilih Dompet') : (l10n?.noActiveWalletWarning ?? 'Belum ada dompet aktif')),
               items: widget.state.activeWallets.map((w) {
                 return DropdownMenuItem(
                   value: w.id,
@@ -265,7 +301,9 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
                             widget.state.activeWallets.any((w) => w.id == _selectedWalletId)))
                     ? _save
                     : null,
-                child: const Text('Simpan Transaksi'),
+                child: Text(_selectedType == TransactionType.note
+                    ? (l10n?.saveNote ?? 'Simpan Catatan')
+                    : (l10n?.saveTransaction ?? 'Simpan Transaksi')),
               ),
             ),
           ],
@@ -285,10 +323,11 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
         onTap: () {
           setState(() {
             _selectedType = type;
-            if (type == TransactionType.income) {
-              _selectedCategoryId = 'salary';
-            } else if (type == TransactionType.expense) {
-              _selectedCategoryId = 'food';
+            final cats = _getJournalCategories();
+            if (cats.any((c) => c.id == _selectedCategoryId)) {
+              // Pertahankan kategori jika tipe cocok
+            } else {
+              _selectedCategoryId = cats.isNotEmpty ? cats.first.id : '';
             }
           });
         },

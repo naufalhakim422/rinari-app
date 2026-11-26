@@ -6,6 +6,7 @@ import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
 import '../../core/utils/currency_formatter.dart';
+import '../../l10n/app_localizations.dart';
 import 'manual_entry_sheet.dart';
 
 class QuickCaptureSheet extends StatefulWidget {
@@ -73,13 +74,15 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
 
   void _saveAll() {
     if (_parsedResults.isEmpty) return;
+    final l10n = AppLocalizations.of(context);
 
     final invalidFractionItem = _parsedResults.where((p) => p.hasUnsupportedFraction).firstOrNull;
     if (invalidFractionItem != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Transaksi "${invalidFractionItem.description}" memiliki nominal pecahan (${invalidFractionItem.fractionalPart}) yang belum didukung. Hapus atau gunakan nominal bulat.',
+            l10n?.unsupportedFractionWarning(invalidFractionItem.description, invalidFractionItem.fractionalPart ?? '') ??
+                'Transaksi "${invalidFractionItem.description}" memiliki nominal pecahan (${invalidFractionItem.fractionalPart}) yang belum didukung. Hapus atau gunakan nominal bulat.',
           ),
           backgroundColor: RinariColors.expense,
         ),
@@ -90,8 +93,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
     final hasFinancial = _parsedResults.any((p) => !p.isNote);
     if (hasFinancial && !widget.state.hasDefaultWallet) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Tidak ada dompet aktif. Buat atau aktifkan dompet terlebih dahulu.'),
+        SnackBar(
+          content: Text(l10n?.noActiveWalletWarning ?? 'Tidak ada dompet aktif. Buat atau aktifkan dompet terlebih dahulu.'),
           backgroundColor: RinariColors.expense,
         ),
       );
@@ -103,15 +106,30 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
 
     for (int i = 0; i < _parsedResults.length; i++) {
       final p = _parsedResults[i];
+      String resolvedCatId = p.categoryId;
+      final activeJId = widget.state.activeJournalIdOrNull;
+      if (activeJId != null && activeJId.isNotEmpty && activeJId != 'journal_default') {
+        final clonedId = 'cat_${activeJId}_${p.categoryId}';
+        if (widget.state.categories.any((c) => c.id == clonedId)) {
+          resolvedCatId = clonedId;
+        } else if (widget.state.categories.any((c) => c.id == p.categoryId)) {
+          resolvedCatId = p.categoryId;
+        } else if (widget.state.categories.isNotEmpty) {
+          resolvedCatId = widget.state.categories.first.id;
+        } else {
+          resolvedCatId = '';
+        }
+      }
+
       itemsToSave.add(
         TransactionItem(
           id: 'tx_qc_${now.millisecondsSinceEpoch}_$i',
           description: p.description,
           amount: p.amount,
           type: p.type,
-          categoryId: p.categoryId,
+          categoryId: resolvedCatId,
           walletId: widget.state.defaultWalletIdOrNull ?? '',
-          journalId: widget.state.activeJournalIdOrNull ?? '',
+          journalId: activeJId ?? '',
           timestamp: now,
           rawInputText: p.rawSegment,
           isNote: p.isNote,
@@ -126,8 +144,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       SnackBar(
         content: Text(
           itemsToSave.length == 1
-              ? 'Tersimpan: ${itemsToSave.first.description}'
-              : '${itemsToSave.length} catatan berhasil disimpan',
+              ? (l10n?.noteSavedSuccess(itemsToSave.first.description) ?? 'Tersimpan: ${itemsToSave.first.description}')
+              : (l10n?.multipleNotesSavedSuccess(itemsToSave.length) ?? '${itemsToSave.length} catatan berhasil disimpan'),
         ),
         backgroundColor: RinariColors.brandPrimary,
         duration: const Duration(seconds: 2),
@@ -147,6 +165,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+
     return Container(
       decoration: BoxDecoration(
         color: RinariColors.surfaceOf(context),
@@ -170,7 +190,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                 TextButton.icon(
                   onPressed: _openManualEntry,
                   icon: const Icon(Icons.tune, size: 16),
-                  label: const Text('Form Manual', style: TextStyle(fontSize: 13)),
+                  label: Text(l10n?.manualFormButton ?? 'Form Manual', style: const TextStyle(fontSize: 13)),
                   style: TextButton.styleFrom(
                     foregroundColor: RinariColors.textSecondaryOf(context),
                     padding: EdgeInsets.zero,
@@ -198,7 +218,9 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                 const Icon(Icons.flash_on, color: RinariColors.emerald, size: 20),
                 const SizedBox(width: 6),
                 Text(
-                  _isParsed ? 'Konfirmasi Catatan' : 'Quick Capture',
+                  _isParsed
+                      ? (l10n?.confirmNoteTitle ?? 'Konfirmasi Catatan')
+                      : (l10n?.quickCaptureTitle ?? 'Quick Capture'),
                   style: RinariTypography.titleLargeOf(context),
                 ),
               ],
@@ -224,7 +246,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   color: RinariColors.textPrimaryOf(context),
                 ),
                 decoration: InputDecoration(
-                  hintText: 'Ketik secepat bercerita...\nContoh: "Beli kopi 18k", "Warteg 25rb sama parkir 2rb"',
+                  hintText: l10n?.quickCaptureHint ?? 'Ketik secepat bercerita...\nContoh: "Beli kopi 18k", "Warteg 25rb sama parkir 2rb"',
                   hintStyle: RinariTypography.bodyMediumOf(context).copyWith(
                     color: RinariColors.textSecondaryOf(context),
                   ),
@@ -259,14 +281,16 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   icon: _isProcessing
                       ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                       : const Icon(Icons.auto_awesome, size: 18),
-                  label: Text(_isProcessing ? 'Menganalisis...' : 'Proses Masukan'),
+                  label: Text(_isProcessing
+                      ? (l10n?.analyzing ?? 'Menganalisis...')
+                      : (l10n?.processInput ?? 'Proses Masukan')),
                 ),
               ),
               const SizedBox(height: 16),
 
               // Suggestion Example Chips
               Text(
-                'CONTOH INSPIRASI CEPAT',
+                l10n?.inspirationExamples ?? 'CONTOH INSPIRASI CEPAT',
                 style: RinariTypography.labelSmall.copyWith(letterSpacing: 0.8),
               ),
               const SizedBox(height: 8),
@@ -288,7 +312,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
             ] else ...[
               // PREVIEW STATE (Parsed Items List)
               Text(
-                'Teks Asli: "${_inputController.text}"',
+                l10n?.originalText(_inputController.text) ?? 'Teks Asli: "${_inputController.text}"',
                 style: RinariTypography.bodyMedium.copyWith(fontStyle: FontStyle.italic),
               ),
               const SizedBox(height: 12),
@@ -316,7 +340,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'Belum ada dompet aktif. Tambahkan dompet di menu Sumber Dana sebelum mencatat transaksi finansial.',
+                          l10n?.noActiveWalletWarning ??
+                              'Belum ada dompet aktif. Tambahkan dompet di menu Sumber Dana sebelum mencatat transaksi finansial.',
                           style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
                         ),
                       ),
@@ -335,7 +360,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                           _isParsed = false;
                         });
                       },
-                      child: const Text('Ketik Ulang'),
+                      child: Text(l10n?.rewriteInput ?? 'Ketik Ulang'),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -347,8 +372,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                           : _saveAll,
                       child: Text(
                         _parsedResults.length > 1
-                            ? 'Simpan ${_parsedResults.length} Catatan'
-                            : 'Simpan Catatan',
+                            ? (l10n?.saveMultipleNotes(_parsedResults.length) ?? 'Simpan ${_parsedResults.length} Catatan')
+                            : (l10n?.saveNote ?? 'Simpan Catatan'),
                       ),
                     ),
                   ),
@@ -397,7 +422,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          'Arah transaksi belum jelas. Pilih salah satu:',
+                          AppLocalizations.of(context)?.ambiguousWarning ?? 'Arah transaksi belum jelas. Pilih salah satu:',
                           style: RinariTypography.labelSmall.copyWith(color: RinariColors.expense),
                         ),
                       ),
@@ -417,7 +442,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                           });
                         },
                         style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                        child: const Text('Pengeluaran', style: TextStyle(fontSize: 11)),
+                        child: Text(AppLocalizations.of(context)?.expense ?? 'Pengeluaran', style: const TextStyle(fontSize: 11)),
                       ),
                       TextButton(
                         onPressed: () {
@@ -429,7 +454,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                           });
                         },
                         style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                        child: const Text('Pemasukan', style: TextStyle(fontSize: 11)),
+                        child: Text(AppLocalizations.of(context)?.income ?? 'Pemasukan', style: const TextStyle(fontSize: 11)),
                       ),
                     ],
                   ),

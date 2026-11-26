@@ -69,7 +69,7 @@ void main() {
         type: TransactionType.income,
         categoryId: 'salary',
         walletId: walletIdr.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: now,
       ));
 
@@ -81,7 +81,7 @@ void main() {
         type: TransactionType.income,
         categoryId: 'salary',
         walletId: walletSgd.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: now,
       ));
 
@@ -93,7 +93,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'shopping',
         walletId: walletIdr.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: now,
       ));
 
@@ -105,7 +105,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'bills',
         walletId: walletSgd.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: now,
       ));
 
@@ -133,7 +133,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'food',
         walletId: walletIdr.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: today,
       ));
 
@@ -144,7 +144,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'food',
         walletId: walletSgd.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: today,
       ));
 
@@ -171,7 +171,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'food',
         walletId: walletIdr.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: now,
       ));
 
@@ -183,7 +183,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'food',
         walletId: walletSgd.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: now,
       ));
 
@@ -209,7 +209,7 @@ void main() {
         type: TransactionType.note,
         categoryId: 'other_expense',
         walletId: walletIdr.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: DateTime.now(),
         isNote: true,
       );
@@ -232,7 +232,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'shopping',
         walletId: walletIdr.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: now,
       );
 
@@ -268,7 +268,7 @@ void main() {
           type: TransactionType.expense,
           categoryId: 'food',
           walletId: walletIdr.id,
-          journalId: 'personal',
+          journalId: state.activeJournalId,
           timestamp: now,
         ));
       }
@@ -298,9 +298,10 @@ void main() {
       expect(myrFormatted, contains('250.75'));
       expect(myrFormatted, contains('RM'));
 
-      // SAR (2 desimal)
+      // SAR (unit bulat tanpa presisi desimal palsu .00)
       final sarFormatted = CurrencyFormatter.format(300.00, currency: 'SAR');
-      expect(sarFormatted, contains('300.00'));
+      expect(sarFormatted, contains('300'));
+      expect(sarFormatted, isNot(contains('.00')));
       expect(sarFormatted, contains('SAR'));
 
       // Foreign currency does NOT fallback to IDR (Rp)

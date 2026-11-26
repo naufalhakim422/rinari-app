@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../l10n/app_localizations.dart';
 import '../theme/rinari_colors.dart';
 import '../theme/rinari_typography.dart';
 import '../utils/currency_formatter.dart';
@@ -31,7 +32,8 @@ class RinariBalanceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final symbol = currency == 'IDR' ? 'Rp' : currency;
+    final l10n = AppLocalizations.of(context);
+    final symbol = CurrencyFormatter.getSymbol(currency);
     final isMulti = balancesByCurrency != null && balancesByCurrency!.length > 1;
 
     return Container(
@@ -58,7 +60,9 @@ class RinariBalanceCard extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  isMulti ? 'TOTAL SALDO AKTIF (MULTI-MATA UANG)' : 'TOTAL SALDO AKTIF',
+                  isMulti
+                      ? (l10n?.totalActiveBalanceMulti ?? 'TOTAL SALDO AKTIF (MULTI-MATA UANG)')
+                      : (l10n?.totalActiveBalance ?? 'TOTAL SALDO AKTIF'),
                   style: RinariTypography.labelSmall.copyWith(
                     letterSpacing: 0.8,
                     color: RinariColors.textSecondaryOf(context),
@@ -83,7 +87,9 @@ class RinariBalanceCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        isMasked ? 'Tampilkan' : 'Sembunyikan',
+                        isMasked
+                            ? (l10n?.showBalance ?? 'Tampilkan')
+                            : (l10n?.hideBalance ?? 'Sembunyikan'),
                         style: RinariTypography.labelSmall.copyWith(
                           color: RinariColors.textSecondaryOf(context),
                           fontWeight: FontWeight.w500,
@@ -130,7 +136,7 @@ class RinariBalanceCard extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        isMasked ? '$cur •••••••••' : CurrencyFormatter.format(bal, currency: cur),
+                        isMasked ? '${CurrencyFormatter.getSymbol(cur)} •••••••••' : CurrencyFormatter.format(bal, currency: cur),
                         style: RinariTypography.display.copyWith(
                           color: RinariColors.textPrimaryOf(context),
                           fontWeight: FontWeight.w700,
@@ -161,7 +167,7 @@ class RinariBalanceCard extends StatelessWidget {
                         const SizedBox(width: 4),
                         Flexible(
                           child: Text(
-                            'Pemasukan',
+                            l10n?.income ?? 'Pemasukan',
                             style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -186,18 +192,28 @@ class RinariBalanceCard extends StatelessWidget {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: (monthlyIncomeByCurrency?.entries.where((e) => e.value > 0).toList() ?? []).isEmpty
-                            ? [
-                                Text(
-                                  isMasked ? '$symbol ••••••' : CurrencyFormatter.format(0, currency: currency),
-                                  style: RinariTypography.financialAmount.copyWith(
-                                    color: RinariColors.income,
-                                    fontSize: 14,
-                                  ),
-                                )
-                              ]
+                            ? (balancesByCurrency != null && balancesByCurrency!.isNotEmpty
+                                ? balancesByCurrency!.keys.map((cur) {
+                                    return Text(
+                                      isMasked ? '${CurrencyFormatter.getSymbol(cur)} ••••••' : CurrencyFormatter.format(0, currency: cur),
+                                      style: RinariTypography.financialAmount.copyWith(
+                                        color: RinariColors.income,
+                                        fontSize: 14,
+                                      ),
+                                    );
+                                  }).toList()
+                                : [
+                                    Text(
+                                      isMasked ? '$symbol ••••••' : CurrencyFormatter.format(0, currency: currency),
+                                      style: RinariTypography.financialAmount.copyWith(
+                                        color: RinariColors.income,
+                                        fontSize: 14,
+                                      ),
+                                    )
+                                  ])
                             : monthlyIncomeByCurrency!.entries.where((e) => e.value > 0).map((e) {
                                 return Text(
-                                  isMasked ? '${e.key} ••••••' : CurrencyFormatter.format(e.value, currency: e.key),
+                                  isMasked ? '${CurrencyFormatter.getSymbol(e.key)} ••••••' : CurrencyFormatter.format(e.value, currency: e.key),
                                   style: RinariTypography.financialAmount.copyWith(
                                     color: RinariColors.income,
                                     fontSize: 14,
@@ -227,7 +243,7 @@ class RinariBalanceCard extends StatelessWidget {
                         const SizedBox(width: 4),
                         Flexible(
                           child: Text(
-                            'Pengeluaran',
+                            l10n?.expense ?? 'Pengeluaran',
                             style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -252,18 +268,28 @@ class RinariBalanceCard extends StatelessWidget {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: (monthlyExpenseByCurrency?.entries.where((e) => e.value > 0).toList() ?? []).isEmpty
-                            ? [
-                                Text(
-                                  isMasked ? '$symbol ••••••' : CurrencyFormatter.format(0, currency: currency),
-                                  style: RinariTypography.financialAmount.copyWith(
-                                    color: RinariColors.expense,
-                                    fontSize: 14,
-                                  ),
-                                )
-                              ]
+                            ? (balancesByCurrency != null && balancesByCurrency!.isNotEmpty
+                                ? balancesByCurrency!.keys.map((cur) {
+                                    return Text(
+                                      isMasked ? '${CurrencyFormatter.getSymbol(cur)} ••••••' : CurrencyFormatter.format(0, currency: cur),
+                                      style: RinariTypography.financialAmount.copyWith(
+                                        color: RinariColors.expense,
+                                        fontSize: 14,
+                                      ),
+                                    );
+                                  }).toList()
+                                : [
+                                    Text(
+                                      isMasked ? '$symbol ••••••' : CurrencyFormatter.format(0, currency: currency),
+                                      style: RinariTypography.financialAmount.copyWith(
+                                        color: RinariColors.expense,
+                                        fontSize: 14,
+                                      ),
+                                    )
+                                  ])
                             : monthlyExpenseByCurrency!.entries.where((e) => e.value > 0).map((e) {
                                 return Text(
-                                  isMasked ? '${e.key} ••••••' : CurrencyFormatter.format(e.value, currency: e.key),
+                                  isMasked ? '${CurrencyFormatter.getSymbol(e.key)} ••••••' : CurrencyFormatter.format(e.value, currency: e.key),
                                   style: RinariTypography.financialAmount.copyWith(
                                     color: RinariColors.expense,
                                     fontSize: 14,

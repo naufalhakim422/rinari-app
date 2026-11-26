@@ -93,7 +93,7 @@ class RinariRepositories {
         quarantine = quarantine ?? DriftQuarantineRepository(db),
         audit = audit ?? DriftAuditRepository(db);
 
-  /// List of 30 official mandatory triggers specified in Step 2.31, Step 3.3, and Step 3.3.1.
+  /// List of 39 official mandatory triggers specified in Step 2.31, Step 3.3, and Step 3.5.6.
   static const Set<String> mandatoryTriggers = {
     // Group A: Transaction Financial Integrity (9)
     'trg_validate_tx_category_type_insert',
@@ -130,6 +130,16 @@ class RinariRepositories {
     'trg_block_quarantine_physical_delete',
     // Group E: Multi-Device Sync Guard (1)
     'trg_enforce_tx_sync_status_pending',
+    // Group F: Multi-Journal Isolation Guard (9)
+    'trg_validate_wallet_journal_insert',
+    'trg_validate_wallet_journal_update',
+    'trg_validate_category_journal_insert',
+    'trg_validate_category_journal_update',
+    'trg_validate_tx_wallet_journal_insert',
+    'trg_validate_tx_wallet_journal_update',
+    'trg_validate_tx_category_journal_insert',
+    'trg_validate_tx_category_journal_update',
+    'trg_block_journal_delete_with_entities',
   };
 
   /// Asynchronous factory creating [RinariRepositories] with an internally managed [RinariDatabase],
@@ -215,17 +225,17 @@ class RinariRepositories {
     }
   }
 
-  /// Explicitly validates that the underlying database conforms to schema version 2:
-  /// - PRAGMA user_version == 2
+  /// Explicitly validates that the underlying database conforms to schema version 3:
+  /// - PRAGMA user_version == 3
   /// - PRAGMA foreign_keys == 1
   /// - All 7 domain tables exist
-  /// - All 30 mandatory triggers are registered in sqlite_master
+  /// - All 39 mandatory triggers are registered in sqlite_master
   Future<void> validateSchema() async {
     // 1. Verify schema version
     final uvRow = await db.customSelect('PRAGMA user_version;').getSingle();
     final userVersion = uvRow.data.values.first as int;
-    if (userVersion != 2) {
-      throw StateError('Schema version mismatch: expected 2, got $userVersion');
+    if (userVersion != 3) {
+      throw StateError('Schema version mismatch: expected 3, got $userVersion');
     }
 
     // 2. Verify PRAGMA foreign_keys

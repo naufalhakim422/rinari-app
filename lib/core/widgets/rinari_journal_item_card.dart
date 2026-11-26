@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../l10n/app_localizations.dart';
 import '../models/category_item.dart';
 import '../models/transaction_item.dart';
 import '../theme/rinari_colors.dart';
@@ -158,7 +159,7 @@ class RinariJournalItemCard extends StatelessWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'Catatan Jurnal Reflektif',
+                    AppLocalizations.of(context)?.reflectiveJournalNote ?? 'Catatan Jurnal Reflektif',
                     style: RinariTypography.labelSmall.copyWith(
                       color: noteColor,
                       fontWeight: FontWeight.w600,

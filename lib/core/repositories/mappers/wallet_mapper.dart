@@ -35,11 +35,13 @@ class WalletMapper {
   static Wallet toDomain(WalletEntry entry, {double? calculatedBalance}) {
     return Wallet(
       id: entry.id,
+      journalId: entry.journalId,
       name: entry.name,
       type: mapTypeToDomain(entry.type),
       balance: calculatedBalance ?? entry.initialBalance.toDouble(),
       currency: entry.currencyCode,
       isArchived: entry.isArchived == 1,
+      reconciliationStatus: entry.reconciliationStatus,
     );
   }
 
@@ -55,16 +57,24 @@ class WalletMapper {
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
     final createdMs = createdAt?.toUtc().millisecondsSinceEpoch ?? nowMs;
     final updatedMs = updatedAt?.toUtc().millisecondsSinceEpoch ?? createdMs;
+    if (domain.balance != domain.balance.roundToDouble()) {
+      throw ArgumentError(
+        'FRACTIONAL_BALANCE_NOT_SUPPORTED: Saldo dompet pecahan (${domain.balance}) tidak didukung pada skema penyimpanan whole-unit integer SQLite RINARI.',
+      );
+    }
+
     final initialBal = initialBalance ?? domain.balance.round();
 
     return WalletEntriesCompanion(
       id: Value(domain.id),
+      journalId: Value(domain.journalId),
       name: Value(domain.name),
       type: Value(mapTypeToDb(domain.type)),
       currencyCode: Value(domain.currency.toUpperCase()),
       initialBalance: Value(initialBal),
       iconCode: Value(iconCode ?? IconCodec.encode(domain.icon)),
       colorValue: Value(colorValue ?? 4282548848),
+      reconciliationStatus: Value(domain.reconciliationStatus),
       isArchived: Value(domain.isArchived ? 1 : 0),
       archivedAt: Value(archivedAt != null
           ? archivedAt.toUtc().millisecondsSinceEpoch

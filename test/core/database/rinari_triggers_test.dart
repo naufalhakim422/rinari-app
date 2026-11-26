@@ -10,10 +10,12 @@ void main() {
 
   group('RinariDatabase Triggers & 23 Invariants Test Suite (Step 3.3)', () {
     late RinariDatabase db;
+    late String lastJournalId;
     const baseEpoch = 1715000000000; // Epoch in valid range (May 2024)
 
     setUp(() async {
       db = RinariDatabase(NativeDatabase.memory());
+      lastJournalId = 'journal_default';
       // Warm up and verify foreign keys
       await db.customSelect('PRAGMA foreign_keys;').getSingle();
     });
@@ -25,18 +27,24 @@ void main() {
     // ------------------------------------------------------------------------
     // Helper Methods
     // ------------------------------------------------------------------------
+
     Future<void> seedJournal(String id, String name) async {
+      lastJournalId = id;
       await db.customStatement('''
-        INSERT INTO journal_contexts (id, name, created_at, updated_at)
+        INSERT OR IGNORE INTO journal_contexts (id, name, created_at, updated_at)
         VALUES (?, ?, ?, ?);
       ''', [id, name, baseEpoch, baseEpoch]);
+      await db.customStatement('''
+        UPDATE categories SET journal_id = ?;
+      ''', [id]);
     }
 
-    Future<void> seedWallet(String id, String name, String currency, {int initialBalance = 0}) async {
+    Future<void> seedWallet(String id, String name, String currency, {int initialBalance = 0, String? journalId}) async {
+      final jId = journalId ?? lastJournalId;
       await db.customStatement('''
-        INSERT INTO wallets (id, name, type, currency_code, initial_balance, created_at, updated_at)
-        VALUES (?, ?, 'CASH', ?, ?, ?, ?);
-      ''', [id, name, currency, initialBalance, baseEpoch, baseEpoch]);
+        INSERT INTO wallets (id, journal_id, name, type, currency_code, initial_balance, created_at, updated_at)
+        VALUES (?, ?, ?, 'CASH', ?, ?, ?, ?);
+      ''', [id, jId, name, currency, initialBalance, baseEpoch, baseEpoch]);
     }
 
     Future<void> seedRate(String id, String base, String target, int rate) async {
@@ -96,14 +104,14 @@ void main() {
     // ========================================================================
     // 1. TRIGGER INVENTORY VERIFICATION
     // ========================================================================
-    test('1. Seluruh 30 database triggers wajib terdaftar di sqlite_master', () async {
+    test('1. Seluruh 39 database triggers wajib terdaftar di sqlite_master', () async {
       final rows = await db.customSelect(
         "SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name ASC;",
       ).get();
 
       final installedTriggerNames = rows.map((r) => r.read<String>('name')).toSet();
-      expect(installedTriggerNames.length, equals(30),
-          reason: 'Harus ada tepat 30 database trigger yang terdaftar');
+      expect(installedTriggerNames.length, equals(39),
+          reason: 'Harus ada tepat 39 database trigger yang terdaftar');
 
       final expectedTriggerNames = [
         // Group A (9)
@@ -141,6 +149,16 @@ void main() {
         'trg_block_quarantine_physical_delete',
         // Group E (1)
         'trg_enforce_tx_sync_status_pending',
+        // Group F (Journal Isolation - 9)
+        'trg_validate_wallet_journal_insert',
+        'trg_validate_wallet_journal_update',
+        'trg_validate_category_journal_insert',
+        'trg_validate_category_journal_update',
+        'trg_validate_tx_wallet_journal_insert',
+        'trg_validate_tx_wallet_journal_update',
+        'trg_validate_tx_category_journal_insert',
+        'trg_validate_tx_category_journal_update',
+        'trg_block_journal_delete_with_entities',
       ];
 
       for (final trg in expectedTriggerNames) {

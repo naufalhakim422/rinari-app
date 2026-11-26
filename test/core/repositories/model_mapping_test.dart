@@ -46,6 +46,7 @@ void main() {
 
       const entry = CategoryEntry(
         id: 'salary',
+        journalId: 'journal_default',
         name: 'Gaji Pokok',
         type: 'INCOME',
         iconCode: 'payments',
@@ -57,6 +58,7 @@ void main() {
 
       final mappedDomain = CategoryMapper.toDomain(entry);
       expect(mappedDomain.id, 'salary');
+      expect(mappedDomain.journalId, 'journal_default');
       expect(mappedDomain.name, 'Gaji Pokok');
       expect(mappedDomain.type, TransactionType.income);
       expect(mappedDomain.icon, Icons.payments_outlined);
@@ -85,6 +87,8 @@ void main() {
         iconCode: 'business_center',
         colorValue: 4282548848,
         isDefault: 0,
+        isArchived: 0,
+        archivedAt: null,
         createdAt: 1715000000000,
         updatedAt: 1715000000000,
       );
@@ -93,6 +97,7 @@ void main() {
       expect(mappedDomain.id, 'j_business');
       expect(mappedDomain.name, 'Studio Freelance');
       expect(mappedDomain.isDefault, false);
+      expect(mappedDomain.isArchived, false);
       expect(mappedDomain.icon, Icons.business_center_outlined);
     });
 
@@ -116,6 +121,7 @@ void main() {
 
       const entry = WalletEntry(
         id: 'w_bank',
+        journalId: 'journal_default',
         name: 'BCA Utama',
         type: 'BANK',
         currencyCode: 'IDR',
@@ -124,6 +130,7 @@ void main() {
         colorValue: 4282548848,
         isArchived: 0,
         archivedAt: null,
+        reconciliationStatus: 'RESOLVED',
         createdAt: 1715000000000,
         updatedAt: 1715000000000,
       );

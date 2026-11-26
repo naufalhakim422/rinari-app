@@ -35,7 +35,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'food',
         walletId: targetWallet.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: testTimestamp,
       );
 
@@ -58,7 +58,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'food',
         walletId: targetWallet.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: DateTime.now(),
       );
 
@@ -88,7 +88,7 @@ void main() {
         type: TransactionType.note,
         categoryId: 'other_expense',
         walletId: state.defaultWalletId,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: noteTimestamp,
         isNote: true,
       );
@@ -111,7 +111,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'food',
         walletId: targetWallet.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: DateTime.now(),
       );
 
@@ -139,7 +139,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'education',
         walletId: walletA.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: DateTime.now(),
       );
 
@@ -166,7 +166,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'other_expense',
         walletId: targetWallet.id,
-        journalId: 'personal',
+        journalId: state.activeJournalId,
         timestamp: DateTime.now(),
       );
 

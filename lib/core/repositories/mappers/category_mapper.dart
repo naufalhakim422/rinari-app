@@ -31,6 +31,7 @@ class CategoryMapper {
   static CategoryItem toDomain(CategoryEntry entry) {
     return CategoryItem(
       id: entry.id,
+      journalId: entry.journalId,
       name: entry.name,
       icon: IconCodec.decode(entry.iconCode),
       type: mapTypeToDomain(entry.type),
@@ -50,6 +51,7 @@ class CategoryMapper {
 
     return CategoryEntriesCompanion(
       id: Value(domain.id),
+      journalId: Value(domain.journalId),
       name: Value(domain.name),
       type: Value(mapTypeToDb(domain.type)),
       iconCode: Value(IconCodec.encode(domain.icon)),

@@ -6,6 +6,8 @@ class JournalContext {
   final String description;
   final IconData icon;
   final bool isDefault;
+  final bool isArchived;
+  final DateTime? archivedAt;
 
   const JournalContext({
     required this.id,
@@ -13,29 +15,39 @@ class JournalContext {
     required this.description,
     required this.icon,
     this.isDefault = false,
+    this.isArchived = false,
+    this.archivedAt,
   });
 
+  JournalContext copyWith({
+    String? id,
+    String? name,
+    String? description,
+    IconData? icon,
+    bool? isDefault,
+    bool? isArchived,
+    DateTime? archivedAt,
+  }) {
+    return JournalContext(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      description: description ?? this.description,
+      icon: icon ?? this.icon,
+      isDefault: isDefault ?? this.isDefault,
+      isArchived: isArchived ?? this.isArchived,
+      archivedAt: archivedAt ?? this.archivedAt,
+    );
+  }
+
+  static const defaultInitialJournal = JournalContext(
+    id: 'journal_default',
+    name: 'Personal',
+    description: 'Jurnal Keuangan Pribadi Default',
+    icon: Icons.person_outline,
+    isDefault: true,
+  );
+
   static const List<JournalContext> defaultJournals = [
-    JournalContext(
-      id: 'personal',
-      name: 'Pribadi',
-      description: 'Pengeluaran harian dan keuangan keluarga',
-      icon: Icons.person_outline,
-      isDefault: true,
-    ),
-    JournalContext(
-      id: 'business',
-      name: 'Studio Freelance',
-      description: 'Operasional proyek freelance dan langganan software',
-      icon: Icons.business_center_outlined,
-      isDefault: false,
-    ),
-    JournalContext(
-      id: 'vacation',
-      name: 'Liburan Bali',
-      description: 'Anggaran terisolasi liburan akhir tahun',
-      icon: Icons.flight_takeoff_outlined,
-      isDefault: false,
-    ),
+    defaultInitialJournal,
   ];
 }

@@ -20,8 +20,8 @@ void main() {
       await db.close();
     });
 
-    test('1. Database schema version harus bernilai 2 (Step 3.3)', () async {
-      expect(db.schemaVersion, equals(2));
+    test('1. Database schema version harus bernilai 3 (Step 3.5.6)', () async {
+      expect(db.schemaVersion, equals(3));
     });
 
     test('2. Foreign keys pragma harus aktif (PRAGMA foreign_keys = 1)', () async {
@@ -53,7 +53,7 @@ void main() {
       }
     });
 
-    test('4. Seluruh 10 indeks performa harus terbentuk di sqlite_master', () async {
+    test('4. Seluruh 13 indeks performa harus terbentuk di sqlite_master', () async {
       final rows = await db.customSelect(
         "SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%';",
       ).get();
@@ -63,7 +63,10 @@ void main() {
       final expectedIndices = {
         'idx_journal_single_default',
         'idx_categories_type',
+        'idx_categories_journal_id',
+        'idx_categories_journal_name_type',
         'idx_wallets_archived',
+        'idx_wallets_journal_id',
         'idx_exchange_rates_lookup',
         'idx_tx_journal_time',
         'idx_tx_wallet_time',
@@ -121,17 +124,17 @@ void main() {
             );
 
         final initialCount = (await db1.select(db1.journalContextEntries).get()).length;
-        expect(initialCount, equals(1));
+        expect(initialCount, equals(2)); // 'journal_default' + 'journal_test_persist_1'
         await db1.close();
 
         // Sesi 2: Buka kembali database dari file yang sama
         final db2 = RinariDatabase(NativeDatabase(dbFile));
-        expect(db2.schemaVersion, equals(2));
+        expect(db2.schemaVersion, equals(3));
 
         final reopenedJournals = await db2.select(db2.journalContextEntries).get();
-        expect(reopenedJournals.length, equals(1));
-        expect(reopenedJournals.first.id, equals('journal_test_persist_1'));
-        expect(reopenedJournals.first.name, equals('Persisted Journal Test'));
+        expect(reopenedJournals.length, equals(2));
+        expect(reopenedJournals.any((j) => j.id == 'journal_test_persist_1'), isTrue);
+        expect(reopenedJournals.any((j) => j.id == 'journal_default'), isTrue);
 
         // Pastikan pragma foreign_keys tetap aktif pada sesi koneksi kedua
         final pragmaResult = await db2.customSelect('PRAGMA foreign_keys;').getSingle();
@@ -233,8 +236,8 @@ void main() {
       ''', [nowEpoch, nowEpoch]);
 
       await db.customStatement('''
-        INSERT INTO wallets (id, name, type, currency_code, initial_balance, created_at, updated_at)
-        VALUES ('valid_w_1', 'Dompet Valid', 'CASH', 'IDR', 0, ?, ?);
+        INSERT INTO wallets (id, journal_id, name, type, currency_code, initial_balance, created_at, updated_at)
+        VALUES ('valid_w_1', 'journal_default', 'Dompet Valid', 'CASH', 'IDR', 0, ?, ?);
       ''', [nowEpoch, nowEpoch]);
 
       // 9a. Transaksi dengan wallet_id fiktif wajib ditolak
@@ -246,7 +249,7 @@ void main() {
             timestamp, sync_status, is_note, is_system_adjustment, is_reversal,
             is_reversed, is_deleted, created_at, updated_at
           ) VALUES (
-            'tx_bad_wallet', 'non_existent_wallet', 'valid_jc_1', 'food',
+            'tx_bad_wallet', 'non_existent_wallet', 'journal_default', 'food',
             'EXPENSE', 10000, 10000, 'IDR', 'IDR', 100000000,
             ?, 'PENDING', 0, 0, 0, 0, 0, ?, ?
           );
@@ -269,8 +272,8 @@ void main() {
             ?, 'PENDING', 0, 0, 0, 0, 0, ?, ?
           );
         ''', [nowEpoch, nowEpoch, nowEpoch]),
-        throwsA(isA<SqliteException>().having((e) => e.message, 'message', contains('FOREIGN KEY constraint failed'))),
-        reason: 'Transaksi dengan journal_id tidak valid wajib memicu SqliteException(787)',
+        throwsA(isA<SqliteException>().having((e) => e.message, 'message', anyOf(contains('FOREIGN KEY constraint failed'), contains('TX_WALLET_JOURNAL_MISMATCH'), contains('TX_CATEGORY_JOURNAL_MISMATCH')))),
+        reason: 'Transaksi dengan journal_id tidak valid wajib memicu penolakan',
       );
 
       // 9c. Transaksi dengan category_id fiktif wajib ditolak
@@ -282,13 +285,13 @@ void main() {
             timestamp, sync_status, is_note, is_system_adjustment, is_reversal,
             is_reversed, is_deleted, created_at, updated_at
           ) VALUES (
-            'tx_bad_cat', 'valid_w_1', 'valid_jc_1', 'non_existent_cat',
+            'tx_bad_cat', 'valid_w_1', 'journal_default', 'non_existent_cat',
             'EXPENSE', 10000, 10000, 'IDR', 'IDR', 100000000,
             ?, 'PENDING', 0, 0, 0, 0, 0, ?, ?
           );
         ''', [nowEpoch, nowEpoch, nowEpoch]),
-        throwsA(isA<SqliteException>().having((e) => e.message, 'message', contains('FOREIGN KEY constraint failed'))),
-        reason: 'Transaksi dengan category_id tidak valid wajib memicu SqliteException(787)',
+        throwsA(isA<SqliteException>().having((e) => e.message, 'message', anyOf(contains('FOREIGN KEY constraint failed'), contains('TX_CATEGORY_JOURNAL_MISMATCH')))),
+        reason: 'Transaksi dengan category_id tidak valid wajib memicu penolakan',
       );
 
       // 9d. Karantina dengan wallet_id fiktif wajib ditolak
@@ -298,7 +301,7 @@ void main() {
             id, legacy_transaction_id, wallet_id, journal_id, category_id, type, amount,
             original_currency_code, quarantine_reason, quarantined_at, status
           ) VALUES (
-            'q_bad_wallet', 'leg_1', 'non_existent_wallet', 'valid_jc_1', 'food', 'EXPENSE', 10000,
+            'q_bad_wallet', 'leg_1', 'non_existent_wallet', 'journal_default', 'food', 'EXPENSE', 10000,
             'IDR', 'Missing wallet', ?, 'QUARANTINED'
           );
         ''', [nowEpoch]),
@@ -328,7 +331,7 @@ void main() {
           timestamp, sync_status, is_note, is_system_adjustment, is_reversal,
           is_reversed, is_deleted, created_at, updated_at
         ) VALUES (
-          'tx_for_restrict', 'valid_w_1', 'valid_jc_1', 'food',
+          'tx_for_restrict', 'valid_w_1', 'journal_default', 'food',
           'EXPENSE', 10000, 10000, 'IDR', 'IDR', 100000000,
           ?, 'PENDING', 0, 0, 0, 0, 0, ?, ?
         );
@@ -352,8 +355,8 @@ void main() {
       ''', [nowEpoch, nowEpoch]);
 
       await db.customStatement('''
-        INSERT INTO wallets (id, name, type, currency_code, initial_balance, created_at, updated_at)
-        VALUES ('w_pos_1', 'Dompet Positif', 'BANK', 'IDR', 1000000, ?, ?);
+        INSERT INTO wallets (id, name, type, currency_code, initial_balance, journal_id, created_at, updated_at)
+        VALUES ('w_pos_1', 'Dompet Positif', 'BANK', 'IDR', 1000000, 'journal_default', ?, ?);
       ''', [nowEpoch, nowEpoch]);
 
       // 10b. Simpan transaksi sah
@@ -364,7 +367,7 @@ void main() {
           timestamp, sync_status, is_note, is_system_adjustment, is_reversal,
           is_reversed, is_deleted, created_at, updated_at
         ) VALUES (
-          'tx_pos_1', 'w_pos_1', 'jc_pos_1', 'food',
+          'tx_pos_1', 'w_pos_1', 'journal_default', 'food',
           'EXPENSE', 25000, 25000, 'IDR', 'IDR', 100000000,
           ?, 'PENDING', 0, 0, 0, 0, 0, ?, ?
         );
@@ -372,7 +375,7 @@ void main() {
 
       final tx = await (db.select(db.transactionEntries)..where((t) => t.id.equals('tx_pos_1'))).getSingle();
       expect(tx.walletId, equals('w_pos_1'));
-      expect(tx.journalId, equals('jc_pos_1'));
+      expect(tx.journalId, equals('journal_default'));
       expect(tx.categoryId, equals('food'));
 
       // 10c. Nullable Foreign Key: Simpan catatan reflektif (NOTE) dengan wallet_id = NULL dan category_id = NULL
@@ -383,7 +386,7 @@ void main() {
           timestamp, sync_status, is_note, is_system_adjustment, is_reversal,
           is_reversed, is_deleted, created_at, updated_at
         ) VALUES (
-          'tx_note_pos_1', NULL, 'jc_pos_1', NULL,
+          'tx_note_pos_1', NULL, 'journal_default', NULL,
           'NOTE', 0, 0, 'IDR', 'IDR', 100000000,
           ?, 'PENDING', 1, 0, 0, 0, 0, ?, ?
         );
@@ -392,7 +395,7 @@ void main() {
       final noteTx = await (db.select(db.transactionEntries)..where((t) => t.id.equals('tx_note_pos_1'))).getSingle();
       expect(noteTx.walletId, isNull);
       expect(noteTx.categoryId, isNull);
-      expect(noteTx.journalId, equals('jc_pos_1'));
+      expect(noteTx.journalId, equals('journal_default'));
 
       // 10d. Simpan Audit Event yang sah mengacu ke tx_pos_1
       await db.customStatement('''

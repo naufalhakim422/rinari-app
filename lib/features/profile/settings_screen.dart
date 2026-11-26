@@ -9,6 +9,7 @@ import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
 import '../../core/widgets/rinari_avatar.dart';
+import '../../l10n/app_localizations.dart';
 import 'reminder_setting_sheet.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -31,11 +32,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showThemePicker() {
+    final l10n = AppLocalizations.of(context);
     final current = widget.state.themeMode;
     final options = [
-      (ThemeMode.system, 'Mengikuti Sistem', 'Tema otomatis menyesuaikan pengaturan perangkat'),
-      (ThemeMode.light, 'Terang (Light Mode)', 'Latar bersih #FAF9F6 dengan tinta gelap'),
-      (ThemeMode.dark, 'Gelap (OLED Dark Mode)', 'Latar hitam pekat #0D0D0F ramah baterai OLED'),
+      (ThemeMode.system, l10n?.themeSystem ?? 'Mengikuti Sistem', l10n?.themeSystemDesc ?? 'Tema otomatis menyesuaikan pengaturan perangkat'),
+      (ThemeMode.light, l10n?.themeLight ?? 'Terang (Light Mode)', l10n?.themeLightDesc ?? 'Latar bersih #FAF9F6 dengan tinta gelap'),
+      (ThemeMode.dark, l10n?.themeDark ?? 'Gelap (OLED Dark Mode)', l10n?.themeDarkDesc ?? 'Latar hitam pekat #0D0D0F ramah baterai OLED'),
     ];
 
     showModalBottomSheet(
@@ -48,7 +50,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Mode Tampilan', style: RinariTypography.titleLargeOf(context)),
+            Text(l10n?.displayMode ?? 'Mode Tampilan', style: RinariTypography.titleLargeOf(context)),
             const SizedBox(height: 12),
             ...options.map((opt) {
               final isSelected = opt.$1 == current;
@@ -71,11 +73,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showDateFormatPicker() {
+    final l10n = AppLocalizations.of(context);
     final current = widget.state.dateFormat;
+    final isEn = l10n?.localeName == 'en';
     final options = [
-      ('dd/MM/yyyy', 'Contoh: 19/11/2026 (Standar Indonesia)'),
-      ('MM/dd/yyyy', 'Contoh: 11/19/2026 (Standar US)'),
-      ('dd MMM yyyy', 'Contoh: 19 Nov 2026 (Format Ringkas)'),
+      ('dd/MM/yyyy', isEn ? 'Example: 19/11/2026 (Day/Month/Year)' : 'Contoh: 19/11/2026 (Standar Indonesia)'),
+      ('MM/dd/yyyy', isEn ? 'Example: 11/19/2026 (US Standard)' : 'Contoh: 11/19/2026 (Standar US)'),
+      ('dd MMM yyyy', isEn ? 'Example: 19 Nov 2026 (Short Date)' : 'Contoh: 19 Nov 2026 (Format Ringkas)'),
     ];
 
     showModalBottomSheet(
@@ -88,7 +92,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Pilih Format Tanggal', style: RinariTypography.titleLargeOf(context)),
+            Text(l10n?.selectDateFormat ?? 'Pilih Format Tanggal', style: RinariTypography.titleLargeOf(context)),
             const SizedBox(height: 12),
             ...options.map((opt) {
               final isSelected = opt.$1 == current;
@@ -111,24 +115,105 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showCurrencyPicker() {
+    final l10n = AppLocalizations.of(context);
     final current = widget.state.currency;
-    final options = ['IDR (Rp)', 'MYR (RM)', 'SGD (S\$)', 'JPY (¥)', 'SAR (SAR)', 'USD (\$)', 'EUR (€)'];
+    final options = [
+      ('IDR (Rp)', 'Indonesia', 'Rupiah Indonesia'),
+      ('MYR (RM)', 'Malaysia', 'Ringgit Malaysia'),
+      ('SGD (S\$)', 'Singapore', 'Singapore Dollar'),
+      ('JPY (¥)', 'Japan', 'Japanese Yen'),
+      ('SAR (SAR)', 'Saudi Arabia', 'Saudi Riyal'),
+      ('USD (\$)', 'Global / USA', 'US Dollar'),
+      ('EUR (€)', 'Eurozone', 'Euro'),
+    ];
 
-    _showSimplePicker('Mata Uang Utama', options, current, (val) {
-      widget.state.setCurrency(val);
-    });
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: RinariColors.surfaceOf(context),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.currency_exchange, color: RinariColors.emerald, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    l10n?.defaultWalletCurrency ?? 'Mata Uang Bawaan Dompet Baru',
+                    style: RinariTypography.titleLargeOf(context).copyWith(fontSize: 18),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: RinariColors.surfaceVariantOf(context),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: RinariColors.borderOf(context)),
+              ),
+              child: Text(
+                l10n?.defaultWalletCurrencyDesc ??
+                    'Menentukan mata uang awal secara otomatis saat Anda membuat dompet baru. Mengubah preferensi ini TIDAK akan mengubah mata uang, nominal, atau saldo dompet dan riwayat transaksi yang sudah ada.',
+                style: RinariTypography.captionOf(context).copyWith(
+                  height: 1.4,
+                  color: RinariColors.textSecondaryOf(context),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            ...options.map((opt) {
+              final isSelected = opt.$1 == current || opt.$1.startsWith(widget.state.currencyCode);
+              return ListTile(
+                title: Row(
+                  children: [
+                    Text(opt.$1, style: RinariTypography.bodyLargeOf(context).copyWith(fontWeight: FontWeight.w600)),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: RinariColors.surfaceVariantOf(context),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        opt.$2,
+                        style: RinariTypography.captionOf(context).copyWith(fontSize: 10),
+                      ),
+                    ),
+                  ],
+                ),
+                subtitle: Text(opt.$3, style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12)),
+                trailing: isSelected ? const Icon(Icons.check, color: RinariColors.emerald) : null,
+                onTap: () {
+                  widget.state.setCurrency(opt.$1);
+                  Navigator.pop(ctx);
+                },
+              );
+            }),
+          ],
+        ),
+      ),
+    );
   }
 
   void _showLanguagePicker() {
+    final l10n = AppLocalizations.of(context);
     final current = widget.state.language;
     final options = ['Bahasa Indonesia', 'English'];
 
-    _showSimplePicker('Bahasa Aplikasi', options, current, (val) {
+    _showSimplePicker(l10n?.appLanguage ?? 'Bahasa Aplikasi', options, current, (val) {
       widget.state.setLanguage(val);
     });
   }
 
   void _showEditProfileDialog() {
+    final l10n = AppLocalizations.of(context);
     final nameCtrl = TextEditingController(text: widget.state.userName);
     String selectedAvatar = widget.state.userAvatar;
     String? selectedPhotoPath = widget.state.userPhotoPath;
@@ -139,13 +224,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         builder: (ctx, setDialogState) => AlertDialog(
           backgroundColor: RinariColors.surfaceOf(context),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Ubah Profil Pengguna', style: RinariTypography.titleMedium),
+          title: Text(l10n?.editUserProfile ?? 'Ubah Profil Pengguna', style: RinariTypography.titleMedium),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                // 1. Current Avatar / Photo Preview
                 Center(
                   child: RinariAvatar(
                     radius: 38,
@@ -154,7 +238,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                // 2. Action buttons for Personal Photo
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -179,8 +262,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         } catch (e) {
                           if (mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Gagal memilih foto: format tidak didukung atau dibatalkan.'),
+                              SnackBar(
+                                content: Text(l10n?.failedPickPhoto ?? 'Gagal memilih foto: format tidak didukung atau dibatalkan.'),
                                 backgroundColor: RinariColors.expense,
                               ),
                             );
@@ -188,7 +271,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         }
                       },
                       icon: const Icon(Icons.photo_library_outlined, size: 16),
-                      label: Text(selectedPhotoPath != null ? 'Ganti Foto' : 'Pilih Foto Galeri'),
+                      label: Text(selectedPhotoPath != null ? (l10n?.changePhoto ?? 'Ganti Foto') : (l10n?.chooseGalleryPhoto ?? 'Pilih Foto Galeri')),
                     ),
                     if (selectedPhotoPath != null) ...[
                       const SizedBox(width: 8),
@@ -199,7 +282,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           });
                         },
                         icon: const Icon(Icons.delete_outline, color: RinariColors.expense, size: 20),
-                        tooltip: 'Hapus Foto Pribadi',
+                        tooltip: l10n?.deletePersonalPhoto ?? 'Hapus Foto Pribadi',
                       ),
                     ],
                   ],
@@ -207,15 +290,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 16),
                 TextField(
                   controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Nama Pengguna',
-                    hintText: 'Masukkan nama Anda',
+                  decoration: InputDecoration(
+                    labelText: l10n?.userNameLabel ?? 'Nama Pengguna',
+                    hintText: l10n?.userNameHint ?? 'Masukkan nama Anda',
                   ),
                 ),
                 const SizedBox(height: 16),
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: Text('Pilihan Avatar Ilustratif RINARI', style: RinariTypography.labelSmallOf(context)),
+                  child: Text(l10n?.rinariAvatarOptions ?? 'Pilihan Avatar Ilustratif RINARI', style: RinariTypography.labelSmallOf(context)),
                 ),
                 const SizedBox(height: 10),
                 Wrap(
@@ -249,7 +332,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             Icon(preset.icon, size: 18, color: isSel ? RinariColors.emerald : RinariColors.textSecondaryOf(context)),
                             const SizedBox(width: 6),
                             Text(
-                              preset.label,
+                              preset.getLocalizedLabel(context),
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
@@ -270,7 +353,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
+              child: Text(l10n?.cancel ?? 'Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
             ),
             ElevatedButton(
               onPressed: () {
@@ -281,13 +364,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 );
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Profil berhasil diperbarui'),
+                  SnackBar(
+                    content: Text(l10n?.profileUpdatedSuccess ?? 'Profil berhasil diperbarui'),
                     backgroundColor: RinariColors.brandPrimary,
                   ),
                 );
               },
-              child: const Text('Simpan'),
+              child: Text(l10n?.save ?? 'Simpan'),
             ),
           ],
         ),
@@ -296,8 +379,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showExportDialog() {
-    final count = widget.state.transactions.length;
+    final l10n = AppLocalizations.of(context);
+    final activeTransactions = widget.state.activeJournalTransactions;
+    final count = activeTransactions.length;
     final isEmpty = count == 0;
+    final journalName = widget.state.activeJournal?.name ?? (l10n?.localeName == 'en' ? 'Active' : 'Aktif');
 
     showDialog(
       context: context,
@@ -308,7 +394,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             const Icon(Icons.file_download_outlined, color: RinariColors.emerald, size: 22),
             const SizedBox(width: 8),
-            const Text('Ekspor Data Transaksi', style: RinariTypography.titleMedium),
+            Text(l10n?.exportTransactionsDialogTitle ?? 'Ekspor Data Transaksi', style: RinariTypography.titleMedium),
           ],
         ),
         content: Column(
@@ -317,8 +403,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             Text(
               isEmpty
-                  ? 'Belum ada catatan transaksi untuk diekspor ke file CSV.'
-                  : '$count catatan transaksi siap diekspor dalam format file CSV standar (RFC 4180).',
+                  ? (l10n?.exportEmptyMessage(journalName) ?? 'Belum ada catatan transaksi di jurnal "$journalName" untuk diekspor ke file CSV.')
+                  : (l10n?.exportReadyMessage(count, journalName) ?? '$count catatan transaksi dari jurnal "$journalName" siap diekspor dalam format file CSV standar (RFC 4180).'),
               style: RinariTypography.bodyMediumOf(context),
             ),
             const SizedBox(height: 12),
@@ -329,7 +415,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
-                'Kolom: ID, Tanggal, Waktu, Tipe, Deskripsi, Kategori, Nominal, Dompet, Jurnal, Catatan',
+                l10n?.exportColumnsPreview ?? 'Kolom: ID, Tanggal, Waktu, Tipe, Deskripsi, Kategori, Nominal, Dompet, Jurnal, Catatan, MataUang',
                 style: RinariTypography.labelSmallOf(context).copyWith(fontSize: 11),
               ),
             ),
@@ -338,17 +424,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: Text('Tutup', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
+            child: Text(l10n?.close ?? 'Tutup', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
           ),
           if (!isEmpty) ...[
             OutlinedButton.icon(
               onPressed: () {
-                final csvData = widget.state.exportTransactionsAsCsv();
+                final csvData = widget.state.exportTransactionsAsCsv(locale: l10n?.localeName);
                 Clipboard.setData(ClipboardData(text: csvData));
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text('Berhasil: $count baris CSV telah disalin ke Clipboard!'),
+                    content: Text(l10n?.csvCopiedSuccess(count, journalName) ?? 'Berhasil: $count baris CSV jurnal "$journalName" telah disalin ke Clipboard!'),
                     backgroundColor: Theme.of(context).brightness == Brightness.dark
                         ? RinariColors.emerald
                         : RinariColors.brandPrimary,
@@ -357,15 +443,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 );
               },
               icon: const Icon(Icons.copy, size: 16),
-              label: const Text('Salin'),
+              label: Text(l10n?.copyCsv ?? 'Salin'),
             ),
             ElevatedButton.icon(
               onPressed: () async {
                 Navigator.pop(ctx);
                 try {
-                  final dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
-                  final fileName = 'rinari_transactions_$dateStr.csv';
-                  final csvData = widget.state.exportTransactionsAsCsv();
+                  final dateStr = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+                  final safeName = journalName.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_');
+                  final fileName = 'rinari_${safeName}_$dateStr.csv';
+                  final csvData = widget.state.exportTransactionsAsCsv(locale: l10n?.localeName);
 
                   final tempDir = await getTemporaryDirectory();
                   final file = File('${tempDir.path}/$fileName');
@@ -373,14 +460,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                   await Share.shareXFiles(
                     [XFile(file.path, mimeType: 'text/csv', name: fileName)],
-                    subject: 'Ekspor Data Transaksi RINARI',
-                    text: 'Berikut berkas CSV ekspor catatan transaksi RINARI Anda ($fileName).',
+                    subject: 'RINARI CSV Export - $journalName',
+                    text: 'RINARI CSV Export ($fileName)',
                   );
 
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text('File $fileName siap disimpan atau dibagikan.'),
+                        content: Text(l10n?.csvFileReady(fileName) ?? 'File $fileName siap disimpan atau dibagikan.'),
                         backgroundColor: RinariColors.emerald,
                         duration: const Duration(seconds: 3),
                       ),
@@ -390,7 +477,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text('Gagal mengekspor file CSV: ${e.toString()}'),
+                        content: Text(l10n?.csvExportFailed(e.toString()) ?? 'Gagal mengekspor file CSV: ${e.toString()}'),
                         backgroundColor: RinariColors.expense,
                         duration: const Duration(seconds: 3),
                       ),
@@ -399,7 +486,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 }
               },
               icon: const Icon(Icons.share_outlined, size: 16),
-              label: const Text('Simpan / Bagikan CSV'),
+              label: Text(l10n?.saveOrShareCsv ?? 'Simpan / Bagikan CSV'),
             ),
           ],
         ],
@@ -408,6 +495,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showLocalStorageInfo() {
+    final l10n = AppLocalizations.of(context);
     showModalBottomSheet(
       context: context,
       backgroundColor: RinariColors.surfaceOf(context),
@@ -422,15 +510,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 const Icon(Icons.security, color: RinariColors.emerald, size: 24),
                 const SizedBox(width: 10),
-                Text('Penyimpanan Offline & Privasi', style: RinariTypography.titleLargeOf(context)),
+                Text(l10n?.offlineStorageAndPrivacy ?? 'Penyimpanan Offline & Privasi', style: RinariTypography.titleLargeOf(context)),
               ],
             ),
             const SizedBox(height: 12),
             Text(
-              'RINARI dibangun dengan arsitektur Offline-First murni:\n\n'
-              '• Seluruh data dompet, transaksi, dan refleksi jurnal hanya disimpan di memori internal perangkat Anda.\n'
-              '• Tidak ada transmisi data ke server analitik atau pihak ketiga.\n'
-              '• Anda memegang kendali penuh untuk mengekspor atau menghapus seluruh catatan kapan saja.',
+              l10n?.offlineStorageExplanation ??
+                  'RINARI dibangun dengan arsitektur Offline-First murni:\n\n'
+                  '• Seluruh data dompet, transaksi, dan refleksi jurnal hanya disimpan di memori internal perangkat Anda.\n'
+                  '• Tidak ada transmisi data ke server analitik atau pihak ketiga.\n'
+                  '• Anda memegang kendali penuh untuk mengekspor atau menghapus seluruh catatan kapan saja.',
               style: RinariTypography.bodyMediumOf(context),
             ),
             const SizedBox(height: 20),
@@ -438,7 +527,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               width: double.infinity,
               child: ElevatedButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('Saya Mengerti'),
+                child: Text(l10n?.iUnderstand ?? 'Saya Mengerti'),
               ),
             ),
           ],
@@ -448,35 +537,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _confirmDeleteAllData() {
+    final l10n = AppLocalizations.of(context);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: RinariColors.surfaceOf(context),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Hapus Seluruh Data?', style: RinariTypography.titleMedium),
+        title: Text(l10n?.resetAllDataConfirmTitle ?? 'Hapus Seluruh Data?', style: RinariTypography.titleMedium),
         content: Text(
-          'Peringatan: Seluruh data catatan, riwayat transaksi, dompet, dan profil akan dibersihkan permanen dan dikembalikan ke kondisi awal aplikasi.\n\nTindakan ini tidak dapat dibatalkan.',
+          l10n?.resetAllDataConfirmMessage ??
+              'Peringatan: Seluruh data catatan, riwayat transaksi, dompet, dan profil akan dibersihkan permanen dan dikembalikan ke kondisi awal aplikasi.\n\nTindakan ini tidak dapat dibatalkan.',
           style: RinariTypography.bodyMediumOf(context),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
+            child: Text(l10n?.cancel ?? 'Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
           ),
           ElevatedButton(
             onPressed: () {
               Navigator.pop(ctx);
               widget.state.resetAllData();
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Seluruh data lokal telah dibersihkan dan dipulihkan ke awal.'),
+                SnackBar(
+                  content: Text(l10n?.resetAllDataSuccess ?? 'Seluruh data lokal telah dibersihkan dan dipulihkan ke awal.'),
                   backgroundColor: RinariColors.expense,
-                  duration: Duration(seconds: 3),
+                  duration: const Duration(seconds: 3),
                 ),
               );
             },
             style: ElevatedButton.styleFrom(backgroundColor: RinariColors.expense),
-            child: const Text('Hapus Permanen'),
+            child: Text(l10n?.deletePermanently ?? 'Hapus Permanen'),
           ),
         ],
       ),
@@ -484,6 +575,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showHelpCenter() {
+    final l10n = AppLocalizations.of(context);
     showModalBottomSheet(
       context: context,
       backgroundColor: RinariColors.surfaceOf(context),
@@ -498,14 +590,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
           controller: scrollController,
           padding: const EdgeInsets.all(20),
           children: [
-            Text('Pusat Bantuan RINARI', style: RinariTypography.titleLargeOf(context)),
+            Text(l10n?.helpCenterTitle ?? 'Pusat Bantuan RINARI', style: RinariTypography.titleLargeOf(context)),
             const SizedBox(height: 14),
-            _buildFaqItem('Bagaimana cara kerja Quick Capture?',
-                'Cukup ketik pengeluaran atau pemasukan dengan bahasa santai, seperti "Beli kopi 18k" atau "Makan siang 25rb sama parkir 2rb". Sistem akan otomatis mengekstrak nominal, kategori, dan deskripsi.'),
-            _buildFaqItem('Apa bedanya transaksi dengan catatan jurnal?',
-                'Catatan jurnal adalah renungan emosional tentang uang ("Hari ini harus lebih hemat") tanpa nominal, sedangkan transaksi mencatat nominal riil yang memengaruhi saldo dompet.'),
-            _buildFaqItem('Apakah data saya aman?',
-                'Sangat aman. Data tersimpan 100% di penyimpanan internal perangkat Anda tanpa pelacakan atau server backend.'),
+            _buildFaqItem(
+              l10n?.faqQ1 ?? 'Bagaimana cara kerja Quick Capture?',
+              l10n?.faqA1 ?? 'Cukup ketik pengeluaran atau pemasukan dengan bahasa santai, seperti "Beli kopi 18k" atau "Makan siang 25rb sama parkir 2rb". Sistem akan otomatis mengekstrak nominal, kategori, dan deskripsi.',
+            ),
+            _buildFaqItem(
+              l10n?.faqQ2 ?? 'Apa bedanya transaksi dengan catatan jurnal?',
+              l10n?.faqA2 ?? 'Catatan jurnal adalah renungan emosional tentang uang ("Hari ini harus lebih hemat") tanpa nominal, sedangkan transaksi mencatat nominal riil yang memengaruhi saldo dompet.',
+            ),
+            _buildFaqItem(
+              l10n?.faqQ3 ?? 'Apakah data saya aman?',
+              l10n?.faqA3 ?? 'Sangat aman. Data tersimpan 100% di penyimpanan internal perangkat Anda tanpa pelacakan atau server backend.',
+            ),
           ],
         ),
       ),
@@ -527,26 +625,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showFeedbackDialog() {
+    final l10n = AppLocalizations.of(context);
     final feedbackCtrl = TextEditingController();
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: RinariColors.surfaceOf(context),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Kirim Masukan', style: RinariTypography.titleMedium),
+        title: Text(l10n?.sendFeedbackDialogTitle ?? 'Kirim Masukan', style: RinariTypography.titleMedium),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Kami senang mendengar masukan Anda untuk menyempurnakan RINARI.',
+              l10n?.sendFeedbackPrompt ?? 'Kami senang mendengar masukan Anda untuk menyempurnakan RINARI.',
               style: RinariTypography.bodyMediumOf(context),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: feedbackCtrl,
               maxLines: 3,
-              decoration: const InputDecoration(
-                hintText: 'Tulis ide, kritik, atau saran Anda...',
+              decoration: InputDecoration(
+                hintText: l10n?.sendFeedbackHint ?? 'Tulis ide, kritik, atau saran Anda...',
               ),
             ),
           ],
@@ -554,19 +653,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
+            child: Text(l10n?.cancel ?? 'Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
           ),
           ElevatedButton(
             onPressed: () {
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Terima kasih! Masukan Anda sangat berharga bagi kami.'),
+                SnackBar(
+                  content: Text(l10n?.sendFeedbackSuccess ?? 'Terima kasih! Masukan Anda sangat berharga bagi kami.'),
                   backgroundColor: RinariColors.brandPrimary,
                 ),
               );
             },
-            child: const Text('Kirim'),
+            child: Text(l10n?.sendFeedbackButton ?? 'Kirim'),
           ),
         ],
       ),
@@ -574,6 +673,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showPrivacyPolicy() {
+    final l10n = AppLocalizations.of(context);
     showModalBottomSheet(
       context: context,
       backgroundColor: RinariColors.surfaceOf(context),
@@ -584,13 +684,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Kebijakan Privasi RINARI', style: RinariTypography.titleLargeOf(context)),
+            Text(l10n?.privacyPolicyTitle ?? 'Kebijakan Privasi RINARI', style: RinariTypography.titleLargeOf(context)),
             const SizedBox(height: 12),
             Text(
-              'Prinsip Privasi Kami Sederhana:\n\n'
-              '1. Data Keuangan adalah Hak Pribadi: Tidak ada data transaksi yang dijual, disewakan, atau dianalisis untuk profil iklan.\n'
-              '2. Nol Pelacakan Pihak Ketiga: RINARI tidak memasang SDK analitik invasif.\n'
-              '3. Hak Ekspor & Hapus Penuh: Anda memiliki kontrol mutlak untuk mengekspor data ke CSV atau menghapusnya kapan pun.',
+              l10n?.privacyPolicyContent ??
+                  'Prinsip Privasi Kami Sederhana:\n\n'
+                  '1. Data Keuangan adalah Hak Pribadi: Tidak ada data transaksi yang dijual, disewakan, atau dianalisis untuk profil iklan.\n'
+                  '2. Nol Pelacakan Pihak Ketiga: RINARI tidak memasang SDK analitik invasif.\n'
+                  '3. Hak Ekspor & Hapus Penuh: Anda memiliki kontrol mutlak untuk mengekspor data ke CSV atau menghapusnya kapan pun.',
               style: RinariTypography.bodyMediumOf(context),
             ),
             const SizedBox(height: 20),
@@ -598,7 +699,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               width: double.infinity,
               child: ElevatedButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('Tutup'),
+                child: Text(l10n?.close ?? 'Tutup'),
               ),
             ),
           ],
@@ -608,6 +709,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showAboutApp() {
+    final l10n = AppLocalizations.of(context);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -617,21 +719,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             const Icon(Icons.info_outline, color: RinariColors.emerald, size: 24),
             const SizedBox(width: 8),
-            const Text('Tentang RINARI', style: RinariTypography.titleMedium),
+            Text(l10n?.aboutRinari ?? 'Tentang RINARI', style: RinariTypography.titleMedium),
           ],
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('RINARI — Your Everyday Money Journal',
+            Text(l10n?.appMotto ?? 'RINARI — Your Everyday Money Journal',
                 style: RinariTypography.bodyLargeOf(context).copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 4),
-            Text('Versi 1.0.0+1 (Offline-First Edition)',
+            Text(l10n?.aboutRinariSubtitle ?? 'Versi 1.0.0+1 (Offline-First Edition)',
                 style: RinariTypography.labelSmallOf(context).copyWith(color: RinariColors.emerald)),
             const SizedBox(height: 12),
             Text(
-              'Aplikasi jurnal keuangan harian berbasis refleksi dan bahasa alami. Dirancang untuk membangun kesadaran finansial yang tenang dan bermakna.',
+              l10n?.aboutRinariDescription ??
+                  'Aplikasi jurnal keuangan harian berbasis refleksi dan bahasa alami. Dirancang untuk membangun kesadaran finansial yang tenang dan bermakna.',
               style: RinariTypography.bodyMediumOf(context),
             ),
           ],
@@ -639,7 +742,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         actions: [
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Tutup'),
+            child: Text(l10n?.close ?? 'Tutup'),
           ),
         ],
       ),
@@ -675,55 +778,76 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  String _getThemeLabel(ThemeMode mode) {
+  String _getThemeLabel(ThemeMode mode, AppLocalizations? l10n) {
     switch (mode) {
       case ThemeMode.light:
-        return 'Terang (Light Mode)';
+        return l10n?.themeLight ?? 'Terang (Light Mode)';
       case ThemeMode.dark:
-        return 'Gelap (OLED Dark Mode)';
+        return l10n?.themeDark ?? 'Gelap (OLED Dark Mode)';
       case ThemeMode.system:
-        return 'Mengikuti Sistem';
+        return l10n?.themeSystem ?? 'Mengikuti Sistem';
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return ListenableBuilder(
       listenable: widget.state,
       builder: (context, _) {
-        final reminderSubtitle = widget.state.isReminderEnabled
-            ? 'Aktif • Setiap hari pukul ${widget.state.reminderTime.hour.toString().padLeft(2, '0')}:${widget.state.reminderTime.minute.toString().padLeft(2, '0')}'
-            : 'Nonaktif';
+        final activeReminders =
+            widget.state.reminders.where((r) => r.isEnabled).toList();
+        final String reminderSubtitle;
+        if (activeReminders.isEmpty) {
+          reminderSubtitle = l10n?.reminderSubtitleInactive ?? 'Nonaktif';
+        } else if (activeReminders.length == 1) {
+          final t = activeReminders.first.time;
+          final timeStr =
+              '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+          reminderSubtitle = l10n?.reminderSubtitleActive(timeStr) ??
+              'Aktif • Setiap hari pukul $timeStr';
+        } else {
+          reminderSubtitle = l10n?.reminderSubtitleMultiple(
+                  activeReminders.length.toString()) ??
+              '${activeReminders.length} pengingat aktif';
+        }
+
+        final profileSubtitle = widget.state.hasCustomPhoto
+            ? (l10n?.customPhotoSubtitle(widget.state.userName) ?? '${widget.state.userName} (Foto Pribadi)')
+            : (l10n?.presetAvatarSubtitle(
+                    widget.state.userName,
+                    RinariAvatarPreset.getLocalizedLabelById(context, widget.state.userAvatar)) ??
+                '${widget.state.userName} (${RinariAvatarPreset.getById(widget.state.userAvatar).label})');
 
         return Scaffold(
           appBar: AppBar(
-            title: const Text('Pengaturan'),
+            title: Text(l10n?.settingsTitle ?? 'Pengaturan'),
           ),
           body: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             children: [
               // 1. PERSONALISASI
-              _buildSectionHeader('PERSONALISASI'),
+              _buildSectionHeader(l10n?.personalizationSection ?? 'PERSONALISASI'),
               _buildSettingTile(
-                title: 'Mode Tampilan',
-                subtitle: _getThemeLabel(widget.state.themeMode),
+                title: l10n?.displayMode ?? 'Mode Tampilan',
+                subtitle: _getThemeLabel(widget.state.themeMode, l10n),
                 icon: Icons.palette_outlined,
                 onTap: _showThemePicker,
               ),
               _buildSettingTile(
-                title: 'Format Tanggal',
+                title: l10n?.dateFormat ?? 'Format Tanggal',
                 subtitle: widget.state.dateFormat,
                 icon: Icons.calendar_today_outlined,
                 onTap: _showDateFormatPicker,
               ),
               _buildSettingTile(
-                title: 'Mata Uang Utama',
-                subtitle: widget.state.currency,
+                title: l10n?.defaultWalletCurrency ?? 'Mata Uang Bawaan Dompet Baru',
+                subtitle: l10n?.defaultWalletCurrencySubtitle(widget.state.currency) ?? '${widget.state.currency} • Hanya untuk dompet baru',
                 icon: Icons.currency_exchange,
                 onTap: _showCurrencyPicker,
               ),
               _buildSettingTile(
-                title: 'Bahasa Aplikasi',
+                title: l10n?.appLanguage ?? 'Bahasa Aplikasi',
                 subtitle: widget.state.language,
                 icon: Icons.language,
                 onTap: _showLanguagePicker,
@@ -731,9 +855,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 20),
 
               // 2. PENGINGAT & RUTINITAS
-              _buildSectionHeader('PENGINGAT & RUTINITAS'),
+              _buildSectionHeader(l10n?.reminderSection ?? 'PENGINGAT & RUTINITAS'),
               _buildSettingTile(
-                title: 'Pengingat Jurnal Harian',
+                title: l10n?.dailyJournalReminder ?? 'Pengingat Jurnal Harian',
                 subtitle: reminderSubtitle,
                 icon: Icons.notifications_none,
                 onTap: _openReminderSheet,
@@ -741,30 +865,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 20),
 
               // 3. AKUN & KEAMANAN
-              _buildSectionHeader('AKUN & KEAMANAN'),
+              _buildSectionHeader(l10n?.accountAndSecuritySection ?? 'AKUN & KEAMANAN'),
               _buildSettingTile(
-                title: 'Informasi Profil',
-                subtitle: widget.state.hasCustomPhoto
-                    ? '${widget.state.userName} (Foto Pribadi)'
-                    : '${widget.state.userName} (${RinariAvatarPreset.getById(widget.state.userAvatar).label})',
+                title: l10n?.profileInfo ?? 'Informasi Profil',
+                subtitle: profileSubtitle,
                 icon: Icons.person_outline,
                 onTap: _showEditProfileDialog,
               ),
               _buildSettingTile(
-                title: 'Status Personal Mode',
-                subtitle: 'Aktif • 100% Offline di Perangkat',
+                title: l10n?.personalModeStatus ?? 'Status Personal Mode',
+                subtitle: l10n?.personalModeStatusSubtitle ?? 'Aktif • 100% Offline di Perangkat',
                 icon: Icons.shield_outlined,
                 onTap: _showLocalStorageInfo,
               ),
               _buildSettingTile(
-                title: 'Akun Cloud & Kata Sandi',
-                subtitle: 'Segera Hadir di Rilis Mendatang (Opsional)',
+                title: l10n?.cloudAccountTitle ?? 'Akun Cloud & Kata Sandi',
+                subtitle: l10n?.cloudAccountSubtitle ?? 'Segera Hadir di Rilis Mendatang (Opsional)',
                 icon: Icons.cloud_queue_outlined,
                 onTap: () {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Fitur akun cloud opsional akan hadir di versi mendatang tanpa mengubah model offline saat ini.'),
-                      duration: Duration(seconds: 3),
+                    SnackBar(
+                      content: Text(l10n?.cloudAccountNotice ?? 'Fitur akun cloud opsional akan hadir di versi mendatang tanpa mengubah model offline saat ini.'),
+                      duration: const Duration(seconds: 3),
                     ),
                   );
                 },
@@ -772,22 +894,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 20),
 
               // 4. DATA & PRIVASI
-              _buildSectionHeader('DATA & PRIVASI'),
+              _buildSectionHeader(l10n?.dataAndPrivacySection ?? 'DATA & PRIVASI'),
               _buildSettingTile(
-                title: 'Ekspor Data Jurnal (CSV)',
-                subtitle: 'Salin seluruh riwayat pembukuan format CSV',
+                title: l10n?.exportJournalCsvTitle ?? 'Ekspor Data Jurnal (CSV)',
+                subtitle: l10n?.exportJournalCsvSubtitle ?? 'Salin seluruh riwayat pembukuan format CSV',
                 icon: Icons.file_download_outlined,
                 onTap: _showExportDialog,
               ),
               _buildSettingTile(
-                title: 'Informasi Penyimpanan Lokal',
-                subtitle: 'Tersimpan lokal di memori internal perangkat',
+                title: l10n?.localStorageInfoTitle ?? 'Informasi Penyimpanan Lokal',
+                subtitle: l10n?.localStorageInfoSubtitle ?? 'Tersimpan lokal di memori internal perangkat',
                 icon: Icons.storage_outlined,
                 onTap: _showLocalStorageInfo,
               ),
               _buildSettingTile(
-                title: 'Hapus Seluruh Data',
-                subtitle: 'Bersihkan seluruh riwayat transaksi & reset akun',
+                title: l10n?.deleteAllDataTitle ?? 'Hapus Seluruh Data',
+                subtitle: l10n?.deleteAllDataSubtitle ?? 'Bersihkan seluruh riwayat transaksi & reset akun',
                 icon: Icons.delete_forever_outlined,
                 textColor: RinariColors.expense,
                 onTap: _confirmDeleteAllData,
@@ -795,28 +917,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: 20),
 
               // 5. BANTUAN & INFORMASI
-              _buildSectionHeader('BANTUAN & INFORMASI'),
+              _buildSectionHeader(l10n?.helpAndInfoSection ?? 'BANTUAN & INFORMASI'),
               _buildSettingTile(
-                title: 'Pusat Bantuan & FAQ',
-                subtitle: 'Panduan penggunaan fitur dan journaling',
+                title: l10n?.helpCenter ?? 'Pusat Bantuan & FAQ',
+                subtitle: l10n?.helpCenterSubtitle ?? 'Panduan penggunaan fitur dan journaling',
                 icon: Icons.help_outline,
                 onTap: _showHelpCenter,
               ),
               _buildSettingTile(
-                title: 'Kirim Masukan',
-                subtitle: 'Beri saran dan ide untuk pengembangan RINARI',
+                title: l10n?.sendFeedback ?? 'Kirim Masukan',
+                subtitle: l10n?.sendFeedbackSubtitle ?? 'Beri saran dan ide untuk pengembangan RINARI',
                 icon: Icons.feedback_outlined,
                 onTap: _showFeedbackDialog,
               ),
               _buildSettingTile(
-                title: 'Kebijakan Privasi',
-                subtitle: 'Komitmen perlindungan data dan privasi mutlak',
+                title: l10n?.privacyPolicy ?? 'Kebijakan Privasi',
+                subtitle: l10n?.privacyPolicySubtitle ?? 'Komitmen perlindungan data dan privasi mutlak',
                 icon: Icons.lock_outline,
                 onTap: _showPrivacyPolicy,
               ),
               _buildSettingTile(
-                title: 'Tentang RINARI',
-                subtitle: 'Versi 1.0.0+1 (Offline-First Edition)',
+                title: l10n?.aboutRinari ?? 'Tentang RINARI',
+                subtitle: l10n?.aboutRinariSubtitle ?? 'Versi 1.0.0+1 (Offline-First Edition)',
                 icon: Icons.info_outline,
                 onTap: _showAboutApp,
               ),

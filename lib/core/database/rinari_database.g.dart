@@ -51,6 +51,20 @@ class $JournalContextEntriesTable extends JournalContextEntries
       type: DriftSqlType.int,
       requiredDuringInsert: false,
       defaultValue: const Constant(0));
+  static const VerificationMeta _isArchivedMeta =
+      const VerificationMeta('isArchived');
+  @override
+  late final GeneratedColumn<int> isArchived = GeneratedColumn<int>(
+      'is_archived', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _archivedAtMeta =
+      const VerificationMeta('archivedAt');
+  @override
+  late final GeneratedColumn<int> archivedAt = GeneratedColumn<int>(
+      'archived_at', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
   static const VerificationMeta _createdAtMeta =
       const VerificationMeta('createdAt');
   @override
@@ -71,6 +85,8 @@ class $JournalContextEntriesTable extends JournalContextEntries
         iconCode,
         colorValue,
         isDefault,
+        isArchived,
+        archivedAt,
         createdAt,
         updatedAt
       ];
@@ -116,6 +132,18 @@ class $JournalContextEntriesTable extends JournalContextEntries
       context.handle(_isDefaultMeta,
           isDefault.isAcceptableOrUnknown(data['is_default']!, _isDefaultMeta));
     }
+    if (data.containsKey('is_archived')) {
+      context.handle(
+          _isArchivedMeta,
+          isArchived.isAcceptableOrUnknown(
+              data['is_archived']!, _isArchivedMeta));
+    }
+    if (data.containsKey('archived_at')) {
+      context.handle(
+          _archivedAtMeta,
+          archivedAt.isAcceptableOrUnknown(
+              data['archived_at']!, _archivedAtMeta));
+    }
     if (data.containsKey('created_at')) {
       context.handle(_createdAtMeta,
           createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
@@ -149,6 +177,10 @@ class $JournalContextEntriesTable extends JournalContextEntries
           .read(DriftSqlType.int, data['${effectivePrefix}color_value'])!,
       isDefault: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}is_default'])!,
+      isArchived: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}is_archived'])!,
+      archivedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}archived_at']),
       createdAt: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}created_at'])!,
       updatedAt: attachedDatabase.typeMapping
@@ -170,6 +202,8 @@ class JournalContextEntry extends DataClass
   final String iconCode;
   final int colorValue;
   final int isDefault;
+  final int isArchived;
+  final int? archivedAt;
   final int createdAt;
   final int updatedAt;
   const JournalContextEntry(
@@ -179,6 +213,8 @@ class JournalContextEntry extends DataClass
       required this.iconCode,
       required this.colorValue,
       required this.isDefault,
+      required this.isArchived,
+      this.archivedAt,
       required this.createdAt,
       required this.updatedAt});
   @override
@@ -190,6 +226,10 @@ class JournalContextEntry extends DataClass
     map['icon_code'] = Variable<String>(iconCode);
     map['color_value'] = Variable<int>(colorValue);
     map['is_default'] = Variable<int>(isDefault);
+    map['is_archived'] = Variable<int>(isArchived);
+    if (!nullToAbsent || archivedAt != null) {
+      map['archived_at'] = Variable<int>(archivedAt);
+    }
     map['created_at'] = Variable<int>(createdAt);
     map['updated_at'] = Variable<int>(updatedAt);
     return map;
@@ -203,6 +243,10 @@ class JournalContextEntry extends DataClass
       iconCode: Value(iconCode),
       colorValue: Value(colorValue),
       isDefault: Value(isDefault),
+      isArchived: Value(isArchived),
+      archivedAt: archivedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(archivedAt),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
     );
@@ -218,6 +262,8 @@ class JournalContextEntry extends DataClass
       iconCode: serializer.fromJson<String>(json['iconCode']),
       colorValue: serializer.fromJson<int>(json['colorValue']),
       isDefault: serializer.fromJson<int>(json['isDefault']),
+      isArchived: serializer.fromJson<int>(json['isArchived']),
+      archivedAt: serializer.fromJson<int?>(json['archivedAt']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
       updatedAt: serializer.fromJson<int>(json['updatedAt']),
     );
@@ -232,6 +278,8 @@ class JournalContextEntry extends DataClass
       'iconCode': serializer.toJson<String>(iconCode),
       'colorValue': serializer.toJson<int>(colorValue),
       'isDefault': serializer.toJson<int>(isDefault),
+      'isArchived': serializer.toJson<int>(isArchived),
+      'archivedAt': serializer.toJson<int?>(archivedAt),
       'createdAt': serializer.toJson<int>(createdAt),
       'updatedAt': serializer.toJson<int>(updatedAt),
     };
@@ -244,6 +292,8 @@ class JournalContextEntry extends DataClass
           String? iconCode,
           int? colorValue,
           int? isDefault,
+          int? isArchived,
+          Value<int?> archivedAt = const Value.absent(),
           int? createdAt,
           int? updatedAt}) =>
       JournalContextEntry(
@@ -253,6 +303,8 @@ class JournalContextEntry extends DataClass
         iconCode: iconCode ?? this.iconCode,
         colorValue: colorValue ?? this.colorValue,
         isDefault: isDefault ?? this.isDefault,
+        isArchived: isArchived ?? this.isArchived,
+        archivedAt: archivedAt.present ? archivedAt.value : this.archivedAt,
         createdAt: createdAt ?? this.createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
       );
@@ -266,6 +318,10 @@ class JournalContextEntry extends DataClass
       colorValue:
           data.colorValue.present ? data.colorValue.value : this.colorValue,
       isDefault: data.isDefault.present ? data.isDefault.value : this.isDefault,
+      isArchived:
+          data.isArchived.present ? data.isArchived.value : this.isArchived,
+      archivedAt:
+          data.archivedAt.present ? data.archivedAt.value : this.archivedAt,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
@@ -280,6 +336,8 @@ class JournalContextEntry extends DataClass
           ..write('iconCode: $iconCode, ')
           ..write('colorValue: $colorValue, ')
           ..write('isDefault: $isDefault, ')
+          ..write('isArchived: $isArchived, ')
+          ..write('archivedAt: $archivedAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
@@ -288,7 +346,7 @@ class JournalContextEntry extends DataClass
 
   @override
   int get hashCode => Object.hash(id, name, description, iconCode, colorValue,
-      isDefault, createdAt, updatedAt);
+      isDefault, isArchived, archivedAt, createdAt, updatedAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -299,6 +357,8 @@ class JournalContextEntry extends DataClass
           other.iconCode == this.iconCode &&
           other.colorValue == this.colorValue &&
           other.isDefault == this.isDefault &&
+          other.isArchived == this.isArchived &&
+          other.archivedAt == this.archivedAt &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt);
 }
@@ -311,6 +371,8 @@ class JournalContextEntriesCompanion
   final Value<String> iconCode;
   final Value<int> colorValue;
   final Value<int> isDefault;
+  final Value<int> isArchived;
+  final Value<int?> archivedAt;
   final Value<int> createdAt;
   final Value<int> updatedAt;
   final Value<int> rowid;
@@ -321,6 +383,8 @@ class JournalContextEntriesCompanion
     this.iconCode = const Value.absent(),
     this.colorValue = const Value.absent(),
     this.isDefault = const Value.absent(),
+    this.isArchived = const Value.absent(),
+    this.archivedAt = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -332,6 +396,8 @@ class JournalContextEntriesCompanion
     this.iconCode = const Value.absent(),
     this.colorValue = const Value.absent(),
     this.isDefault = const Value.absent(),
+    this.isArchived = const Value.absent(),
+    this.archivedAt = const Value.absent(),
     required int createdAt,
     required int updatedAt,
     this.rowid = const Value.absent(),
@@ -346,6 +412,8 @@ class JournalContextEntriesCompanion
     Expression<String>? iconCode,
     Expression<int>? colorValue,
     Expression<int>? isDefault,
+    Expression<int>? isArchived,
+    Expression<int>? archivedAt,
     Expression<int>? createdAt,
     Expression<int>? updatedAt,
     Expression<int>? rowid,
@@ -357,6 +425,8 @@ class JournalContextEntriesCompanion
       if (iconCode != null) 'icon_code': iconCode,
       if (colorValue != null) 'color_value': colorValue,
       if (isDefault != null) 'is_default': isDefault,
+      if (isArchived != null) 'is_archived': isArchived,
+      if (archivedAt != null) 'archived_at': archivedAt,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (rowid != null) 'rowid': rowid,
@@ -370,6 +440,8 @@ class JournalContextEntriesCompanion
       Value<String>? iconCode,
       Value<int>? colorValue,
       Value<int>? isDefault,
+      Value<int>? isArchived,
+      Value<int?>? archivedAt,
       Value<int>? createdAt,
       Value<int>? updatedAt,
       Value<int>? rowid}) {
@@ -380,6 +452,8 @@ class JournalContextEntriesCompanion
       iconCode: iconCode ?? this.iconCode,
       colorValue: colorValue ?? this.colorValue,
       isDefault: isDefault ?? this.isDefault,
+      isArchived: isArchived ?? this.isArchived,
+      archivedAt: archivedAt ?? this.archivedAt,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       rowid: rowid ?? this.rowid,
@@ -407,6 +481,12 @@ class JournalContextEntriesCompanion
     if (isDefault.present) {
       map['is_default'] = Variable<int>(isDefault.value);
     }
+    if (isArchived.present) {
+      map['is_archived'] = Variable<int>(isArchived.value);
+    }
+    if (archivedAt.present) {
+      map['archived_at'] = Variable<int>(archivedAt.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<int>(createdAt.value);
     }
@@ -428,6 +508,8 @@ class JournalContextEntriesCompanion
           ..write('iconCode: $iconCode, ')
           ..write('colorValue: $colorValue, ')
           ..write('isDefault: $isDefault, ')
+          ..write('isArchived: $isArchived, ')
+          ..write('archivedAt: $archivedAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('rowid: $rowid')
@@ -446,6 +528,12 @@ class $CategoryEntriesTable extends CategoryEntries
   @override
   late final GeneratedColumn<String> id = GeneratedColumn<String>(
       'id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _journalIdMeta =
+      const VerificationMeta('journalId');
+  @override
+  late final GeneratedColumn<String> journalId = GeneratedColumn<String>(
+      'journal_id', aliasedName, false,
       type: DriftSqlType.string, requiredDuringInsert: true);
   static const VerificationMeta _nameMeta = const VerificationMeta('name');
   @override
@@ -494,8 +582,17 @@ class $CategoryEntriesTable extends CategoryEntries
       'updated_at', aliasedName, false,
       type: DriftSqlType.int, requiredDuringInsert: true);
   @override
-  List<GeneratedColumn> get $columns =>
-      [id, name, type, iconCode, colorValue, isDefault, createdAt, updatedAt];
+  List<GeneratedColumn> get $columns => [
+        id,
+        journalId,
+        name,
+        type,
+        iconCode,
+        colorValue,
+        isDefault,
+        createdAt,
+        updatedAt
+      ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -510,6 +607,12 @@ class $CategoryEntriesTable extends CategoryEntries
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     } else if (isInserting) {
       context.missing(_idMeta);
+    }
+    if (data.containsKey('journal_id')) {
+      context.handle(_journalIdMeta,
+          journalId.isAcceptableOrUnknown(data['journal_id']!, _journalIdMeta));
+    } else if (isInserting) {
+      context.missing(_journalIdMeta);
     }
     if (data.containsKey('name')) {
       context.handle(
@@ -560,6 +663,8 @@ class $CategoryEntriesTable extends CategoryEntries
     return CategoryEntry(
       id: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}id'])!,
+      journalId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}journal_id'])!,
       name: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}name'])!,
       type: attachedDatabase.typeMapping
@@ -585,6 +690,7 @@ class $CategoryEntriesTable extends CategoryEntries
 
 class CategoryEntry extends DataClass implements Insertable<CategoryEntry> {
   final String id;
+  final String journalId;
   final String name;
   final String type;
   final String iconCode;
@@ -594,6 +700,7 @@ class CategoryEntry extends DataClass implements Insertable<CategoryEntry> {
   final int updatedAt;
   const CategoryEntry(
       {required this.id,
+      required this.journalId,
       required this.name,
       required this.type,
       required this.iconCode,
@@ -605,6 +712,7 @@ class CategoryEntry extends DataClass implements Insertable<CategoryEntry> {
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
+    map['journal_id'] = Variable<String>(journalId);
     map['name'] = Variable<String>(name);
     map['type'] = Variable<String>(type);
     map['icon_code'] = Variable<String>(iconCode);
@@ -618,6 +726,7 @@ class CategoryEntry extends DataClass implements Insertable<CategoryEntry> {
   CategoryEntriesCompanion toCompanion(bool nullToAbsent) {
     return CategoryEntriesCompanion(
       id: Value(id),
+      journalId: Value(journalId),
       name: Value(name),
       type: Value(type),
       iconCode: Value(iconCode),
@@ -633,6 +742,7 @@ class CategoryEntry extends DataClass implements Insertable<CategoryEntry> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return CategoryEntry(
       id: serializer.fromJson<String>(json['id']),
+      journalId: serializer.fromJson<String>(json['journalId']),
       name: serializer.fromJson<String>(json['name']),
       type: serializer.fromJson<String>(json['type']),
       iconCode: serializer.fromJson<String>(json['iconCode']),
@@ -647,6 +757,7 @@ class CategoryEntry extends DataClass implements Insertable<CategoryEntry> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
+      'journalId': serializer.toJson<String>(journalId),
       'name': serializer.toJson<String>(name),
       'type': serializer.toJson<String>(type),
       'iconCode': serializer.toJson<String>(iconCode),
@@ -659,6 +770,7 @@ class CategoryEntry extends DataClass implements Insertable<CategoryEntry> {
 
   CategoryEntry copyWith(
           {String? id,
+          String? journalId,
           String? name,
           String? type,
           String? iconCode,
@@ -668,6 +780,7 @@ class CategoryEntry extends DataClass implements Insertable<CategoryEntry> {
           int? updatedAt}) =>
       CategoryEntry(
         id: id ?? this.id,
+        journalId: journalId ?? this.journalId,
         name: name ?? this.name,
         type: type ?? this.type,
         iconCode: iconCode ?? this.iconCode,
@@ -679,6 +792,7 @@ class CategoryEntry extends DataClass implements Insertable<CategoryEntry> {
   CategoryEntry copyWithCompanion(CategoryEntriesCompanion data) {
     return CategoryEntry(
       id: data.id.present ? data.id.value : this.id,
+      journalId: data.journalId.present ? data.journalId.value : this.journalId,
       name: data.name.present ? data.name.value : this.name,
       type: data.type.present ? data.type.value : this.type,
       iconCode: data.iconCode.present ? data.iconCode.value : this.iconCode,
@@ -694,6 +808,7 @@ class CategoryEntry extends DataClass implements Insertable<CategoryEntry> {
   String toString() {
     return (StringBuffer('CategoryEntry(')
           ..write('id: $id, ')
+          ..write('journalId: $journalId, ')
           ..write('name: $name, ')
           ..write('type: $type, ')
           ..write('iconCode: $iconCode, ')
@@ -706,13 +821,14 @@ class CategoryEntry extends DataClass implements Insertable<CategoryEntry> {
   }
 
   @override
-  int get hashCode => Object.hash(
-      id, name, type, iconCode, colorValue, isDefault, createdAt, updatedAt);
+  int get hashCode => Object.hash(id, journalId, name, type, iconCode,
+      colorValue, isDefault, createdAt, updatedAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is CategoryEntry &&
           other.id == this.id &&
+          other.journalId == this.journalId &&
           other.name == this.name &&
           other.type == this.type &&
           other.iconCode == this.iconCode &&
@@ -724,6 +840,7 @@ class CategoryEntry extends DataClass implements Insertable<CategoryEntry> {
 
 class CategoryEntriesCompanion extends UpdateCompanion<CategoryEntry> {
   final Value<String> id;
+  final Value<String> journalId;
   final Value<String> name;
   final Value<String> type;
   final Value<String> iconCode;
@@ -734,6 +851,7 @@ class CategoryEntriesCompanion extends UpdateCompanion<CategoryEntry> {
   final Value<int> rowid;
   const CategoryEntriesCompanion({
     this.id = const Value.absent(),
+    this.journalId = const Value.absent(),
     this.name = const Value.absent(),
     this.type = const Value.absent(),
     this.iconCode = const Value.absent(),
@@ -745,6 +863,7 @@ class CategoryEntriesCompanion extends UpdateCompanion<CategoryEntry> {
   });
   CategoryEntriesCompanion.insert({
     required String id,
+    required String journalId,
     required String name,
     required String type,
     this.iconCode = const Value.absent(),
@@ -754,12 +873,14 @@ class CategoryEntriesCompanion extends UpdateCompanion<CategoryEntry> {
     required int updatedAt,
     this.rowid = const Value.absent(),
   })  : id = Value(id),
+        journalId = Value(journalId),
         name = Value(name),
         type = Value(type),
         createdAt = Value(createdAt),
         updatedAt = Value(updatedAt);
   static Insertable<CategoryEntry> custom({
     Expression<String>? id,
+    Expression<String>? journalId,
     Expression<String>? name,
     Expression<String>? type,
     Expression<String>? iconCode,
@@ -771,6 +892,7 @@ class CategoryEntriesCompanion extends UpdateCompanion<CategoryEntry> {
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
+      if (journalId != null) 'journal_id': journalId,
       if (name != null) 'name': name,
       if (type != null) 'type': type,
       if (iconCode != null) 'icon_code': iconCode,
@@ -784,6 +906,7 @@ class CategoryEntriesCompanion extends UpdateCompanion<CategoryEntry> {
 
   CategoryEntriesCompanion copyWith(
       {Value<String>? id,
+      Value<String>? journalId,
       Value<String>? name,
       Value<String>? type,
       Value<String>? iconCode,
@@ -794,6 +917,7 @@ class CategoryEntriesCompanion extends UpdateCompanion<CategoryEntry> {
       Value<int>? rowid}) {
     return CategoryEntriesCompanion(
       id: id ?? this.id,
+      journalId: journalId ?? this.journalId,
       name: name ?? this.name,
       type: type ?? this.type,
       iconCode: iconCode ?? this.iconCode,
@@ -810,6 +934,9 @@ class CategoryEntriesCompanion extends UpdateCompanion<CategoryEntry> {
     final map = <String, Expression>{};
     if (id.present) {
       map['id'] = Variable<String>(id.value);
+    }
+    if (journalId.present) {
+      map['journal_id'] = Variable<String>(journalId.value);
     }
     if (name.present) {
       map['name'] = Variable<String>(name.value);
@@ -842,6 +969,7 @@ class CategoryEntriesCompanion extends UpdateCompanion<CategoryEntry> {
   String toString() {
     return (StringBuffer('CategoryEntriesCompanion(')
           ..write('id: $id, ')
+          ..write('journalId: $journalId, ')
           ..write('name: $name, ')
           ..write('type: $type, ')
           ..write('iconCode: $iconCode, ')
@@ -865,6 +993,12 @@ class $WalletEntriesTable extends WalletEntries
   @override
   late final GeneratedColumn<String> id = GeneratedColumn<String>(
       'id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _journalIdMeta =
+      const VerificationMeta('journalId');
+  @override
+  late final GeneratedColumn<String> journalId = GeneratedColumn<String>(
+      'journal_id', aliasedName, false,
       type: DriftSqlType.string, requiredDuringInsert: true);
   static const VerificationMeta _nameMeta = const VerificationMeta('name');
   @override
@@ -906,6 +1040,14 @@ class $WalletEntriesTable extends WalletEntries
       type: DriftSqlType.int,
       requiredDuringInsert: false,
       defaultValue: const Constant(4282548848));
+  static const VerificationMeta _reconciliationStatusMeta =
+      const VerificationMeta('reconciliationStatus');
+  @override
+  late final GeneratedColumn<String> reconciliationStatus =
+      GeneratedColumn<String>('reconciliation_status', aliasedName, false,
+          type: DriftSqlType.string,
+          requiredDuringInsert: false,
+          defaultValue: const Constant('RESOLVED'));
   static const VerificationMeta _isArchivedMeta =
       const VerificationMeta('isArchived');
   @override
@@ -935,12 +1077,14 @@ class $WalletEntriesTable extends WalletEntries
   @override
   List<GeneratedColumn> get $columns => [
         id,
+        journalId,
         name,
         type,
         currencyCode,
         initialBalance,
         iconCode,
         colorValue,
+        reconciliationStatus,
         isArchived,
         archivedAt,
         createdAt,
@@ -960,6 +1104,12 @@ class $WalletEntriesTable extends WalletEntries
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     } else if (isInserting) {
       context.missing(_idMeta);
+    }
+    if (data.containsKey('journal_id')) {
+      context.handle(_journalIdMeta,
+          journalId.isAcceptableOrUnknown(data['journal_id']!, _journalIdMeta));
+    } else if (isInserting) {
+      context.missing(_journalIdMeta);
     }
     if (data.containsKey('name')) {
       context.handle(
@@ -997,6 +1147,12 @@ class $WalletEntriesTable extends WalletEntries
           colorValue.isAcceptableOrUnknown(
               data['color_value']!, _colorValueMeta));
     }
+    if (data.containsKey('reconciliation_status')) {
+      context.handle(
+          _reconciliationStatusMeta,
+          reconciliationStatus.isAcceptableOrUnknown(
+              data['reconciliation_status']!, _reconciliationStatusMeta));
+    }
     if (data.containsKey('is_archived')) {
       context.handle(
           _isArchivedMeta,
@@ -1032,6 +1188,8 @@ class $WalletEntriesTable extends WalletEntries
     return WalletEntry(
       id: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}id'])!,
+      journalId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}journal_id'])!,
       name: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}name'])!,
       type: attachedDatabase.typeMapping
@@ -1044,6 +1202,9 @@ class $WalletEntriesTable extends WalletEntries
           .read(DriftSqlType.string, data['${effectivePrefix}icon_code'])!,
       colorValue: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}color_value'])!,
+      reconciliationStatus: attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}reconciliation_status'])!,
       isArchived: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}is_archived'])!,
       archivedAt: attachedDatabase.typeMapping
@@ -1063,24 +1224,28 @@ class $WalletEntriesTable extends WalletEntries
 
 class WalletEntry extends DataClass implements Insertable<WalletEntry> {
   final String id;
+  final String journalId;
   final String name;
   final String type;
   final String currencyCode;
   final int initialBalance;
   final String iconCode;
   final int colorValue;
+  final String reconciliationStatus;
   final int isArchived;
   final int? archivedAt;
   final int createdAt;
   final int updatedAt;
   const WalletEntry(
       {required this.id,
+      required this.journalId,
       required this.name,
       required this.type,
       required this.currencyCode,
       required this.initialBalance,
       required this.iconCode,
       required this.colorValue,
+      required this.reconciliationStatus,
       required this.isArchived,
       this.archivedAt,
       required this.createdAt,
@@ -1089,12 +1254,14 @@ class WalletEntry extends DataClass implements Insertable<WalletEntry> {
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
+    map['journal_id'] = Variable<String>(journalId);
     map['name'] = Variable<String>(name);
     map['type'] = Variable<String>(type);
     map['currency_code'] = Variable<String>(currencyCode);
     map['initial_balance'] = Variable<int>(initialBalance);
     map['icon_code'] = Variable<String>(iconCode);
     map['color_value'] = Variable<int>(colorValue);
+    map['reconciliation_status'] = Variable<String>(reconciliationStatus);
     map['is_archived'] = Variable<int>(isArchived);
     if (!nullToAbsent || archivedAt != null) {
       map['archived_at'] = Variable<int>(archivedAt);
@@ -1107,12 +1274,14 @@ class WalletEntry extends DataClass implements Insertable<WalletEntry> {
   WalletEntriesCompanion toCompanion(bool nullToAbsent) {
     return WalletEntriesCompanion(
       id: Value(id),
+      journalId: Value(journalId),
       name: Value(name),
       type: Value(type),
       currencyCode: Value(currencyCode),
       initialBalance: Value(initialBalance),
       iconCode: Value(iconCode),
       colorValue: Value(colorValue),
+      reconciliationStatus: Value(reconciliationStatus),
       isArchived: Value(isArchived),
       archivedAt: archivedAt == null && nullToAbsent
           ? const Value.absent()
@@ -1127,12 +1296,15 @@ class WalletEntry extends DataClass implements Insertable<WalletEntry> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return WalletEntry(
       id: serializer.fromJson<String>(json['id']),
+      journalId: serializer.fromJson<String>(json['journalId']),
       name: serializer.fromJson<String>(json['name']),
       type: serializer.fromJson<String>(json['type']),
       currencyCode: serializer.fromJson<String>(json['currencyCode']),
       initialBalance: serializer.fromJson<int>(json['initialBalance']),
       iconCode: serializer.fromJson<String>(json['iconCode']),
       colorValue: serializer.fromJson<int>(json['colorValue']),
+      reconciliationStatus:
+          serializer.fromJson<String>(json['reconciliationStatus']),
       isArchived: serializer.fromJson<int>(json['isArchived']),
       archivedAt: serializer.fromJson<int?>(json['archivedAt']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
@@ -1144,12 +1316,14 @@ class WalletEntry extends DataClass implements Insertable<WalletEntry> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
+      'journalId': serializer.toJson<String>(journalId),
       'name': serializer.toJson<String>(name),
       'type': serializer.toJson<String>(type),
       'currencyCode': serializer.toJson<String>(currencyCode),
       'initialBalance': serializer.toJson<int>(initialBalance),
       'iconCode': serializer.toJson<String>(iconCode),
       'colorValue': serializer.toJson<int>(colorValue),
+      'reconciliationStatus': serializer.toJson<String>(reconciliationStatus),
       'isArchived': serializer.toJson<int>(isArchived),
       'archivedAt': serializer.toJson<int?>(archivedAt),
       'createdAt': serializer.toJson<int>(createdAt),
@@ -1159,24 +1333,28 @@ class WalletEntry extends DataClass implements Insertable<WalletEntry> {
 
   WalletEntry copyWith(
           {String? id,
+          String? journalId,
           String? name,
           String? type,
           String? currencyCode,
           int? initialBalance,
           String? iconCode,
           int? colorValue,
+          String? reconciliationStatus,
           int? isArchived,
           Value<int?> archivedAt = const Value.absent(),
           int? createdAt,
           int? updatedAt}) =>
       WalletEntry(
         id: id ?? this.id,
+        journalId: journalId ?? this.journalId,
         name: name ?? this.name,
         type: type ?? this.type,
         currencyCode: currencyCode ?? this.currencyCode,
         initialBalance: initialBalance ?? this.initialBalance,
         iconCode: iconCode ?? this.iconCode,
         colorValue: colorValue ?? this.colorValue,
+        reconciliationStatus: reconciliationStatus ?? this.reconciliationStatus,
         isArchived: isArchived ?? this.isArchived,
         archivedAt: archivedAt.present ? archivedAt.value : this.archivedAt,
         createdAt: createdAt ?? this.createdAt,
@@ -1185,6 +1363,7 @@ class WalletEntry extends DataClass implements Insertable<WalletEntry> {
   WalletEntry copyWithCompanion(WalletEntriesCompanion data) {
     return WalletEntry(
       id: data.id.present ? data.id.value : this.id,
+      journalId: data.journalId.present ? data.journalId.value : this.journalId,
       name: data.name.present ? data.name.value : this.name,
       type: data.type.present ? data.type.value : this.type,
       currencyCode: data.currencyCode.present
@@ -1196,6 +1375,9 @@ class WalletEntry extends DataClass implements Insertable<WalletEntry> {
       iconCode: data.iconCode.present ? data.iconCode.value : this.iconCode,
       colorValue:
           data.colorValue.present ? data.colorValue.value : this.colorValue,
+      reconciliationStatus: data.reconciliationStatus.present
+          ? data.reconciliationStatus.value
+          : this.reconciliationStatus,
       isArchived:
           data.isArchived.present ? data.isArchived.value : this.isArchived,
       archivedAt:
@@ -1209,12 +1391,14 @@ class WalletEntry extends DataClass implements Insertable<WalletEntry> {
   String toString() {
     return (StringBuffer('WalletEntry(')
           ..write('id: $id, ')
+          ..write('journalId: $journalId, ')
           ..write('name: $name, ')
           ..write('type: $type, ')
           ..write('currencyCode: $currencyCode, ')
           ..write('initialBalance: $initialBalance, ')
           ..write('iconCode: $iconCode, ')
           ..write('colorValue: $colorValue, ')
+          ..write('reconciliationStatus: $reconciliationStatus, ')
           ..write('isArchived: $isArchived, ')
           ..write('archivedAt: $archivedAt, ')
           ..write('createdAt: $createdAt, ')
@@ -1224,19 +1408,33 @@ class WalletEntry extends DataClass implements Insertable<WalletEntry> {
   }
 
   @override
-  int get hashCode => Object.hash(id, name, type, currencyCode, initialBalance,
-      iconCode, colorValue, isArchived, archivedAt, createdAt, updatedAt);
+  int get hashCode => Object.hash(
+      id,
+      journalId,
+      name,
+      type,
+      currencyCode,
+      initialBalance,
+      iconCode,
+      colorValue,
+      reconciliationStatus,
+      isArchived,
+      archivedAt,
+      createdAt,
+      updatedAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is WalletEntry &&
           other.id == this.id &&
+          other.journalId == this.journalId &&
           other.name == this.name &&
           other.type == this.type &&
           other.currencyCode == this.currencyCode &&
           other.initialBalance == this.initialBalance &&
           other.iconCode == this.iconCode &&
           other.colorValue == this.colorValue &&
+          other.reconciliationStatus == this.reconciliationStatus &&
           other.isArchived == this.isArchived &&
           other.archivedAt == this.archivedAt &&
           other.createdAt == this.createdAt &&
@@ -1245,12 +1443,14 @@ class WalletEntry extends DataClass implements Insertable<WalletEntry> {
 
 class WalletEntriesCompanion extends UpdateCompanion<WalletEntry> {
   final Value<String> id;
+  final Value<String> journalId;
   final Value<String> name;
   final Value<String> type;
   final Value<String> currencyCode;
   final Value<int> initialBalance;
   final Value<String> iconCode;
   final Value<int> colorValue;
+  final Value<String> reconciliationStatus;
   final Value<int> isArchived;
   final Value<int?> archivedAt;
   final Value<int> createdAt;
@@ -1258,12 +1458,14 @@ class WalletEntriesCompanion extends UpdateCompanion<WalletEntry> {
   final Value<int> rowid;
   const WalletEntriesCompanion({
     this.id = const Value.absent(),
+    this.journalId = const Value.absent(),
     this.name = const Value.absent(),
     this.type = const Value.absent(),
     this.currencyCode = const Value.absent(),
     this.initialBalance = const Value.absent(),
     this.iconCode = const Value.absent(),
     this.colorValue = const Value.absent(),
+    this.reconciliationStatus = const Value.absent(),
     this.isArchived = const Value.absent(),
     this.archivedAt = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -1272,18 +1474,21 @@ class WalletEntriesCompanion extends UpdateCompanion<WalletEntry> {
   });
   WalletEntriesCompanion.insert({
     required String id,
+    required String journalId,
     required String name,
     required String type,
     required String currencyCode,
     this.initialBalance = const Value.absent(),
     this.iconCode = const Value.absent(),
     this.colorValue = const Value.absent(),
+    this.reconciliationStatus = const Value.absent(),
     this.isArchived = const Value.absent(),
     this.archivedAt = const Value.absent(),
     required int createdAt,
     required int updatedAt,
     this.rowid = const Value.absent(),
   })  : id = Value(id),
+        journalId = Value(journalId),
         name = Value(name),
         type = Value(type),
         currencyCode = Value(currencyCode),
@@ -1291,12 +1496,14 @@ class WalletEntriesCompanion extends UpdateCompanion<WalletEntry> {
         updatedAt = Value(updatedAt);
   static Insertable<WalletEntry> custom({
     Expression<String>? id,
+    Expression<String>? journalId,
     Expression<String>? name,
     Expression<String>? type,
     Expression<String>? currencyCode,
     Expression<int>? initialBalance,
     Expression<String>? iconCode,
     Expression<int>? colorValue,
+    Expression<String>? reconciliationStatus,
     Expression<int>? isArchived,
     Expression<int>? archivedAt,
     Expression<int>? createdAt,
@@ -1305,12 +1512,15 @@ class WalletEntriesCompanion extends UpdateCompanion<WalletEntry> {
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
+      if (journalId != null) 'journal_id': journalId,
       if (name != null) 'name': name,
       if (type != null) 'type': type,
       if (currencyCode != null) 'currency_code': currencyCode,
       if (initialBalance != null) 'initial_balance': initialBalance,
       if (iconCode != null) 'icon_code': iconCode,
       if (colorValue != null) 'color_value': colorValue,
+      if (reconciliationStatus != null)
+        'reconciliation_status': reconciliationStatus,
       if (isArchived != null) 'is_archived': isArchived,
       if (archivedAt != null) 'archived_at': archivedAt,
       if (createdAt != null) 'created_at': createdAt,
@@ -1321,12 +1531,14 @@ class WalletEntriesCompanion extends UpdateCompanion<WalletEntry> {
 
   WalletEntriesCompanion copyWith(
       {Value<String>? id,
+      Value<String>? journalId,
       Value<String>? name,
       Value<String>? type,
       Value<String>? currencyCode,
       Value<int>? initialBalance,
       Value<String>? iconCode,
       Value<int>? colorValue,
+      Value<String>? reconciliationStatus,
       Value<int>? isArchived,
       Value<int?>? archivedAt,
       Value<int>? createdAt,
@@ -1334,12 +1546,14 @@ class WalletEntriesCompanion extends UpdateCompanion<WalletEntry> {
       Value<int>? rowid}) {
     return WalletEntriesCompanion(
       id: id ?? this.id,
+      journalId: journalId ?? this.journalId,
       name: name ?? this.name,
       type: type ?? this.type,
       currencyCode: currencyCode ?? this.currencyCode,
       initialBalance: initialBalance ?? this.initialBalance,
       iconCode: iconCode ?? this.iconCode,
       colorValue: colorValue ?? this.colorValue,
+      reconciliationStatus: reconciliationStatus ?? this.reconciliationStatus,
       isArchived: isArchived ?? this.isArchived,
       archivedAt: archivedAt ?? this.archivedAt,
       createdAt: createdAt ?? this.createdAt,
@@ -1353,6 +1567,9 @@ class WalletEntriesCompanion extends UpdateCompanion<WalletEntry> {
     final map = <String, Expression>{};
     if (id.present) {
       map['id'] = Variable<String>(id.value);
+    }
+    if (journalId.present) {
+      map['journal_id'] = Variable<String>(journalId.value);
     }
     if (name.present) {
       map['name'] = Variable<String>(name.value);
@@ -1371,6 +1588,10 @@ class WalletEntriesCompanion extends UpdateCompanion<WalletEntry> {
     }
     if (colorValue.present) {
       map['color_value'] = Variable<int>(colorValue.value);
+    }
+    if (reconciliationStatus.present) {
+      map['reconciliation_status'] =
+          Variable<String>(reconciliationStatus.value);
     }
     if (isArchived.present) {
       map['is_archived'] = Variable<int>(isArchived.value);
@@ -1394,12 +1615,14 @@ class WalletEntriesCompanion extends UpdateCompanion<WalletEntry> {
   String toString() {
     return (StringBuffer('WalletEntriesCompanion(')
           ..write('id: $id, ')
+          ..write('journalId: $journalId, ')
           ..write('name: $name, ')
           ..write('type: $type, ')
           ..write('currencyCode: $currencyCode, ')
           ..write('initialBalance: $initialBalance, ')
           ..write('iconCode: $iconCode, ')
           ..write('colorValue: $colorValue, ')
+          ..write('reconciliationStatus: $reconciliationStatus, ')
           ..write('isArchived: $isArchived, ')
           ..write('archivedAt: $archivedAt, ')
           ..write('createdAt: $createdAt, ')
@@ -4679,6 +4902,8 @@ typedef $$JournalContextEntriesTableCreateCompanionBuilder
   Value<String> iconCode,
   Value<int> colorValue,
   Value<int> isDefault,
+  Value<int> isArchived,
+  Value<int?> archivedAt,
   required int createdAt,
   required int updatedAt,
   Value<int> rowid,
@@ -4691,6 +4916,8 @@ typedef $$JournalContextEntriesTableUpdateCompanionBuilder
   Value<String> iconCode,
   Value<int> colorValue,
   Value<int> isDefault,
+  Value<int> isArchived,
+  Value<int?> archivedAt,
   Value<int> createdAt,
   Value<int> updatedAt,
   Value<int> rowid,
@@ -4722,6 +4949,12 @@ class $$JournalContextEntriesTableFilterComposer
 
   ColumnFilters<int> get isDefault => $composableBuilder(
       column: $table.isDefault, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get isArchived => $composableBuilder(
+      column: $table.isArchived, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get archivedAt => $composableBuilder(
+      column: $table.archivedAt, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<int> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnFilters(column));
@@ -4757,6 +4990,12 @@ class $$JournalContextEntriesTableOrderingComposer
   ColumnOrderings<int> get isDefault => $composableBuilder(
       column: $table.isDefault, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<int> get isArchived => $composableBuilder(
+      column: $table.isArchived, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get archivedAt => $composableBuilder(
+      column: $table.archivedAt, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<int> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnOrderings(column));
 
@@ -4790,6 +5029,12 @@ class $$JournalContextEntriesTableAnnotationComposer
 
   GeneratedColumn<int> get isDefault =>
       $composableBuilder(column: $table.isDefault, builder: (column) => column);
+
+  GeneratedColumn<int> get isArchived => $composableBuilder(
+      column: $table.isArchived, builder: (column) => column);
+
+  GeneratedColumn<int> get archivedAt => $composableBuilder(
+      column: $table.archivedAt, builder: (column) => column);
 
   GeneratedColumn<int> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
@@ -4835,6 +5080,8 @@ class $$JournalContextEntriesTableTableManager extends RootTableManager<
             Value<String> iconCode = const Value.absent(),
             Value<int> colorValue = const Value.absent(),
             Value<int> isDefault = const Value.absent(),
+            Value<int> isArchived = const Value.absent(),
+            Value<int?> archivedAt = const Value.absent(),
             Value<int> createdAt = const Value.absent(),
             Value<int> updatedAt = const Value.absent(),
             Value<int> rowid = const Value.absent(),
@@ -4846,6 +5093,8 @@ class $$JournalContextEntriesTableTableManager extends RootTableManager<
             iconCode: iconCode,
             colorValue: colorValue,
             isDefault: isDefault,
+            isArchived: isArchived,
+            archivedAt: archivedAt,
             createdAt: createdAt,
             updatedAt: updatedAt,
             rowid: rowid,
@@ -4857,6 +5106,8 @@ class $$JournalContextEntriesTableTableManager extends RootTableManager<
             Value<String> iconCode = const Value.absent(),
             Value<int> colorValue = const Value.absent(),
             Value<int> isDefault = const Value.absent(),
+            Value<int> isArchived = const Value.absent(),
+            Value<int?> archivedAt = const Value.absent(),
             required int createdAt,
             required int updatedAt,
             Value<int> rowid = const Value.absent(),
@@ -4868,6 +5119,8 @@ class $$JournalContextEntriesTableTableManager extends RootTableManager<
             iconCode: iconCode,
             colorValue: colorValue,
             isDefault: isDefault,
+            isArchived: isArchived,
+            archivedAt: archivedAt,
             createdAt: createdAt,
             updatedAt: updatedAt,
             rowid: rowid,
@@ -4899,6 +5152,7 @@ typedef $$JournalContextEntriesTableProcessedTableManager
 typedef $$CategoryEntriesTableCreateCompanionBuilder = CategoryEntriesCompanion
     Function({
   required String id,
+  required String journalId,
   required String name,
   required String type,
   Value<String> iconCode,
@@ -4911,6 +5165,7 @@ typedef $$CategoryEntriesTableCreateCompanionBuilder = CategoryEntriesCompanion
 typedef $$CategoryEntriesTableUpdateCompanionBuilder = CategoryEntriesCompanion
     Function({
   Value<String> id,
+  Value<String> journalId,
   Value<String> name,
   Value<String> type,
   Value<String> iconCode,
@@ -4932,6 +5187,9 @@ class $$CategoryEntriesTableFilterComposer
   });
   ColumnFilters<String> get id => $composableBuilder(
       column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get journalId => $composableBuilder(
+      column: $table.journalId, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get name => $composableBuilder(
       column: $table.name, builder: (column) => ColumnFilters(column));
@@ -4967,6 +5225,9 @@ class $$CategoryEntriesTableOrderingComposer
   ColumnOrderings<String> get id => $composableBuilder(
       column: $table.id, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get journalId => $composableBuilder(
+      column: $table.journalId, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get name => $composableBuilder(
       column: $table.name, builder: (column) => ColumnOrderings(column));
 
@@ -5000,6 +5261,9 @@ class $$CategoryEntriesTableAnnotationComposer
   });
   GeneratedColumn<String> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get journalId =>
+      $composableBuilder(column: $table.journalId, builder: (column) => column);
 
   GeneratedColumn<String> get name =>
       $composableBuilder(column: $table.name, builder: (column) => column);
@@ -5051,6 +5315,7 @@ class $$CategoryEntriesTableTableManager extends RootTableManager<
               $$CategoryEntriesTableAnnotationComposer($db: db, $table: table),
           updateCompanionCallback: ({
             Value<String> id = const Value.absent(),
+            Value<String> journalId = const Value.absent(),
             Value<String> name = const Value.absent(),
             Value<String> type = const Value.absent(),
             Value<String> iconCode = const Value.absent(),
@@ -5062,6 +5327,7 @@ class $$CategoryEntriesTableTableManager extends RootTableManager<
           }) =>
               CategoryEntriesCompanion(
             id: id,
+            journalId: journalId,
             name: name,
             type: type,
             iconCode: iconCode,
@@ -5073,6 +5339,7 @@ class $$CategoryEntriesTableTableManager extends RootTableManager<
           ),
           createCompanionCallback: ({
             required String id,
+            required String journalId,
             required String name,
             required String type,
             Value<String> iconCode = const Value.absent(),
@@ -5084,6 +5351,7 @@ class $$CategoryEntriesTableTableManager extends RootTableManager<
           }) =>
               CategoryEntriesCompanion.insert(
             id: id,
+            journalId: journalId,
             name: name,
             type: type,
             iconCode: iconCode,
@@ -5118,12 +5386,14 @@ typedef $$CategoryEntriesTableProcessedTableManager = ProcessedTableManager<
 typedef $$WalletEntriesTableCreateCompanionBuilder = WalletEntriesCompanion
     Function({
   required String id,
+  required String journalId,
   required String name,
   required String type,
   required String currencyCode,
   Value<int> initialBalance,
   Value<String> iconCode,
   Value<int> colorValue,
+  Value<String> reconciliationStatus,
   Value<int> isArchived,
   Value<int?> archivedAt,
   required int createdAt,
@@ -5133,12 +5403,14 @@ typedef $$WalletEntriesTableCreateCompanionBuilder = WalletEntriesCompanion
 typedef $$WalletEntriesTableUpdateCompanionBuilder = WalletEntriesCompanion
     Function({
   Value<String> id,
+  Value<String> journalId,
   Value<String> name,
   Value<String> type,
   Value<String> currencyCode,
   Value<int> initialBalance,
   Value<String> iconCode,
   Value<int> colorValue,
+  Value<String> reconciliationStatus,
   Value<int> isArchived,
   Value<int?> archivedAt,
   Value<int> createdAt,
@@ -5158,6 +5430,9 @@ class $$WalletEntriesTableFilterComposer
   ColumnFilters<String> get id => $composableBuilder(
       column: $table.id, builder: (column) => ColumnFilters(column));
 
+  ColumnFilters<String> get journalId => $composableBuilder(
+      column: $table.journalId, builder: (column) => ColumnFilters(column));
+
   ColumnFilters<String> get name => $composableBuilder(
       column: $table.name, builder: (column) => ColumnFilters(column));
 
@@ -5176,6 +5451,10 @@ class $$WalletEntriesTableFilterComposer
 
   ColumnFilters<int> get colorValue => $composableBuilder(
       column: $table.colorValue, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get reconciliationStatus => $composableBuilder(
+      column: $table.reconciliationStatus,
+      builder: (column) => ColumnFilters(column));
 
   ColumnFilters<int> get isArchived => $composableBuilder(
       column: $table.isArchived, builder: (column) => ColumnFilters(column));
@@ -5202,6 +5481,9 @@ class $$WalletEntriesTableOrderingComposer
   ColumnOrderings<String> get id => $composableBuilder(
       column: $table.id, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get journalId => $composableBuilder(
+      column: $table.journalId, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get name => $composableBuilder(
       column: $table.name, builder: (column) => ColumnOrderings(column));
 
@@ -5221,6 +5503,10 @@ class $$WalletEntriesTableOrderingComposer
 
   ColumnOrderings<int> get colorValue => $composableBuilder(
       column: $table.colorValue, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get reconciliationStatus => $composableBuilder(
+      column: $table.reconciliationStatus,
+      builder: (column) => ColumnOrderings(column));
 
   ColumnOrderings<int> get isArchived => $composableBuilder(
       column: $table.isArchived, builder: (column) => ColumnOrderings(column));
@@ -5247,6 +5533,9 @@ class $$WalletEntriesTableAnnotationComposer
   GeneratedColumn<String> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
 
+  GeneratedColumn<String> get journalId =>
+      $composableBuilder(column: $table.journalId, builder: (column) => column);
+
   GeneratedColumn<String> get name =>
       $composableBuilder(column: $table.name, builder: (column) => column);
 
@@ -5264,6 +5553,9 @@ class $$WalletEntriesTableAnnotationComposer
 
   GeneratedColumn<int> get colorValue => $composableBuilder(
       column: $table.colorValue, builder: (column) => column);
+
+  GeneratedColumn<String> get reconciliationStatus => $composableBuilder(
+      column: $table.reconciliationStatus, builder: (column) => column);
 
   GeneratedColumn<int> get isArchived => $composableBuilder(
       column: $table.isArchived, builder: (column) => column);
@@ -5306,12 +5598,14 @@ class $$WalletEntriesTableTableManager extends RootTableManager<
               $$WalletEntriesTableAnnotationComposer($db: db, $table: table),
           updateCompanionCallback: ({
             Value<String> id = const Value.absent(),
+            Value<String> journalId = const Value.absent(),
             Value<String> name = const Value.absent(),
             Value<String> type = const Value.absent(),
             Value<String> currencyCode = const Value.absent(),
             Value<int> initialBalance = const Value.absent(),
             Value<String> iconCode = const Value.absent(),
             Value<int> colorValue = const Value.absent(),
+            Value<String> reconciliationStatus = const Value.absent(),
             Value<int> isArchived = const Value.absent(),
             Value<int?> archivedAt = const Value.absent(),
             Value<int> createdAt = const Value.absent(),
@@ -5320,12 +5614,14 @@ class $$WalletEntriesTableTableManager extends RootTableManager<
           }) =>
               WalletEntriesCompanion(
             id: id,
+            journalId: journalId,
             name: name,
             type: type,
             currencyCode: currencyCode,
             initialBalance: initialBalance,
             iconCode: iconCode,
             colorValue: colorValue,
+            reconciliationStatus: reconciliationStatus,
             isArchived: isArchived,
             archivedAt: archivedAt,
             createdAt: createdAt,
@@ -5334,12 +5630,14 @@ class $$WalletEntriesTableTableManager extends RootTableManager<
           ),
           createCompanionCallback: ({
             required String id,
+            required String journalId,
             required String name,
             required String type,
             required String currencyCode,
             Value<int> initialBalance = const Value.absent(),
             Value<String> iconCode = const Value.absent(),
             Value<int> colorValue = const Value.absent(),
+            Value<String> reconciliationStatus = const Value.absent(),
             Value<int> isArchived = const Value.absent(),
             Value<int?> archivedAt = const Value.absent(),
             required int createdAt,
@@ -5348,12 +5646,14 @@ class $$WalletEntriesTableTableManager extends RootTableManager<
           }) =>
               WalletEntriesCompanion.insert(
             id: id,
+            journalId: journalId,
             name: name,
             type: type,
             currencyCode: currencyCode,
             initialBalance: initialBalance,
             iconCode: iconCode,
             colorValue: colorValue,
+            reconciliationStatus: reconciliationStatus,
             isArchived: isArchived,
             archivedAt: archivedAt,
             createdAt: createdAt,

@@ -11,7 +11,7 @@ class DriftCategoryRepository implements CategoryRepository {
   DriftCategoryRepository(this.db);
 
   @override
-  Future<List<CategoryItem>> getAllCategories({TransactionType? type}) async {
+  Future<List<CategoryItem>> getAllCategories({TransactionType? type, String? journalId}) async {
     final query = db.select(db.categoryEntries)
       ..orderBy([
         (t) => OrderingTerm(expression: t.isDefault, mode: OrderingMode.desc),
@@ -21,9 +21,17 @@ class DriftCategoryRepository implements CategoryRepository {
     if (type != null) {
       query.where((t) => t.type.equals(CategoryMapper.mapTypeToDb(type)));
     }
+    if (journalId != null) {
+      query.where((t) => t.journalId.equals(journalId));
+    }
 
     final rows = await query.get();
     return rows.map(CategoryMapper.toDomain).toList();
+  }
+
+  @override
+  Future<List<CategoryItem>> getCategoriesByJournal(String journalId, {TransactionType? type}) async {
+    return getAllCategories(type: type, journalId: journalId);
   }
 
   @override
@@ -62,7 +70,7 @@ class DriftCategoryRepository implements CategoryRepository {
   }
 
   @override
-  Stream<List<CategoryItem>> watchCategories({TransactionType? type}) {
+  Stream<List<CategoryItem>> watchCategories({TransactionType? type, String? journalId}) {
     final query = db.select(db.categoryEntries)
       ..orderBy([
         (t) => OrderingTerm(expression: t.isDefault, mode: OrderingMode.desc),
@@ -71,6 +79,9 @@ class DriftCategoryRepository implements CategoryRepository {
 
     if (type != null) {
       query.where((t) => t.type.equals(CategoryMapper.mapTypeToDb(type)));
+    }
+    if (journalId != null) {
+      query.where((t) => t.journalId.equals(journalId));
     }
 
     return query.watch().map((rows) => rows.map(CategoryMapper.toDomain).toList());

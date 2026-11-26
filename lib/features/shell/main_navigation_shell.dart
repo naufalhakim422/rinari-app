@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
+import '../../l10n/app_localizations.dart';
 import '../home/home_screen.dart';
 import '../journal/journal_screen.dart';
 import '../insights/insights_screen.dart';
@@ -37,8 +38,9 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final activeJournal = widget.state.activeJournal;
-    final journalName = activeJournal?.name ?? 'Tanpa Jurnal';
+    final journalName = activeJournal?.name ?? (l10n?.noJournal ?? 'Tanpa Jurnal');
     final journalIcon = activeJournal?.icon ?? Icons.book_outlined;
 
     return Scaffold(
@@ -115,14 +117,14 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _buildNavItem(0, Icons.home_outlined, Icons.home, 'Home'),
-                _buildNavItem(1, Icons.menu_book_outlined, Icons.menu_book, 'Journal'),
+                _buildNavItem(0, Icons.home_outlined, Icons.home, l10n?.navHome ?? 'Home'),
+                _buildNavItem(1, Icons.menu_book_outlined, Icons.menu_book, l10n?.navJournal ?? 'Journal'),
                 
                 // Prominent Center Quick Capture Button
                 _buildCenterActionButton(),
 
-                _buildNavItem(2, Icons.insights_outlined, Icons.insights, 'Insights'),
-                _buildNavItem(3, Icons.person_outline, Icons.person, 'Profile'),
+                _buildNavItem(2, Icons.insights_outlined, Icons.insights, l10n?.navInsights ?? 'Insights'),
+                _buildNavItem(3, Icons.person_outline, Icons.person, l10n?.navProfile ?? 'Profile'),
               ],
             ),
           ),

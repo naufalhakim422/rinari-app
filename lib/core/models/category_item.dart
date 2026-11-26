@@ -4,16 +4,34 @@ enum TransactionType { expense, income, note }
 
 class CategoryItem {
   final String id;
+  final String journalId;
   final String name;
   final IconData icon;
   final TransactionType type;
 
   const CategoryItem({
     required this.id,
+    this.journalId = 'journal_default',
     required this.name,
     required this.icon,
     required this.type,
   });
+
+  CategoryItem copyWith({
+    String? id,
+    String? journalId,
+    String? name,
+    IconData? icon,
+    TransactionType? type,
+  }) {
+    return CategoryItem(
+      id: id ?? this.id,
+      journalId: journalId ?? this.journalId,
+      name: name ?? this.name,
+      icon: icon ?? this.icon,
+      type: type ?? this.type,
+    );
+  }
 
   // Kategori Default Sistem
   static const List<CategoryItem> defaultCategories = [

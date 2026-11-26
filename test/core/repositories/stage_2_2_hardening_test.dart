@@ -45,6 +45,8 @@ void main() {
       });
 
       final db = RinariDatabase(NativeDatabase.memory());
+      // Archive the default journal to simulate empty active journals
+      await db.customStatement('UPDATE journal_contexts SET is_default = 0, is_archived = 1, archived_at = created_at, updated_at = created_at WHERE id = \'journal_default\';');
       final repos = RinariRepositories.fromDatabase(db);
       final state = RinariState(repositories: repos);
       await state.initialize();
@@ -73,9 +75,10 @@ void main() {
     // ------------------------------------------------------------------------
     test('2. 1+ Wallet tanpa Journal: Resolves active wallet with empty journal safely', () async {
       final db = RinariDatabase(NativeDatabase.memory());
+      await db.customStatement('UPDATE journal_contexts SET is_default = 0, is_archived = 1, archived_at = created_at, updated_at = created_at WHERE id = \'journal_default\';');
       await db.customStatement('''
-        INSERT INTO wallets (id, name, type, currency_code, initial_balance, is_archived, created_at, updated_at)
-        VALUES ('w_kas', 'Kas Tunai', 'CASH', 'IDR', 100000, 0, $baseEpoch, $baseEpoch);
+        INSERT INTO wallets (id, journal_id, name, type, currency_code, initial_balance, is_archived, created_at, updated_at)
+        VALUES ('w_kas', 'journal_default', 'Kas Tunai', 'CASH', 'IDR', 100000, 0, $baseEpoch, $baseEpoch);
       ''');
 
       final repos = RinariRepositories.fromDatabase(db);
@@ -99,6 +102,7 @@ void main() {
     // ------------------------------------------------------------------------
     test('3. Journal tersedia tetapi Wallet kosong: Resolves active journal with empty wallet safely', () async {
       final db = RinariDatabase(NativeDatabase.memory());
+      await db.customStatement('UPDATE journal_contexts SET is_default = 0;');
       await db.customStatement('''
         INSERT INTO journal_contexts (id, name, is_default, created_at, updated_at)
         VALUES ('j_pribadi', 'Pribadi', 1, $baseEpoch, $baseEpoch);
@@ -109,7 +113,7 @@ void main() {
       await state.initialize();
 
       expect(state.isReady, isTrue);
-      expect(state.journals.length, equals(1));
+      expect(state.journals.length, equals(2));
       expect(state.hasActiveJournal, isTrue);
       expect(state.activeJournal?.id, equals('j_pribadi'));
       expect(state.wallets, isEmpty);
@@ -128,12 +132,12 @@ void main() {
       final db = RinariDatabase(NativeDatabase.memory());
       // Insert 2 wallets, both archived with valid archived_at
       await db.customStatement('''
-        INSERT INTO wallets (id, name, type, currency_code, initial_balance, is_archived, archived_at, created_at, updated_at)
-        VALUES ('w_arc_1', 'Dompet Lama 1', 'BANK', 'IDR', 50000, 1, $baseEpoch, $baseEpoch, $baseEpoch);
+        INSERT INTO wallets (id, journal_id, name, type, currency_code, initial_balance, is_archived, archived_at, created_at, updated_at)
+        VALUES ('w_arc_1', 'journal_default', 'Dompet Lama 1', 'BANK', 'IDR', 50000, 1, $baseEpoch, $baseEpoch, $baseEpoch);
       ''');
       await db.customStatement('''
-        INSERT INTO wallets (id, name, type, currency_code, initial_balance, is_archived, archived_at, created_at, updated_at)
-        VALUES ('w_arc_2', 'Dompet Lama 2', 'EWALLET', 'IDR', 20000, 1, $baseEpoch, $baseEpoch, $baseEpoch);
+        INSERT INTO wallets (id, journal_id, name, type, currency_code, initial_balance, is_archived, archived_at, created_at, updated_at)
+        VALUES ('w_arc_2', 'journal_default', 'Dompet Lama 2', 'EWALLET', 'IDR', 20000, 1, $baseEpoch, $baseEpoch, $baseEpoch);
       ''');
 
       final repos = RinariRepositories.fromDatabase(db);
@@ -162,12 +166,12 @@ void main() {
     test('5. Campuran Wallet Aktif & Archived: Default wallet resolves only to active wallet', () async {
       final db = RinariDatabase(NativeDatabase.memory());
       await db.customStatement('''
-        INSERT INTO wallets (id, name, type, currency_code, initial_balance, is_archived, archived_at, created_at, updated_at)
-        VALUES ('w_arc_first', 'Dompet Arsip Pertama', 'BANK', 'IDR', 50000, 1, $baseEpoch, $baseEpoch, $baseEpoch);
+        INSERT INTO wallets (id, journal_id, name, type, currency_code, initial_balance, is_archived, archived_at, created_at, updated_at)
+        VALUES ('w_arc_first', 'journal_default', 'Dompet Arsip Pertama', 'BANK', 'IDR', 50000, 1, $baseEpoch, $baseEpoch, $baseEpoch);
       ''');
       await db.customStatement('''
-        INSERT INTO wallets (id, name, type, currency_code, initial_balance, is_archived, created_at, updated_at)
-        VALUES ('w_act_second', 'Dompet Aktif Kedua', 'CASH', 'IDR', 250000, 0, $baseEpoch, $baseEpoch);
+        INSERT INTO wallets (id, journal_id, name, type, currency_code, initial_balance, is_archived, created_at, updated_at)
+        VALUES ('w_act_second', 'journal_default', 'Dompet Aktif Kedua', 'CASH', 'IDR', 250000, 0, $baseEpoch, $baseEpoch);
       ''');
 
       final repos = RinariRepositories.fromDatabase(db);
@@ -300,7 +304,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'food',
         walletId: 'w_deleted',
-        journalId: 'j_deleted',
+        journalId: state.activeJournalId,
         timestamp: DateTime.now(),
       ));
 
@@ -345,8 +349,8 @@ void main() {
       final db = RinariDatabase(NativeDatabase.memory());
       // Seed 1 wallet
       await db.customStatement('''
-        INSERT INTO wallets (id, name, type, currency_code, initial_balance, is_archived, created_at, updated_at)
-        VALUES ('w_seed', 'Dompet Asli', 'CASH', 'IDR', 100000, 0, $baseEpoch, $baseEpoch);
+        INSERT INTO wallets (id, journal_id, name, type, currency_code, initial_balance, is_archived, created_at, updated_at)
+        VALUES ('w_seed', 'journal_default', 'Dompet Asli', 'CASH', 'IDR', 100000, 0, $baseEpoch, $baseEpoch);
       ''');
 
       final repos = RinariRepositories.fromDatabase(db);
@@ -370,14 +374,16 @@ void main() {
     // ------------------------------------------------------------------------
     test('10. Full Lifecycle: CSV export properly escapes quotes in category, wallet, and journal', () async {
       final db = RinariDatabase(NativeDatabase.memory());
+      await db.customStatement('UPDATE journal_contexts SET is_default = 0;');
       await db.customStatement('''
         INSERT INTO journal_contexts (id, name, is_default, created_at, updated_at)
         VALUES ('j_biz', 'Bisnis "VIP"', 1, $baseEpoch, $baseEpoch);
       ''');
       await db.customStatement('''
-        INSERT INTO wallets (id, name, type, currency_code, initial_balance, is_archived, created_at, updated_at)
-        VALUES ('w_bank', 'Bank "BCA"', 'BANK', 'IDR', 500000, 0, $baseEpoch, $baseEpoch);
+        INSERT INTO wallets (id, journal_id, name, type, currency_code, initial_balance, is_archived, created_at, updated_at)
+        VALUES ('w_bank', 'j_biz', 'Bank "BCA"', 'BANK', 'IDR', 500000, 0, $baseEpoch, $baseEpoch);
       ''');
+      await db.customStatement("UPDATE categories SET journal_id = 'j_biz';");
       final nowEpoch = DateTime.now().millisecondsSinceEpoch;
       await db.customStatement('''
         INSERT INTO transactions (

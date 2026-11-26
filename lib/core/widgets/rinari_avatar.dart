@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../l10n/app_localizations.dart';
 import '../theme/rinari_colors.dart';
 
 class RinariAvatarPreset {
@@ -26,6 +27,34 @@ class RinariAvatarPreset {
 
   static RinariAvatarPreset getById(String id) {
     return all.firstWhere((p) => p.id == id, orElse: () => all.first);
+  }
+
+  String getLocalizedLabel(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    switch (id) {
+      case 'rinari_monogram':
+        return l10n?.avatarPresetMonogram ?? label;
+      case 'rinari_leaf':
+        return l10n?.avatarPresetLeaf ?? label;
+      case 'rinari_vault':
+        return l10n?.avatarPresetVault ?? label;
+      case 'rinari_growth':
+        return l10n?.avatarPresetGrowth ?? label;
+      case 'rinari_compass':
+        return l10n?.avatarPresetCompass ?? label;
+      case 'rinari_journal':
+        return l10n?.avatarPresetJournal ?? label;
+      case 'rinari_zen':
+        return l10n?.avatarPresetZen ?? label;
+      case 'rinari_user':
+        return l10n?.avatarPresetUser ?? label;
+      default:
+        return label;
+    }
+  }
+
+  static String getLocalizedLabelById(BuildContext context, String id) {
+    return getById(id).getLocalizedLabel(context);
   }
 }
 

@@ -7,6 +7,7 @@ import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
 import '../../core/widgets/rinari_avatar.dart';
+import '../../l10n/app_localizations.dart';
 import '../journals/journal_management_screen.dart';
 import '../wallets/wallets_screen.dart';
 import 'settings_screen.dart';
@@ -18,6 +19,7 @@ class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key, required this.state, this.onNavigateToJournal});
 
   void _showEditProfileDialog(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final nameCtrl = TextEditingController(text: state.userName);
     String selectedAvatar = state.userAvatar;
     String? selectedPhotoPath = state.userPhotoPath;
@@ -28,7 +30,7 @@ class ProfileScreen extends StatelessWidget {
         builder: (ctx, setDialogState) => AlertDialog(
           backgroundColor: RinariColors.surfaceOf(context),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Ubah Profil Pengguna', style: RinariTypography.titleMedium),
+          title: Text(l10n?.editUserProfile ?? 'Ubah Profil Pengguna', style: RinariTypography.titleMedium),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -68,8 +70,8 @@ class ProfileScreen extends StatelessWidget {
                         } catch (e) {
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Gagal memilih foto: format tidak didukung atau dibatalkan.'),
+                              SnackBar(
+                                content: Text(l10n?.failedPickPhoto ?? 'Gagal memilih foto: format tidak didukung atau dibatalkan.'),
                                 backgroundColor: RinariColors.expense,
                               ),
                             );
@@ -77,7 +79,7 @@ class ProfileScreen extends StatelessWidget {
                         }
                       },
                       icon: const Icon(Icons.photo_library_outlined, size: 16),
-                      label: Text(selectedPhotoPath != null ? 'Ganti Foto' : 'Pilih Foto Galeri'),
+                      label: Text(selectedPhotoPath != null ? (l10n?.changePhoto ?? 'Ganti Foto') : (l10n?.chooseGalleryPhoto ?? 'Pilih Foto Galeri')),
                     ),
                     if (selectedPhotoPath != null) ...[
                       const SizedBox(width: 8),
@@ -88,7 +90,7 @@ class ProfileScreen extends StatelessWidget {
                           });
                         },
                         icon: const Icon(Icons.delete_outline, color: RinariColors.expense, size: 20),
-                        tooltip: 'Hapus Foto Pribadi',
+                        tooltip: l10n?.deletePersonalPhoto ?? 'Hapus Foto Pribadi',
                       ),
                     ],
                   ],
@@ -96,15 +98,15 @@ class ProfileScreen extends StatelessWidget {
                 const SizedBox(height: 16),
                 TextField(
                   controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Nama Pengguna',
-                    hintText: 'Masukkan nama Anda',
+                  decoration: InputDecoration(
+                    labelText: l10n?.userNameLabel ?? 'Nama Pengguna',
+                    hintText: l10n?.userNameHint ?? 'Masukkan nama Anda',
                   ),
                 ),
                 const SizedBox(height: 16),
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: Text('Pilihan Avatar Ilustratif RINARI', style: RinariTypography.labelSmallOf(context)),
+                  child: Text(l10n?.rinariAvatarOptions ?? 'Pilihan Avatar Ilustratif RINARI', style: RinariTypography.labelSmallOf(context)),
                 ),
                 const SizedBox(height: 10),
                 Wrap(
@@ -138,7 +140,7 @@ class ProfileScreen extends StatelessWidget {
                             Icon(preset.icon, size: 18, color: isSel ? RinariColors.emerald : RinariColors.textSecondaryOf(context)),
                             const SizedBox(width: 6),
                             Text(
-                              preset.label,
+                              preset.getLocalizedLabel(context),
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
@@ -159,7 +161,7 @@ class ProfileScreen extends StatelessWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
+              child: Text(l10n?.cancel ?? 'Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
             ),
             ElevatedButton(
               onPressed: () {
@@ -170,13 +172,13 @@ class ProfileScreen extends StatelessWidget {
                 );
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Profil berhasil diperbarui'),
+                  SnackBar(
+                    content: Text(l10n?.profileUpdatedSuccess ?? 'Profil berhasil diperbarui'),
                     backgroundColor: RinariColors.brandPrimary,
                   ),
                 );
               },
-              child: const Text('Simpan'),
+              child: Text(l10n?.save ?? 'Simpan'),
             ),
           ],
         ),
@@ -185,6 +187,7 @@ class ProfileScreen extends StatelessWidget {
   }
 
   void _showTierRoadmapModal(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -221,13 +224,13 @@ class ProfileScreen extends StatelessWidget {
                   child: const Icon(Icons.auto_awesome, color: RinariColors.emerald, size: 20),
                 ),
                 const SizedBox(width: 10),
-                Text('Rencana Masa Depan: RINARI Pro',
+                Text(l10n?.proRoadmapTitle ?? 'Rencana Masa Depan: RINARI Pro',
                     style: RinariTypography.titleLargeOf(context).copyWith(fontWeight: FontWeight.w700)),
               ],
             ),
             const SizedBox(height: 8),
             Text(
-              'RINARI berkomitmen menjaga seluruh fitur dasar gratis dan offline selamanya. Di masa mendatang, paket Pro opsional akan menghadirkan kapabilitas AI lanjutan:',
+              l10n?.proRoadmapDesc ?? 'RINARI berkomitmen menjaga seluruh fitur dasar gratis dan offline selamanya. Di masa mendatang, paket Pro opsional akan menghadirkan kapabilitas AI lanjutan:',
               style: RinariTypography.bodyMediumOf(context),
             ),
             const SizedBox(height: 16),
@@ -259,7 +262,7 @@ class ProfileScreen extends StatelessWidget {
               width: double.infinity,
               child: ElevatedButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('Tutup'),
+                child: Text(l10n?.close ?? 'Tutup'),
               ),
             ),
           ],
@@ -270,6 +273,7 @@ class ProfileScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) {
@@ -311,7 +315,7 @@ class ProfileScreen extends StatelessWidget {
                               const Icon(Icons.shield_outlined, size: 13, color: RinariColors.emerald),
                               const SizedBox(width: 4),
                               Text(
-                                'Personal Mode • Offline-First',
+                                l10n?.personalModeOffline ?? 'Personal Mode • Offline-First',
                                 style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 11),
                               ),
                             ],
@@ -322,7 +326,7 @@ class ProfileScreen extends StatelessWidget {
                     IconButton(
                       icon: const Icon(Icons.edit_outlined, size: 20),
                       onPressed: () => _showEditProfileDialog(context),
-                      tooltip: 'Ubah Profil',
+                      tooltip: l10n?.editProfileTooltip ?? 'Ubah Profil',
                     ),
                   ],
                 ),
@@ -335,7 +339,7 @@ class ProfileScreen extends StatelessWidget {
                   Expanded(
                     child: _buildSummaryCard(
                       context,
-                      title: 'Total Transaksi',
+                      title: l10n?.totalTransactions ?? 'Total Transaksi',
                       value: '${state.transactions.length}',
                       icon: Icons.receipt_long_outlined,
                       iconColor: primaryColor,
@@ -346,7 +350,7 @@ class ProfileScreen extends StatelessWidget {
                   Expanded(
                     child: _buildSummaryCard(
                       context,
-                      title: 'Dompet Aktif',
+                      title: l10n?.activeWallets ?? 'Dompet Aktif',
                       value: '${state.activeWallets.length}',
                       icon: Icons.account_balance_wallet_outlined,
                       iconColor: RinariColors.emerald,
@@ -364,7 +368,7 @@ class ProfileScreen extends StatelessWidget {
                   Expanded(
                     child: _buildSummaryCard(
                       context,
-                      title: 'Konteks Jurnal',
+                      title: l10n?.journalContexts ?? 'Konteks Jurnal',
                       value: '${state.journals.length}',
                       icon: Icons.book_outlined,
                       iconColor: isDark ? RinariColors.darkPrimaryInk : RinariColors.brandPrimary,
@@ -403,7 +407,7 @@ class ProfileScreen extends StatelessWidget {
                               const SizedBox(width: 8),
                               Flexible(
                                 child: Text(
-                                  'Paket Akun RINARI',
+                                  l10n?.accountPackageTitle ?? 'Paket Akun RINARI',
                                   overflow: TextOverflow.ellipsis,
                                   style: RinariTypography.titleMediumOf(context),
                                 ),
@@ -420,7 +424,7 @@ class ProfileScreen extends StatelessWidget {
                             border: Border.all(color: RinariColors.emerald.withOpacity(0.4)),
                           ),
                           child: Text(
-                            'FREE TIER AKTIF',
+                            l10n?.freeTierActive ?? 'FREE TIER AKTIF',
                             style: RinariTypography.labelSmallOf(context).copyWith(
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
@@ -432,14 +436,14 @@ class ProfileScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Semua fitur esensial pencatatan, multi-dompet, refleksi jurnal, dan ekspor CSV dapat Anda nikmati tanpa batas dan tanpa biaya.',
+                      l10n?.freeTierDesc ?? 'Semua fitur esensial pencatatan, multi-dompet, refleksi jurnal, dan ekspor CSV dapat Anda nikmati tanpa batas dan tanpa biaya.',
                       style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
                     ),
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
                       onPressed: () => _showTierRoadmapModal(context),
                       icon: const Icon(Icons.rocket_launch_outlined, size: 16),
-                      label: const Text('Lihat Rencana Fitur Pro (Masa Depan)'),
+                      label: Text(l10n?.viewProRoadmap ?? 'Lihat Rencana Fitur Pro (Masa Depan)'),
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       ),
@@ -451,14 +455,14 @@ class ProfileScreen extends StatelessWidget {
 
               // 4. Pengaturan Cepat & Navigasi
               Text(
-                'MANAJEMEN',
+                l10n?.managementSection ?? 'MANAJEMEN',
                 style: RinariTypography.labelSmall.copyWith(letterSpacing: 0.8),
               ),
               const SizedBox(height: 8),
               _buildMenuTile(
                 context,
-                title: 'Manajemen Dompet',
-                subtitle: '${state.activeWallets.length} dompet tersimpan',
+                title: l10n?.walletManagement ?? 'Manajemen Dompet',
+                subtitle: l10n?.walletsSavedSubtitle(state.activeWallets.length) ?? '${state.activeWallets.length} dompet tersimpan',
                 icon: Icons.account_balance_wallet_outlined,
                 onTap: () {
                   Navigator.push(
@@ -471,8 +475,8 @@ class ProfileScreen extends StatelessWidget {
               ),
               _buildMenuTile(
                 context,
-                title: 'Konteks Jurnal',
-                subtitle: '${state.journals.length} konteks pembukuan aktif',
+                title: l10n?.journalContexts ?? 'Konteks Jurnal',
+                subtitle: l10n?.journalContextSubtitle(state.journals.length) ?? '${state.journals.length} konteks pembukuan aktif',
                 icon: Icons.auto_stories_outlined,
                 onTap: () {
                   Navigator.push(
@@ -485,8 +489,8 @@ class ProfileScreen extends StatelessWidget {
               ),
               _buildMenuTile(
                 context,
-                title: 'Pengaturan Lengkap',
-                subtitle: 'Personalisasi tema, tanggal, pengingat, dan data',
+                title: l10n?.fullSettings ?? 'Pengaturan Lengkap',
+                subtitle: l10n?.fullSettingsSubtitle ?? 'Personalisasi tema, tanggal, pengingat, dan data',
                 icon: Icons.settings_outlined,
                 onTap: () {
                   Navigator.push(
@@ -504,12 +508,12 @@ class ProfileScreen extends StatelessWidget {
                 child: Column(
                   children: [
                     Text(
-                      'RINARI — Your Everyday Money Journal',
+                      l10n?.appMotto ?? 'RINARI — Your Everyday Money Journal',
                       style: RinariTypography.labelSmallOf(context).copyWith(fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Versi 1.0.0+1 (Offline-First Edition)',
+                      l10n?.appVersionInfo ?? 'Versi 1.0.0+1 (Offline-First Edition)',
                       style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 11),
                     ),
                   ],

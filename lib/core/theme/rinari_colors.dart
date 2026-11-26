@@ -74,6 +74,8 @@ class RinariColors {
   static const Color syncOffline = Color(0xFF75747C);
   static const Color syncPending = Color(0xFFC88232);
   static const Color syncError = Color(0xFFC85A32);
+  static const Color warning = Color(0xFFC88232);       // Peringatan / Perlu Rekonsiliasi
+  static const Color warningLight = Color(0xFFFDF8EE);
 
   // Garis Batas & Pembagi
   static const Color border = lightBorder;

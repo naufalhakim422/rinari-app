@@ -189,7 +189,7 @@ void main() {
           type: TransactionType.expense,
           categoryId: 'food',
           walletId: walletIdr.id,
-          journalId: 'personal',
+          journalId: state.activeJournalId,
           timestamp: DateTime(2026, 5, 20, 12, 0),
         ));
 
@@ -200,7 +200,7 @@ void main() {
           type: TransactionType.expense,
           categoryId: 'transport',
           walletId: walletSgd.id,
-          journalId: 'personal',
+          journalId: state.activeJournalId,
           timestamp: DateTime(2026, 5, 20, 14, 0),
         ));
 

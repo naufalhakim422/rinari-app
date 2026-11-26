@@ -149,7 +149,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'food',
         walletId: 'wallet_cash',
-        journalId: 'personal',
+        journalId: 'journal_default',
         timestamp: now,
       );
       final yesterdayTx = TransactionItem(
@@ -159,7 +159,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'transport',
         walletId: 'wallet_cash',
-        journalId: 'personal',
+        journalId: 'journal_default',
         timestamp: now.subtract(const Duration(days: 2)),
       );
 
@@ -188,7 +188,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'education',
         walletId: 'wallet_cash',
-        journalId: 'personal',
+        journalId: 'journal_default',
         timestamp: now.subtract(const Duration(days: 4)),
       );
       final outOfRangeTx = TransactionItem(
@@ -198,7 +198,7 @@ void main() {
         type: TransactionType.expense,
         categoryId: 'entertainment',
         walletId: 'wallet_cash',
-        journalId: 'personal',
+        journalId: 'journal_default',
         timestamp: now.subtract(const Duration(days: 20)),
       );
 

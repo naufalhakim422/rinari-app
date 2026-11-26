@@ -69,6 +69,12 @@ class DriftTransactionRepository implements TransactionRepository {
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
     final isNoteFlag = item.isNote || item.type == TransactionType.note;
 
+    if (!isNoteFlag && item.amount != item.amount.roundToDouble()) {
+      throw ArgumentError(
+        'FRACTIONAL_AMOUNT_NOT_SUPPORTED: Nominal pecahan (${item.amount}) tidak didukung pada skema penyimpanan whole-unit integer SQLite RINARI.',
+      );
+    }
+
     final companion = TransactionEntriesCompanion(
       walletId: Value(item.walletId.isNotEmpty ? item.walletId : null),
       journalId: Value(item.journalId),

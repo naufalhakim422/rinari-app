@@ -14,28 +14,28 @@ class CurrencyFormatter {
         nf = NumberFormat.currency(
           locale: 'en_US',
           symbol: '\$ ',
-          decimalDigits: decimalDigits ?? 2,
+          decimalDigits: decimalDigits ?? 0,
         );
         break;
       case 'EUR':
         nf = NumberFormat.currency(
           locale: 'de_DE',
           symbol: '€ ',
-          decimalDigits: decimalDigits ?? 2,
+          decimalDigits: decimalDigits ?? 0,
         );
         break;
       case 'SGD':
         nf = NumberFormat.currency(
           locale: 'en_SG',
           symbol: 'S\$ ',
-          decimalDigits: decimalDigits ?? 2,
+          decimalDigits: decimalDigits ?? 0,
         );
         break;
       case 'MYR':
         nf = NumberFormat.currency(
           locale: 'ms_MY',
           symbol: 'RM ',
-          decimalDigits: decimalDigits ?? 2,
+          decimalDigits: decimalDigits ?? 0,
         );
         break;
       case 'JPY':
@@ -49,7 +49,7 @@ class CurrencyFormatter {
         nf = NumberFormat.currency(
           locale: 'en_SA',
           symbol: 'SAR ',
-          decimalDigits: decimalDigits ?? 2,
+          decimalDigits: decimalDigits ?? 0,
         );
         break;
       case 'IDR':
@@ -64,7 +64,7 @@ class CurrencyFormatter {
         nf = NumberFormat.currency(
           locale: 'en_US',
           symbol: '$cleanCode ',
-          decimalDigits: decimalDigits ?? 2,
+          decimalDigits: decimalDigits ?? 0,
         );
         break;
     }
@@ -87,6 +87,29 @@ class CurrencyFormatter {
     return upper.length <= 4 ? upper : 'IDR';
   }
 
+  /// Mengembalikan simbol resmi atau representasi mata uang yang ramah pengguna
+  static String getSymbol(String? currency) {
+    final cleanCode = extractCurrencyCode(currency);
+    switch (cleanCode) {
+      case 'USD':
+        return '\$';
+      case 'EUR':
+        return '€';
+      case 'SGD':
+        return 'S\$';
+      case 'MYR':
+        return 'RM';
+      case 'JPY':
+        return '¥';
+      case 'SAR':
+        return 'SAR';
+      case 'IDR':
+        return 'Rp';
+      default:
+        return cleanCode;
+    }
+  }
+
   static String format(
     num amount, {
     String? currency = 'IDR',
@@ -95,7 +118,20 @@ class CurrencyFormatter {
     int? decimalDigits,
   }) {
     final cleanCode = extractCurrencyCode(currency);
-    final formatter = _getFormatter(cleanCode, decimalDigits: decimalDigits);
+    final int resolvedDigits;
+    if (decimalDigits != null) {
+      resolvedDigits = decimalDigits;
+    } else if (cleanCode == 'IDR' || cleanCode == 'JPY') {
+      resolvedDigits = 0;
+    } else {
+      // Aturan integritas penyimpanan whole-unit integer RINARI:
+      // Jika nominal merupakan bilangan bulat (amount == amount.roundToDouble()),
+      // tampilkan dengan 0 digit desimal sehingga tidak memunculkan presisi desimal palsu (.00 / .000).
+      // Jika nominal memiliki pecahan (non-zero fraction), pertahankan 2 digit desimal tanpa menambah pembulatan.
+      resolvedDigits = (amount == amount.roundToDouble()) ? 0 : 2;
+    }
+
+    final formatter = _getFormatter(cleanCode, decimalDigits: resolvedDigits);
     final formatted = formatter.format(amount.abs());
     if (showSign) {
       if (isExpense) {
@@ -107,35 +143,45 @@ class CurrencyFormatter {
     return formatted;
   }
 
-  static String formatDate(DateTime date, {String? pattern}) {
+  static String formatDate(DateTime date, {String? pattern, String? locale}) {
+    final loc = locale ?? 'id_ID';
     if (pattern != null && pattern.isNotEmpty) {
-      return DateFormat(pattern, 'id_ID').format(date);
+      return DateFormat(pattern, loc).format(date);
     }
-    return DateFormat('EEEE, d MMMM yyyy', 'id_ID').format(date);
+    return DateFormat('EEEE, d MMMM yyyy', loc).format(date);
   }
 
-  static String formatShortDate(DateTime date, {String? pattern}) {
+  static String formatShortDate(DateTime date, {String? pattern, String? locale}) {
+    final loc = locale ?? 'id_ID';
     if (pattern != null && pattern.isNotEmpty) {
-      return DateFormat(pattern, 'id_ID').format(date);
+      return DateFormat(pattern, loc).format(date);
     }
-    return DateFormat('d MMM yyyy', 'id_ID').format(date);
+    return DateFormat('d MMM yyyy', loc).format(date);
   }
 
   static String formatTime(DateTime date) {
     return DateFormat('HH:mm').format(date);
   }
 
-  static String formatRelativeDay(DateTime date, {String? pattern}) {
+  static String formatRelativeDay(
+    DateTime date, {
+    String? pattern,
+    String? locale,
+    String? todayLabel,
+    String? yesterdayLabel,
+  }) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final target = DateTime(date.year, date.month, date.day);
 
     final difference = today.difference(target).inDays;
-    if (difference == 0) return 'Hari Ini';
-    if (difference == 1) return 'Kemarin';
+    final isEn = (locale != null && locale.toLowerCase().startsWith('en'));
+    if (difference == 0) return todayLabel ?? (isEn ? 'Today' : 'Hari Ini');
+    if (difference == 1) return yesterdayLabel ?? (isEn ? 'Yesterday' : 'Kemarin');
+    final loc = locale ?? 'id_ID';
     if (pattern != null && pattern.isNotEmpty) {
-      return DateFormat(pattern, 'id_ID').format(date);
+      return DateFormat(pattern, loc).format(date);
     }
-    return DateFormat('d MMMM yyyy', 'id_ID').format(date);
+    return DateFormat('d MMMM yyyy', loc).format(date);
   }
 }

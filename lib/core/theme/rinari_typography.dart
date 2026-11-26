@@ -82,4 +82,7 @@ class RinariTypography {
 
   static TextStyle labelSmallOf(BuildContext context) =>
       labelSmall.copyWith(color: RinariColors.textSecondaryOf(context));
+
+  static TextStyle captionOf(BuildContext context) =>
+      labelSmall.copyWith(color: RinariColors.textSecondaryOf(context));
 }

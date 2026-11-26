@@ -6,7 +6,9 @@ import '../../core/utils/currency_formatter.dart';
 import '../../core/widgets/rinari_balance_card.dart';
 import '../../core/widgets/rinari_journal_item_card.dart';
 import '../../core/widgets/rinari_section_header.dart';
+import '../../l10n/app_localizations.dart';
 import '../journal/transaction_detail_sheet.dart';
+import '../journals/journal_management_screen.dart';
 import '../wallets/wallets_screen.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -21,16 +23,19 @@ class HomeScreen extends StatelessWidget {
     required this.onOpenQuickCapture,
   });
 
-  String _getGreeting() {
+  String _getGreeting(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final hour = DateTime.now().hour;
-    if (hour < 11) return 'Selamat Pagi';
-    if (hour < 15) return 'Selamat Siang';
-    if (hour < 18) return 'Selamat Sore';
-    return 'Selamat Malam';
+    if (hour < 11) return l10n?.greetingMorning ?? 'Selamat Pagi';
+    if (hour < 15) return l10n?.greetingAfternoon ?? 'Selamat Siang';
+    if (hour < 18) return l10n?.greetingEvening ?? 'Selamat Sore';
+    return l10n?.greetingNight ?? 'Selamat Malam';
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) {
@@ -50,17 +55,155 @@ class HomeScreen extends StatelessWidget {
               children: [
                 // Greeting & Date Header
                 Text(
-                  '${_getGreeting()}, ${state.userName}',
+                  '${_getGreeting(context)}, ${state.userName}',
                   style: RinariTypography.titleLargeOf(context).copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  CurrencyFormatter.formatDate(DateTime.now(), pattern: state.dateFormat),
+                  CurrencyFormatter.formatDate(
+                    DateTime.now(),
+                    pattern: state.dateFormat,
+                    locale: state.currentLocale.languageCode,
+                  ),
                   style: RinariTypography.bodyMediumOf(context),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 10),
+
+                // Indikator Jurnal Aktif & Peringatan Rekonsiliasi
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    InkWell(
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => JournalManagementScreen(state: state),
+                          ),
+                        );
+                      },
+                      borderRadius: BorderRadius.circular(20),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: RinariColors.surfaceVariantOf(context),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: RinariColors.borderOf(context)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.book_outlined,
+                              size: 15,
+                              color: Theme.of(context).brightness == Brightness.dark
+                                  ? RinariColors.emerald
+                                  : RinariColors.brandPrimary,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              l10n?.activeJournalPrefix(state.activeJournal?.name ?? 'Personal') ??
+                                  'Jurnal: ${state.activeJournal?.name ?? 'Personal'}',
+                              style: RinariTypography.captionOf(context).copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: RinariColors.textPrimaryOf(context),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              Icons.arrow_drop_down,
+                              size: 18,
+                              color: RinariColors.textSecondaryOf(context),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (state.hasPendingReconciliation)
+                      InkWell(
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => WalletsScreen(state: state),
+                            ),
+                          );
+                        },
+                        borderRadius: BorderRadius.circular(20),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: RinariColors.warning.withOpacity(0.15),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: RinariColors.warning.withOpacity(0.5)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.warning_amber_rounded,
+                                size: 14,
+                                color: RinariColors.warning,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                l10n?.reconciliationRequiredBadge(state.pendingReconciliationWallets.length) ??
+                                    'Rekonsiliasi (${state.pendingReconciliationWallets.length})',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: RinariColors.warning,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+
+                if (state.hasPendingReconciliation) ...[
+                  const SizedBox(height: 10),
+                  InkWell(
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => WalletsScreen(state: state),
+                        ),
+                      );
+                    },
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: RinariColors.warning.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: RinariColors.warning.withOpacity(0.4)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.info_outline, color: RinariColors.warning, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              l10n?.reconciliationWarningBanner(state.pendingReconciliationWallets.length) ??
+                                  'Ada ${state.pendingReconciliationWallets.length} dompet perlu rekonsiliasi kepemilikan. Ketuk untuk selesaikan.',
+                              style: RinariTypography.captionOf(context).copyWith(
+                                color: RinariColors.textPrimaryOf(context),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right, size: 18, color: RinariColors.warning),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
 
                 // Core Balance Card
                 RinariBalanceCard(
@@ -70,7 +213,7 @@ class HomeScreen extends StatelessWidget {
                   monthlyIncome: state.monthlyIncome,
                   monthlyExpense: state.monthlyExpense,
                   expenseChangePercent: state.expenseChangePercent,
-                  currency: state.currencyCode,
+                  currency: state.activeJournalCurrency,
                   balancesByCurrency: state.balancesByCurrency,
                   monthlyIncomeByCurrency: state.monthlyIncomeByCurrency,
                   monthlyExpenseByCurrency: state.monthlyExpenseByCurrency,
@@ -104,14 +247,14 @@ class HomeScreen extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Catat Pengeluaran Baru',
+                                l10n?.quickRecordNewExpense ?? 'Catat Pengeluaran Baru',
                                 style: RinariTypography.titleMedium.copyWith(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
                               Text(
-                                'Ketik "Kopi 18k" atau "Makan siang 25rb"...',
+                                l10n?.quickRecordHint ?? 'Ketik "Kopi 18k" atau "Makan siang 25rb"...',
                                 style: RinariTypography.bodyMedium.copyWith(fontSize: 12),
                               ),
                             ],
@@ -126,8 +269,8 @@ class HomeScreen extends StatelessWidget {
 
                 // Ringkasan Dompet Aktif
                 RinariSectionHeader(
-                  title: 'Dompet & Rekening',
-                  actionText: 'Kelola',
+                  title: l10n?.walletsAndAccounts ?? 'Dompet & Rekening',
+                  actionText: l10n?.manage ?? 'Kelola',
                   onActionTap: () {
                     Navigator.push(
                       context,
@@ -142,8 +285,8 @@ class HomeScreen extends StatelessWidget {
 
                 // Aktivitas Terbaru (Recent Transactions)
                 RinariSectionHeader(
-                  title: 'Aktivitas Terbaru',
-                  actionText: 'Lihat Semua Jurnal',
+                  title: l10n?.recentActivity ?? 'Aktivitas Terbaru',
+                  actionText: l10n?.viewAllJournal ?? 'Lihat Semua Jurnal',
                   onActionTap: onNavigateToJournal,
                 ),
 
@@ -158,7 +301,7 @@ class HomeScreen extends StatelessWidget {
                     ),
                     child: Center(
                       child: Text(
-                        'Belum ada transaksi tercatat hari ini.',
+                        l10n?.noTransactionsToday ?? 'Belum ada transaksi tercatat hari ini.',
                         style: RinariTypography.bodyMediumOf(context),
                       ),
                     ),
@@ -242,7 +385,7 @@ class HomeScreen extends StatelessWidget {
                   alignment: Alignment.centerLeft,
                   child: Text(
                     state.isBalanceMasked
-                        ? '${wallet.currency} ••••••'
+                        ? '${CurrencyFormatter.getSymbol(wallet.currency)} ••••••'
                         : CurrencyFormatter.format(wallet.balance, currency: wallet.currency),
                     style: RinariTypography.financialAmount.copyWith(
                       fontSize: 13,

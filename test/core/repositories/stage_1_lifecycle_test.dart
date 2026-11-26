@@ -82,10 +82,10 @@ void main() {
       expect(driftAud.db, same(customDb));
     });
 
-    test('3. Database V2 is successfully initialized with schemaVersion 2 and active foreign keys', () async {
+    test('3. Database is successfully initialized with schemaVersion 3 and active foreign keys', () async {
       final repos = RinariRepositories.create(executor: NativeDatabase.memory());
 
-      expect(repos.db.schemaVersion, 2);
+      expect(repos.db.schemaVersion, 3);
 
       // Trigger connection and verify connectivity
       final row = await repos.db.customSelect('SELECT 1 AS probe').getSingle();
@@ -159,9 +159,9 @@ void main() {
       final walletsCount = await repos.db.customSelect('SELECT COUNT(*) as c FROM wallets').getSingle();
       expect(walletsCount.read<int>('c'), 0);
 
-      // Verify journal_contexts table is 100% empty
+      // Verify journal_contexts table has exactly 1 default journal ('Personal')
       final journalsCount = await repos.db.customSelect('SELECT COUNT(*) as c FROM journal_contexts').getSingle();
-      expect(journalsCount.read<int>('c'), 0);
+      expect(journalsCount.read<int>('c'), 1);
 
       // Verify transactions table is 100% empty
       final txCount = await repos.db.customSelect('SELECT COUNT(*) as c FROM transactions').getSingle();
@@ -367,9 +367,9 @@ void main() {
       await db.customStatement('CREATE TRIGGER trg_block_tx_physical_delete_renamed BEFORE DELETE ON transactions BEGIN SELECT 1; END;');
       await db.customStatement('CREATE TRIGGER trg_extra_dummy_trigger AFTER INSERT ON wallets BEGIN SELECT 1; END;');
 
-      // Total count is still 31 (more than 30), but mandatory trigger is missing!
+      // Total count is still 40 (more than 39), but mandatory trigger is missing!
       final countRow = await db.customSelect("SELECT count(*) as c FROM sqlite_master WHERE type='trigger';").getSingle();
-      expect(countRow.read<int>('c'), greaterThanOrEqualTo(30));
+      expect(countRow.read<int>('c'), greaterThanOrEqualTo(39));
 
       final repos = RinariRepositories.fromDatabase(db);
       await expectLater(
