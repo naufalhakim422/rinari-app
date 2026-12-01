@@ -23,7 +23,12 @@ abstract class TransactionRepository {
   });
 
   /// Memperbarui atribut bisnis transaksi (otomatis mewajibkan sync_status = PENDING melalui trigger)
-  Future<void> updateTransaction(TransactionItem item, {String? syncStatus});
+  Future<void> updateTransaction(
+    TransactionItem item, {
+    String? syncStatus,
+    String? originalCurrencyCode,
+    String? convertedCurrencyCode,
+  });
 
   /// Menghapus transaksi secara logis (soft-delete: is_deleted = 1, deleted_at = now)
   Future<void> softDeleteTransaction(String id);

@@ -20,6 +20,7 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
   final TextEditingController _balanceController = TextEditingController();
   WalletType _selectedType = WalletType.bank;
   late String _selectedCurrency;
+  bool _isSaving = false;
 
   static const List<String> _supportedCurrencies = ['IDR', 'MYR', 'SGD', 'JPY', 'SAR', 'USD', 'EUR'];
 
@@ -38,7 +39,8 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
     super.dispose();
   }
 
-  void _saveWallet() {
+  Future<void> _saveWallet() async {
+    if (_isSaving) return;
     final l10n = AppLocalizations.of(context);
     final name = _nameController.text.trim();
     if (name.isEmpty) {
@@ -86,20 +88,35 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
       currency: _selectedCurrency,
     );
 
-    widget.state.addWallet(newWallet);
-    Navigator.pop(context);
+    setState(() => _isSaving = true);
+    final messenger = ScaffoldMessenger.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    try {
+      await widget.state.addWallet(newWallet);
+      if (!mounted) return;
+      Navigator.pop(context);
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          l10n?.walletAddedSuccess(name, widget.state.activeJournal?.name ?? '') ??
-              'Dompet "$name" berhasil ditambahkan ke jurnal ${widget.state.activeJournal?.name ?? ''}',
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            l10n?.walletAddedSuccess(name, widget.state.activeJournal?.name ?? '') ??
+                'Dompet "$name" berhasil ditambahkan ke jurnal ${widget.state.activeJournal?.name ?? ''}',
+          ),
+          backgroundColor: isDark
+              ? RinariColors.emerald
+              : RinariColors.brandPrimary,
         ),
-        backgroundColor: Theme.of(context).brightness == Brightness.dark
-            ? RinariColors.emerald
-            : RinariColors.brandPrimary,
-      ),
-    );
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Gagal menyimpan dompet: $e'),
+          backgroundColor: RinariColors.expense,
+        ),
+      );
+    }
   }
 
   String _getWalletTypeTitle(WalletType type, AppLocalizations? l10n) {
@@ -233,8 +250,14 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: _saveWallet,
-                child: Text(l10n?.saveWallet ?? 'Simpan Sumber Dana'),
+                onPressed: _isSaving ? null : _saveWallet,
+                child: _isSaving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(l10n?.saveWallet ?? 'Simpan Sumber Dana'),
               ),
             ),
           ],

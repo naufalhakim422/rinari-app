@@ -48,8 +48,8 @@ class DriftJournalRepository implements JournalRepository {
       journal,
       colorValue: colorValue,
     );
-    if (journal.isDefault) {
-      await db.transaction(() async {
+    await db.transaction(() async {
+      if (journal.isDefault) {
         final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
         await (db.update(db.journalContextEntries)..where((t) => t.isDefault.equals(1))).write(
           JournalContextEntriesCompanion(
@@ -57,11 +57,10 @@ class DriftJournalRepository implements JournalRepository {
             updatedAt: Value(nowMs),
           ),
         );
-        await db.into(db.journalContextEntries).insert(companion);
-      });
-    } else {
+      }
       await db.into(db.journalContextEntries).insert(companion);
-    }
+      await db.seedDefaultCategoriesForJournal(journal.id);
+    });
   }
 
   @override
@@ -113,13 +112,16 @@ class DriftJournalRepository implements JournalRepository {
   @override
   Future<void> unarchiveJournal(String id) async {
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
-    await (db.update(db.journalContextEntries)..where((t) => t.id.equals(id))).write(
-      JournalContextEntriesCompanion(
-        isArchived: const Value(0),
-        archivedAt: const Value(null),
-        updatedAt: Value(nowMs),
-      ),
-    );
+    await db.transaction(() async {
+      await (db.update(db.journalContextEntries)..where((t) => t.id.equals(id))).write(
+        JournalContextEntriesCompanion(
+          isArchived: const Value(0),
+          archivedAt: const Value(null),
+          updatedAt: Value(nowMs),
+        ),
+      );
+      await db.seedDefaultCategoriesForJournal(id, epochMs: nowMs);
+    });
   }
 
   @override

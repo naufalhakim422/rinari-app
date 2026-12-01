@@ -23,11 +23,15 @@ class ProfileScreen extends StatelessWidget {
     final nameCtrl = TextEditingController(text: state.userName);
     String selectedAvatar = state.userAvatar;
     String? selectedPhotoPath = state.userPhotoPath;
+    bool isSaving = false;
+    final messenger = ScaffoldMessenger.of(context);
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
+        builder: (ctx, setDialogState) => PopScope(
+          canPop: !isSaving,
+          child: AlertDialog(
           backgroundColor: RinariColors.surfaceOf(context),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Text(l10n?.editUserProfile ?? 'Ubah Profil Pengguna', style: RinariTypography.titleMedium),
@@ -160,28 +164,51 @@ class ProfileScreen extends StatelessWidget {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
+              onPressed: isSaving ? null : () => Navigator.pop(ctx),
               child: Text(l10n?.cancel ?? 'Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
             ),
             ElevatedButton(
-              onPressed: () {
-                state.updateProfile(
-                  name: nameCtrl.text,
-                  avatar: selectedAvatar,
-                  photoPath: selectedPhotoPath,
-                );
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(l10n?.profileUpdatedSuccess ?? 'Profil berhasil diperbarui'),
-                    backgroundColor: RinariColors.brandPrimary,
-                  ),
-                );
-              },
-              child: Text(l10n?.save ?? 'Simpan'),
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      setDialogState(() => isSaving = true);
+                      try {
+                        await state.updateProfile(
+                          name: nameCtrl.text,
+                          avatar: selectedAvatar,
+                          photoPath: selectedPhotoPath,
+                        );
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(l10n?.profileUpdatedSuccess ?? 'Profil berhasil diperbarui'),
+                            backgroundColor: RinariColors.brandPrimary,
+                          ),
+                        );
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setDialogState(() => isSaving = false);
+                        }
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text('Gagal memperbarui profil: $e'),
+                            backgroundColor: RinariColors.expense,
+                          ),
+                        );
+                      }
+                    },
+              child: isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : Text(l10n?.save ?? 'Simpan'),
             ),
           ],
         ),
+      ),
       ),
     );
   }

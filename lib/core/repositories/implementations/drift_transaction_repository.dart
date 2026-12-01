@@ -65,7 +65,12 @@ class DriftTransactionRepository implements TransactionRepository {
   }
 
   @override
-  Future<void> updateTransaction(TransactionItem item, {String? syncStatus}) async {
+  Future<void> updateTransaction(
+    TransactionItem item, {
+    String? syncStatus,
+    String? originalCurrencyCode,
+    String? convertedCurrencyCode,
+  }) async {
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
     final isNoteFlag = item.isNote || item.type == TransactionType.note;
 
@@ -82,6 +87,12 @@ class DriftTransactionRepository implements TransactionRepository {
       type: Value(CategoryMapper.mapTypeToDb(item.type)),
       amount: Value(isNoteFlag ? 0 : item.amount.round()),
       convertedAmount: Value(isNoteFlag ? 0 : item.amount.round()),
+      originalCurrencyCode: originalCurrencyCode != null
+          ? Value(originalCurrencyCode.toUpperCase())
+          : const Value.absent(),
+      convertedCurrencyCode: convertedCurrencyCode != null
+          ? Value(convertedCurrencyCode.toUpperCase())
+          : const Value.absent(),
       timestamp: Value(item.timestamp.millisecondsSinceEpoch),
       timezoneOffsetMinutes: Value(item.timestamp.timeZoneOffset.inMinutes.clamp(-720, 840)),
       description: Value(item.description),

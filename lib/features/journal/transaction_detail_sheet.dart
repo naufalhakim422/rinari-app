@@ -30,6 +30,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
   late String _selectedWalletId;
   late TransactionType _selectedType;
   bool _isEditing = false;
+  bool _isSaving = false;
 
   List<CategoryItem> get _availableCategories {
     final jId = widget.item.journalId;
@@ -64,7 +65,8 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
     super.dispose();
   }
 
-  void _saveChanges() {
+  Future<void> _saveChanges() async {
+    if (_isSaving) return;
     final l10n = AppLocalizations.of(context);
     final desc = _descController.text.trim();
     if (desc.isEmpty) {
@@ -118,16 +120,31 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
       isNote: _selectedType == TransactionType.note,
     );
 
-    widget.state.updateTransaction(updated);
-    Navigator.pop(context);
+    setState(() => _isSaving = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await widget.state.updateTransaction(updated);
+      if (!mounted) return;
+      Navigator.pop(context);
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(l10n?.saveChangesSuccess ?? 'Perubahan catatan berhasil disimpan'),
-        backgroundColor: RinariColors.brandPrimary,
-        duration: const Duration(seconds: 2),
-      ),
-    );
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(l10n?.saveChangesSuccess ?? 'Perubahan catatan berhasil disimpan'),
+          backgroundColor: RinariColors.brandPrimary,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Gagal memperbarui transaksi: $e'),
+          backgroundColor: RinariColors.expense,
+          duration: const Duration(seconds: 3),
+        ),
+      );
+    }
   }
 
   void _confirmDelete() {
@@ -149,18 +166,34 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
             child: Text(l10n?.cancel ?? 'Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
           ),
           ElevatedButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(ctx);
-              Navigator.pop(context);
-              widget.state.deleteTransaction(widget.item.id);
+              if (_isSaving) return;
+              setState(() => _isSaving = true);
+              final messenger = ScaffoldMessenger.of(context);
+              try {
+                await widget.state.deleteTransaction(widget.item.id);
+                if (!mounted) return;
+                Navigator.pop(context);
 
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(l10n?.deleteSuccess ?? 'Catatan berhasil dihapus'),
-                  backgroundColor: RinariColors.expense,
-                  duration: const Duration(seconds: 2),
-                ),
-              );
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text(l10n?.deleteSuccess ?? 'Catatan berhasil dihapus'),
+                    backgroundColor: RinariColors.expense,
+                    duration: const Duration(seconds: 2),
+                  ),
+                );
+              } catch (e) {
+                if (!mounted) return;
+                setState(() => _isSaving = false);
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text('Gagal menghapus transaksi: $e'),
+                    backgroundColor: RinariColors.expense,
+                    duration: const Duration(seconds: 3),
+                  ),
+                );
+              }
             },
             style: ElevatedButton.styleFrom(backgroundColor: RinariColors.expense),
             child: Text(l10n?.deletePermanently ?? 'Hapus Permanen'),
@@ -461,7 +494,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                   Expanded(
                     flex: 2,
                     child: ElevatedButton(
-                      onPressed: _saveChanges,
+                      onPressed: _isSaving ? null : _saveChanges,
                       child: Text(l10n?.saveChanges ?? 'Simpan Perubahan'),
                     ),
                   ),

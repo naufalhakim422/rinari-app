@@ -119,7 +119,7 @@ void main() {
     // 2. Wallet Management: 4 Types & Active Journal Scoping
     // ========================================================================
     group('2. Wallet Management & 4 Types', () {
-      test('Create 4 wallet types (Cash, Bank, E-Wallet, Savings) scoped to active journal', () {
+      test('Create 4 wallet types (Cash, Bank, E-Wallet, Savings) scoped to active journal', () async {
         final wCash = Wallet(
           id: 'w_cash_1',
           journalId: state.activeJournalId,
@@ -153,10 +153,10 @@ void main() {
           balance: 0.0,
         );
 
-        state.addWallet(wCash);
-        state.addWallet(wBank);
-        state.addWallet(wEwallet);
-        state.addWallet(wSavings);
+        await state.addWallet(wCash);
+        await state.addWallet(wBank);
+        await state.addWallet(wEwallet);
+        await state.addWallet(wSavings);
 
         expect(state.activeWallets.length, equals(4));
         expect(state.activeWallets.map((w) => w.type).toSet(), equals({
@@ -650,7 +650,7 @@ void main() {
           balance: 2000000.0,
           reconciliationStatus: 'PENDING_USER_RESOLUTION',
         );
-        state.addWallet(pendingWallet);
+        await state.addWallet(pendingWallet);
 
         await tester.pumpWidget(
           MaterialApp(
@@ -674,7 +674,7 @@ void main() {
           icon: Icons.inventory_2_outlined,
           isArchived: true,
         );
-        state.addJournal(archivedJ);
+        await state.addJournal(archivedJ);
 
         await tester.pumpWidget(
           MaterialApp(

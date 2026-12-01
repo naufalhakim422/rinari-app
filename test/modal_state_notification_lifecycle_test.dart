@@ -139,14 +139,14 @@ void main() {
       expect(app.themeMode, equals(ThemeMode.system));
 
       // Switch to Dark Theme
-      state.setThemeMode(ThemeMode.dark);
+      await state.setThemeMode(ThemeMode.dark);
       await tester.pumpAndSettle();
 
       app = tester.widget<MaterialApp>(find.byType(MaterialApp));
       expect(app.themeMode, equals(ThemeMode.dark));
 
       // Switch to Light Theme
-      state.setThemeMode(ThemeMode.light);
+      await state.setThemeMode(ThemeMode.light);
       await tester.pumpAndSettle();
 
       app = tester.widget<MaterialApp>(find.byType(MaterialApp));
@@ -189,7 +189,7 @@ void main() {
         balance: 500000,
         currency: 'IDR',
       );
-      state.addWallet(testWallet);
+      await state.addWallet(testWallet);
       await tester.pumpAndSettle();
 
       // Mount RinariApp

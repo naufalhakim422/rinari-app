@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:drift/drift.dart' show QueryExecutor;
+import '../database/rinari_database.dart';
 import '../models/rinari_tier.dart';
 import '../models/reminder_item.dart';
 import '../repositories/rinari_repositories.dart';
@@ -44,6 +45,9 @@ enum JournalPeriodFilter {
 
 class RinariState extends ChangeNotifier {
   final PreferencesService _prefs;
+  final bool _ownsPreferences;
+  bool _prefsLoaded = false;
+  Future<void>? _prefsInitFuture;
   RinariRepositories? _repos;
   final QueryExecutor? _databaseExecutor;
   final bool _ownsRepositories;
@@ -54,6 +58,12 @@ class RinariState extends ChangeNotifier {
   Object? _initializationError;
   Future<void>? _initFuture;
   Future<void>? _disposeFuture;
+  final Set<String> _archivingWalletIds = <String>{};
+  final Set<String> _mutatingJournalIds = <String>{};
+  bool _isResetting = false;
+
+  bool get _isHeadlessMemoryOnlyHarness =>
+      _ownsPreferences && _repos == null && !_prefs.isInitialized && !_prefsLoaded;
 
   // Data Koleksi
   List<TransactionItem> _transactions = [];
@@ -122,13 +132,13 @@ class RinariState extends ChangeNotifier {
     NotificationService? notificationService,
     bool autoInitialize = false,
   })  : _prefs = preferencesService ?? PreferencesService(),
+        _ownsPreferences = preferencesService == null,
         _repos = repositories,
         _databaseExecutor = databaseExecutor,
         _notificationService =
             notificationService ?? LocalNotificationService(),
         _ownsRepositories = repositories == null {
     _initializeMockData();
-    _initPreferences();
     if (autoInitialize) {
       initialize();
     }
@@ -175,9 +185,12 @@ class RinariState extends ChangeNotifier {
       late final List<TransactionItem> loadedTransactions;
       late final JournalContext? defaultJournal;
 
+      // Backfill idempoten kategori default untuk jurnal lama yang belum berkategori
+      await _repos!.db.backfillMissingDefaultCategories();
+
       await _repos!.db.transaction(() async {
         loadedWallets = await _repos!.wallets.getAllWallets(includeArchived: true);
-        loadedJournals = await _repos!.journals.getAllJournals();
+        loadedJournals = await _repos!.journals.getAllJournals(includeArchived: true);
         loadedCategories = await _repos!.categories.getAllCategories();
         loadedTransactions = await _repos!.transactions.getTransactions(includeDeleted: false);
         defaultJournal = await _repos!.journals.getDefaultJournal();
@@ -188,16 +201,17 @@ class RinariState extends ChangeNotifier {
         return;
       }
 
-      // Resolve Active Journal ID safely
+      // Resolve Active Journal ID safely (must NEVER pick an archived journal)
+      final activeLoadedJournals = loadedJournals.where((j) => !j.isArchived).toList();
       String? resolvedJournalId;
-      if (loadedJournals.isNotEmpty) {
-        if (defaultJournal != null) {
+      if (activeLoadedJournals.isNotEmpty) {
+        if (defaultJournal != null && !defaultJournal!.isArchived) {
           resolvedJournalId = defaultJournal!.id;
         } else if (_activeJournalId != null &&
-            loadedJournals.any((j) => j.id == _activeJournalId)) {
+            activeLoadedJournals.any((j) => j.id == _activeJournalId)) {
           resolvedJournalId = _activeJournalId;
         } else {
-          resolvedJournalId = loadedJournals.first.id;
+          resolvedJournalId = activeLoadedJournals.first.id;
         }
       } else {
         resolvedJournalId = null;
@@ -306,8 +320,19 @@ class RinariState extends ChangeNotifier {
   }
 
   Future<void> _initPreferences() async {
+    if (_prefsLoaded) return;
+    if (_prefsInitFuture != null) return _prefsInitFuture!;
+    _prefsInitFuture = _performInitPreferences();
+    try {
+      await _prefsInitFuture;
+    } finally {
+      _prefsInitFuture = null;
+    }
+  }
+
+  Future<void> _performInitPreferences() async {
     await _prefs.init();
-    if (_isDisposed) return;
+    if (_isDisposed || _prefsLoaded) return;
     _themeMode = _prefs.getThemeMode();
     _dateFormat = _prefs.getDateFormat();
     _currency = _prefs.getCurrency();
@@ -316,6 +341,7 @@ class RinariState extends ChangeNotifier {
     _userAvatar = _prefs.getUserAvatar();
     _userPhotoPath = _prefs.getUserPhotoPath();
     _reminders = _prefs.getReminders();
+    _prefsLoaded = true;
     if (!_isDisposed) {
       notifyListeners();
     }
@@ -370,6 +396,9 @@ class RinariState extends ChangeNotifier {
   /// Seluruh jurnal (non-arsip secara default)
   List<JournalContext> get journals => List.unmodifiable(_journals.where((j) => !j.isArchived));
 
+  /// Alias eksplisit untuk jurnal aktif non-arsip
+  List<JournalContext> get activeJournals => journals;
+
   /// Seluruh jurnal yang diarsipkan
   List<JournalContext> get archivedJournals => List.unmodifiable(_journals.where((j) => j.isArchived));
 
@@ -398,7 +427,7 @@ class RinariState extends ChangeNotifier {
 
   JournalContext? get activeJournal {
     if (_activeJournalId == null || _activeJournalId!.isEmpty) return null;
-    final match = _journals.where((j) => j.id == _activeJournalId);
+    final match = _journals.where((j) => j.id == _activeJournalId && !j.isArchived);
     if (match.isNotEmpty) return match.first;
     return null;
   }
@@ -801,66 +830,132 @@ class RinariState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setThemeMode(ThemeMode mode) {
+  Future<void> setThemeMode(ThemeMode mode) async {
+    if (_isHeadlessMemoryOnlyHarness) {
+      _themeMode = mode;
+      notifyListeners();
+      return;
+    }
+
+    await _initPreferences();
+    await _prefs.setThemeMode(mode);
+    if (_isDisposed) return;
     _themeMode = mode;
-    _prefs.setThemeMode(mode);
     notifyListeners();
   }
 
-  void setDateFormat(String format) {
+  Future<void> setDateFormat(String format) async {
+    if (_isHeadlessMemoryOnlyHarness) {
+      _dateFormat = format;
+      notifyListeners();
+      return;
+    }
+
+    await _initPreferences();
+    await _prefs.setDateFormat(format);
+    if (_isDisposed) return;
     _dateFormat = format;
-    _prefs.setDateFormat(format);
     notifyListeners();
   }
 
   /// Mengatur preferensi mata uang bawaan untuk pembuatan dompet baru.
   /// Perubahan preferensi ini TIDAK mengubah mata uang, nominal, atau saldo dompet dan transaksi yang sudah ada.
-  void setCurrency(String currency) {
-    _currency = currency;
-    _prefs.setCurrency(currency);
-    notifyListeners();
-  }
-
-  void setLanguage(String lang) {
-    _language = lang;
-    _prefs.setLanguage(lang);
-    if (_reminders.any((r) => r.isEnabled)) {
-      _syncScheduledReminders();
+  Future<void> setCurrency(String currency) async {
+    if (_isHeadlessMemoryOnlyHarness) {
+      _currency = currency;
+      notifyListeners();
+      return;
     }
+
+    await _initPreferences();
+    await _prefs.setCurrency(currency);
+    if (_isDisposed) return;
+    _currency = currency;
     notifyListeners();
   }
 
-  void updateProfile({
+  Future<void> setLanguage(String lang) async {
+    if (_isHeadlessMemoryOnlyHarness) {
+      _language = lang;
+      notifyListeners();
+      return;
+    }
+
+    await _initPreferences();
+    await _prefs.setLanguage(lang);
+    if (_isDisposed) return;
+    _language = lang;
+    notifyListeners();
+    if (_reminders.any((r) => r.isEnabled)) {
+      try {
+        await _syncScheduledReminders();
+      } catch (e) {
+        debugPrint('RinariState: notification sync after setLanguage failed: $e');
+      }
+    }
+  }
+
+  Future<void> updateProfile({
     required String name,
     required String avatar,
     String? photoPath,
-  }) {
-    _userName = name.trim().isEmpty ? 'Pengguna RINARI' : name.trim();
+  }) async {
+    final nextName = name.trim().isEmpty ? 'Pengguna RINARI' : name.trim();
+    if (_isHeadlessMemoryOnlyHarness) {
+      _userName = nextName;
+      _userAvatar = avatar;
+      _userPhotoPath = photoPath;
+      notifyListeners();
+      return;
+    }
+
+    await _initPreferences();
+    await _prefs.saveProfilePreferences(
+      name: nextName,
+      avatar: avatar,
+      photoPath: photoPath,
+    );
+    if (_isDisposed) return;
+    _userName = nextName;
     _userAvatar = avatar;
     _userPhotoPath = photoPath;
-    _prefs.setUserName(_userName);
-    _prefs.setUserAvatar(_userAvatar);
-    _prefs.setUserPhotoPath(_userPhotoPath);
     notifyListeners();
   }
 
   Future<void> setCustomPhoto(String path) async {
-    _userPhotoPath = path;
+    if (_isHeadlessMemoryOnlyHarness) {
+      _userPhotoPath = path;
+      notifyListeners();
+      return;
+    }
+
+    await _initPreferences();
     await _prefs.setUserPhotoPath(path);
+    if (_isDisposed) return;
+    _userPhotoPath = path;
     notifyListeners();
   }
 
   Future<void> removeCustomPhoto() async {
-    if (_userPhotoPath != null) {
+    final oldPath = _userPhotoPath;
+    if (_isHeadlessMemoryOnlyHarness) {
+      _userPhotoPath = null;
+      notifyListeners();
+      return;
+    }
+
+    await _initPreferences();
+    await _prefs.setUserPhotoPath(null);
+    if (oldPath != null) {
       try {
-        final f = File(_userPhotoPath!);
+        final f = File(oldPath);
         if (f.existsSync()) {
           await f.delete();
         }
       } catch (_) {}
     }
+    if (_isDisposed) return;
     _userPhotoPath = null;
-    await _prefs.setUserPhotoPath(null);
     notifyListeners();
   }
 
@@ -1078,9 +1173,52 @@ class RinariState extends ChangeNotifier {
     }
   }
 
-  void _validateTransactionJournalOwnership(TransactionItem item) {
+  void _validateTransactionJournalOwnership(
+    TransactionItem item, {
+    bool forNewTransaction = true,
+  }) {
+    final isFinancial = !item.isNote && item.type != TransactionType.note;
+
+    if (_repos != null && item.journalId.trim().isEmpty) {
+      throw ArgumentError(
+        'TX_JOURNAL_REQUIRED: Transaksi wajib memiliki journal_id yang valid.',
+      );
+    }
+
+    if (_repos != null && _journals.isNotEmpty) {
+      final jMatches = _journals.where((j) => j.id == item.journalId);
+      if (jMatches.isEmpty) {
+        throw ArgumentError(
+          'TX_JOURNAL_NOT_FOUND: Jurnal ${item.journalId} tidak ditemukan.',
+        );
+      }
+      if (forNewTransaction && jMatches.first.isArchived) {
+        throw StateError(
+          'TX_JOURNAL_ARCHIVED: Jurnal ${item.journalId} telah diarsipkan dan tidak dapat menerima transaksi baru.',
+        );
+      }
+    }
+
+    if (isFinancial) {
+      if (item.walletId.trim().isEmpty) {
+        throw ArgumentError(
+          'TX_WALLET_REQUIRED: Transaksi finansial wajib memiliki wallet_id yang valid.',
+        );
+      }
+      if (item.categoryId.trim().isEmpty) {
+        throw ArgumentError(
+          'TX_CATEGORY_REQUIRED: Transaksi finansial wajib memiliki category_id yang valid.',
+        );
+      }
+    }
+
     if (item.walletId.isNotEmpty) {
       final wMatches = _wallets.where((w) => w.id == item.walletId);
+      if (_repos != null && isFinancial && wMatches.isEmpty) {
+        throw ArgumentError(
+          'TX_WALLET_NOT_FOUND: Dompet ${item.walletId} tidak ditemukan.',
+        );
+      }
       if (wMatches.isNotEmpty) {
         final w = wMatches.first;
         if (w.journalId.isNotEmpty && item.journalId.isNotEmpty && w.journalId != item.journalId) {
@@ -1088,10 +1226,21 @@ class RinariState extends ChangeNotifier {
             'TX_WALLET_JOURNAL_MISMATCH: Dompet ${w.id} (jurnal: ${w.journalId}) tidak cocok dengan jurnal transaksi (${item.journalId}).',
           );
         }
+        if (forNewTransaction && w.isArchived) {
+          throw StateError(
+            'TX_WALLET_ARCHIVED: Dompet ${w.id} sudah diarsipkan dan tidak dapat digunakan untuk transaksi baru.',
+          );
+        }
       }
     }
+
     if (item.categoryId.isNotEmpty) {
       final cMatches = _categories.where((c) => c.id == item.categoryId);
+      if (_repos != null && isFinancial && cMatches.isEmpty) {
+        throw ArgumentError(
+          'TX_CATEGORY_NOT_FOUND: Kategori ${item.categoryId} tidak ditemukan.',
+        );
+      }
       if (cMatches.isNotEmpty) {
         final c = cMatches.first;
         if (c.journalId.isNotEmpty && item.journalId.isNotEmpty && c.journalId != item.journalId) {
@@ -1099,33 +1248,158 @@ class RinariState extends ChangeNotifier {
             'TX_CATEGORY_JOURNAL_MISMATCH: Kategori ${c.id} (jurnal: ${c.journalId}) tidak cocok dengan jurnal transaksi (${item.journalId}).',
           );
         }
+        if (isFinancial && c.type != item.type) {
+          throw ArgumentError(
+            'TX_CATEGORY_TYPE_MISMATCH: Tipe kategori ${c.id} (${c.type}) tidak sesuai dengan tipe transaksi (${item.type}).',
+          );
+        }
       }
     }
   }
 
-  /// Tambah satu transaksi baru
-  void addTransaction(TransactionItem item) {
-    _validateTransactionJournalOwnership(item);
+  Future<void> _validateTransactionDatabaseReferences(
+    TransactionItem item, {
+    bool forNewTransaction = true,
+  }) async {
+    if (_repos == null) return;
+    final isFinancial = !item.isNote && item.type != TransactionType.note;
+
+    final journal = await _repos!.journals.getJournalById(item.journalId);
+    if (journal == null) {
+      throw ArgumentError(
+        'TX_JOURNAL_NOT_FOUND: Jurnal ${item.journalId} tidak tersedia di database.',
+      );
+    }
+    if (forNewTransaction && journal.isArchived) {
+      throw StateError(
+        'TX_JOURNAL_ARCHIVED: Jurnal ${item.journalId} telah diarsipkan di database.',
+      );
+    }
+
+    if (isFinancial || item.walletId.trim().isNotEmpty) {
+      final wallet = await _repos!.wallets.getWalletById(item.walletId);
+      if (wallet == null) {
+        throw ArgumentError(
+          'TX_WALLET_NOT_FOUND: Dompet ${item.walletId} tidak tersedia di database.',
+        );
+      }
+      if (wallet.journalId != item.journalId) {
+        throw ArgumentError(
+          'TX_WALLET_JOURNAL_MISMATCH: Dompet ${wallet.id} (jurnal: ${wallet.journalId}) tidak sesuai dengan jurnal ${item.journalId}.',
+        );
+      }
+      if (forNewTransaction && wallet.isArchived) {
+        throw StateError(
+          'TX_WALLET_ARCHIVED: Dompet ${wallet.id} berstatus arsip di database.',
+        );
+      }
+    }
+
+    if (isFinancial || item.categoryId.trim().isNotEmpty) {
+      final category = await _repos!.categories.getCategoryById(item.categoryId);
+      if (category == null) {
+        throw ArgumentError(
+          'TX_CATEGORY_NOT_FOUND: Kategori ${item.categoryId} tidak tersedia di database.',
+        );
+      }
+      if (category.journalId != item.journalId) {
+        throw ArgumentError(
+          'TX_CATEGORY_JOURNAL_MISMATCH: Kategori ${category.id} (jurnal: ${category.journalId}) tidak sesuai dengan jurnal ${item.journalId}.',
+        );
+      }
+      if (isFinancial && category.type != item.type) {
+        throw ArgumentError(
+          'TX_CATEGORY_TYPE_MISMATCH: Tipe kategori ${category.id} (${category.type}) tidak cocok dengan transaksi (${item.type}).',
+        );
+      }
+    }
+  }
+
+  void _validateTransactionAmount(TransactionItem item) {
+    if (item.isNote || item.type == TransactionType.note || item.amount == 0) {
+      return;
+    }
+    if (item.amount != item.amount.roundToDouble()) {
+      throw ArgumentError(
+        'FRACTIONAL_AMOUNT_NOT_SUPPORTED: Nominal pecahan (${item.amount}) tidak didukung pada skema penyimpanan whole-unit integer RINARI.',
+      );
+    }
+  }
+
+  String _resolveWalletCurrency(TransactionItem item) {
+    if (item.walletId.isNotEmpty) {
+      final wMatches = _wallets.where((w) => w.id == item.walletId);
+      if (wMatches.isNotEmpty) {
+        return wMatches.first.currency.toUpperCase();
+      }
+    }
+    return 'IDR';
+  }
+
+  /// Tambah satu transaksi baru (persisten ke SQLite jika repository aktif)
+  Future<void> addTransaction(TransactionItem item) async {
+    _validateTransactionJournalOwnership(item, forNewTransaction: true);
+    _validateTransactionAmount(item);
+
+    if (_repos != null) {
+      await _validateTransactionDatabaseReferences(item, forNewTransaction: true);
+      final walletCurrency = _resolveWalletCurrency(item);
+      await _repos!.transactions.createTransaction(
+        item,
+        originalCurrencyCode: walletCurrency,
+        convertedCurrencyCode: walletCurrency,
+      );
+    }
+
     _transactions.insert(0, item);
     _applyWalletImpact(item, isAddition: true);
     notifyListeners();
   }
 
-  /// Tambah batch transaksi dari multi-item Quick Capture
-  void addTransactions(List<TransactionItem> items) {
+  /// Tambah batch transaksi dari multi-item Quick Capture secara atomik
+  Future<void> addTransactions(List<TransactionItem> items) async {
+    if (items.isEmpty) return;
     for (final item in items) {
-      _validateTransactionJournalOwnership(item);
+      _validateTransactionJournalOwnership(item, forNewTransaction: true);
+      _validateTransactionAmount(item);
+    }
+
+    if (_repos != null) {
+      await _repos!.db.transaction(() async {
+        for (final item in items) {
+          await _validateTransactionDatabaseReferences(item, forNewTransaction: true);
+          final walletCurrency = _resolveWalletCurrency(item);
+          await _repos!.transactions.createTransaction(
+            item,
+            originalCurrencyCode: walletCurrency,
+            convertedCurrencyCode: walletCurrency,
+          );
+        }
+      });
+    }
+
+    for (final item in items) {
       _transactions.insert(0, item);
       _applyWalletImpact(item, isAddition: true);
     }
     notifyListeners();
   }
 
-  /// Update / Edit transaksi
-  void updateTransaction(TransactionItem updated) {
-    _validateTransactionJournalOwnership(updated);
+  /// Update / Edit transaksi (persisten ke SQLite jika repository aktif)
+  Future<void> updateTransaction(TransactionItem updated) async {
+    _validateTransactionJournalOwnership(updated, forNewTransaction: false);
+    _validateTransactionAmount(updated);
     final index = _transactions.indexWhere((t) => t.id == updated.id);
     if (index != -1) {
+      if (_repos != null) {
+        await _validateTransactionDatabaseReferences(updated, forNewTransaction: false);
+        final walletCurrency = _resolveWalletCurrency(updated);
+        await _repos!.transactions.updateTransaction(
+          updated,
+          originalCurrencyCode: walletCurrency,
+          convertedCurrencyCode: walletCurrency,
+        );
+      }
       final old = _transactions[index];
       _applyWalletImpact(old, isAddition: false);
       _transactions[index] = updated;
@@ -1134,10 +1408,13 @@ class RinariState extends ChangeNotifier {
     }
   }
 
-  /// Hapus transaksi
-  void deleteTransaction(String id) {
+  /// Hapus transaksi secara soft-delete (persisten ke SQLite jika repository aktif)
+  Future<void> deleteTransaction(String id) async {
     final index = _transactions.indexWhere((t) => t.id == id);
     if (index != -1) {
+      if (_repos != null) {
+        await _repos!.transactions.softDeleteTransaction(id);
+      }
       final item = _transactions[index];
       _applyWalletImpact(item, isAddition: false);
       _transactions.removeAt(index);
@@ -1168,7 +1445,7 @@ class RinariState extends ChangeNotifier {
     }
   }
 
-  void addWallet(Wallet wallet) {
+  Future<void> addWallet(Wallet wallet) async {
     if (wallet.balance != wallet.balance.roundToDouble()) {
       throw ArgumentError(
         'FRACTIONAL_BALANCE_NOT_SUPPORTED: Saldo dompet pecahan (${wallet.balance}) tidak didukung pada skema penyimpanan whole-unit integer RINARI.',
@@ -1180,8 +1457,11 @@ class RinariState extends ChangeNotifier {
         : (_activeJournalId ?? 'journal_default');
     final scopedWallet = wallet.copyWith(journalId: assignedJournalId);
 
+    if (_repos != null) {
+      await _repos!.wallets.createWallet(scopedWallet);
+    }
+
     _wallets.add(scopedWallet);
-    _repos?.wallets.createWallet(scopedWallet);
 
     if (!scopedWallet.isArchived) {
       final currentDefault = defaultWallet;
@@ -1192,20 +1472,39 @@ class RinariState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void archiveWallet(String id) {
+  Future<void> archiveWallet(String id) async {
     final idx = _wallets.indexWhere((w) => w.id == id);
-    if (idx != -1) {
-      _wallets[idx] = _wallets[idx].copyWith(isArchived: true);
-      _repos?.wallets.archiveWallet(id);
+    if (idx == -1) return;
+
+    final target = _wallets[idx];
+    if (target.isArchived || _archivingWalletIds.contains(id)) {
+      return;
+    }
+
+    _archivingWalletIds.add(id);
+    try {
+      if (_repos != null) {
+        await _repos!.wallets.archiveWallet(id);
+      }
+
+      final latestIdx = _wallets.indexWhere((w) => w.id == id);
+      if (latestIdx != -1) {
+        _wallets[latestIdx] = _wallets[latestIdx].copyWith(isArchived: true);
+      }
       if (_defaultWalletId == id) {
         final remainingActive = activeWallets;
         _defaultWalletId = remainingActive.isNotEmpty ? remainingActive.first.id : null;
       }
       notifyListeners();
+    } finally {
+      _archivingWalletIds.remove(id);
     }
   }
 
   void setActiveJournal(String id) {
+    if (_journals.any((j) => j.id == id && j.isArchived)) {
+      return;
+    }
     if (_activeJournalId != id) {
       _activeJournalId = id;
       // Re-evaluate default wallet for the new active journal
@@ -1223,90 +1522,181 @@ class RinariState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void addJournal(JournalContext journal) {
-    _journals.add(journal);
-    _repos?.journals.createJournal(journal);
-    setActiveJournal(journal.id);
+  List<CategoryItem> _buildDefaultCategoriesForJournal(String journalId) {
+    return RinariDatabase.canonicalDefaultCategories.map((cat) {
+      final catId = journalId == 'journal_default' ? cat.$1 : 'cat_${journalId}_${cat.$1}';
+      return CategoryItem(
+        id: catId,
+        journalId: journalId,
+        name: cat.$2,
+        icon: IconCodec.decode(cat.$4),
+        type: CategoryMapper.mapTypeToDomain(cat.$3),
+      );
+    }).toList();
   }
 
-  Future<void> createJournal(JournalContext journal) async {
-    _journals.add(journal);
+  Future<void> addJournal(JournalContext journal) => createJournal(journal);
+
+  Future<void> createJournal(JournalContext journal, {bool activate = true}) async {
+    List<CategoryItem> seededCategories = const [];
     if (_repos != null) {
       await _repos!.journals.createJournal(journal);
+      seededCategories = await _repos!.categories.getCategoriesByJournal(journal.id);
+    } else {
+      seededCategories = _buildDefaultCategoriesForJournal(journal.id);
     }
-    setActiveJournal(journal.id);
+    if (!_journals.any((j) => j.id == journal.id)) {
+      _journals.add(journal);
+    }
+    for (final cat in seededCategories) {
+      if (!_categories.any((c) => c.id == cat.id)) {
+        _categories.add(cat);
+      }
+    }
+    if (activate) {
+      setActiveJournal(journal.id);
+    } else {
+      notifyListeners();
+    }
   }
 
-  void addCategory(CategoryItem category) {
-    final assignedJournalId = category.journalId.isNotEmpty
-        ? category.journalId
-        : (_activeJournalId ?? 'journal_default');
-    final scopedCategory = category.copyWith(journalId: assignedJournalId);
-    _categories.add(scopedCategory);
-    _repos?.categories.createCategory(scopedCategory);
-    notifyListeners();
-  }
+  Future<void> addCategory(CategoryItem category) => createCategory(category);
 
   Future<void> createCategory(CategoryItem category) async {
     final assignedJournalId = category.journalId.isNotEmpty
         ? category.journalId
         : (_activeJournalId ?? 'journal_default');
     final scopedCategory = category.copyWith(journalId: assignedJournalId);
-    _categories.add(scopedCategory);
+
     if (_repos != null) {
       await _repos!.categories.createCategory(scopedCategory);
+    }
+
+    if (!_categories.any((c) => c.id == scopedCategory.id)) {
+      _categories.add(scopedCategory);
     }
     notifyListeners();
   }
 
   Future<void> renameJournal(String id, String newName, {String? description}) async {
     final idx = _journals.indexWhere((j) => j.id == id);
-    if (idx != -1) {
-      final updated = _journals[idx].copyWith(
-        name: newName,
-        description: description ?? _journals[idx].description,
-      );
-      _journals[idx] = updated;
+    if (idx == -1 || _mutatingJournalIds.contains(id)) return;
+
+    final trimmedName = newName.trim();
+    if (trimmedName.isEmpty) {
+      throw ArgumentError('JOURNAL_NAME_EMPTY: Nama jurnal tidak boleh kosong.');
+    }
+    final trimmedDesc = description?.trim();
+
+    final current = _journals[idx];
+    final updated = current.copyWith(
+      name: trimmedName,
+      description: trimmedDesc ?? current.description,
+    );
+
+    _mutatingJournalIds.add(id);
+    try {
       if (_repos != null) {
         await _repos!.journals.updateJournal(updated);
       }
+      final latestIdx = _journals.indexWhere((j) => j.id == id);
+      if (latestIdx != -1) {
+        _journals[latestIdx] = updated;
+      }
       notifyListeners();
+    } finally {
+      _mutatingJournalIds.remove(id);
     }
   }
 
   Future<void> archiveJournal(String id) async {
     final idx = _journals.indexWhere((j) => j.id == id);
-    if (idx != -1) {
-      final target = _journals[idx];
-      if (target.isDefault) {
-        throw StateError('JOURNAL_ARCHIVE_FORBIDDEN: Jurnal default utama tidak boleh diarsipkan.');
-      }
-      final updated = target.copyWith(isArchived: true, archivedAt: DateTime.now().toUtc());
-      _journals[idx] = updated;
+    if (idx == -1) return;
+
+    final target = _journals[idx];
+    if (target.isDefault) {
+      throw StateError('JOURNAL_ARCHIVE_FORBIDDEN: Jurnal default utama tidak boleh diarsipkan.');
+    }
+    if (target.isArchived || _mutatingJournalIds.contains(id)) return;
+
+    _mutatingJournalIds.add(id);
+    try {
+      final archivedAt = DateTime.now().toUtc();
       if (_repos != null) {
         await _repos!.journals.archiveJournal(id);
       }
+
+      final latestIdx = _journals.indexWhere((j) => j.id == id);
+      if (latestIdx != -1) {
+        _journals[latestIdx] = _journals[latestIdx].copyWith(
+          isArchived: true,
+          archivedAt: archivedAt,
+        );
+      }
+
       if (_activeJournalId == id) {
-        final remaining = _journals.where((j) => !j.isArchived);
-        final nextId = remaining.isNotEmpty ? remaining.first.id : 'journal_default';
-        setActiveJournal(nextId);
+        final remaining = _journals.where((j) => !j.isArchived).toList();
+        final defaultRemaining = remaining.where((j) => j.isDefault);
+        final nextId = defaultRemaining.isNotEmpty
+            ? defaultRemaining.first.id
+            : (remaining.isNotEmpty ? remaining.first.id : null);
+        if (nextId != null) {
+          setActiveJournal(nextId);
+        } else {
+          _activeJournalId = null;
+          _defaultWalletId = null;
+          _selectedWalletFilter = null;
+          _selectedCategoryFilter = null;
+          _selectedJournalFilter = null;
+          notifyListeners();
+        }
       } else {
         notifyListeners();
       }
+    } finally {
+      _mutatingJournalIds.remove(id);
     }
   }
 
   /// Mengaktifkan kembali jurnal yang sebelumnya diarsipkan
   Future<void> unarchiveJournal(String id) async {
     final idx = _journals.indexWhere((j) => j.id == id);
-    if (idx != -1) {
-      final target = _journals[idx];
-      final updated = target.copyWith(isArchived: false, archivedAt: null);
-      _journals[idx] = updated;
+    if (idx == -1) return;
+
+    final target = _journals[idx];
+    if (!target.isArchived || _mutatingJournalIds.contains(id)) return;
+
+    _mutatingJournalIds.add(id);
+    try {
+      List<CategoryItem> restoredCategories = const [];
       if (_repos != null) {
         await _repos!.journals.unarchiveJournal(id);
+        restoredCategories = await _repos!.categories.getCategoriesByJournal(id);
+      } else if (_categories.where((c) => c.journalId == id).isEmpty) {
+        restoredCategories = _buildDefaultCategoriesForJournal(id);
+      }
+
+      final latestIdx = _journals.indexWhere((j) => j.id == id);
+      if (latestIdx != -1) {
+        final current = _journals[latestIdx];
+        _journals[latestIdx] = JournalContext(
+          id: current.id,
+          name: current.name,
+          description: current.description,
+          icon: current.icon,
+          isDefault: current.isDefault,
+          isArchived: false,
+          archivedAt: null,
+        );
+      }
+      for (final cat in restoredCategories) {
+        if (!_categories.any((c) => c.id == cat.id)) {
+          _categories.add(cat);
+        }
       }
       notifyListeners();
+    } finally {
+      _mutatingJournalIds.remove(id);
     }
   }
 
@@ -1428,27 +1818,15 @@ class RinariState extends ChangeNotifier {
     return buffer.toString();
   }
 
-  /// Hapus seluruh data dan pulihkan preferensi ke pengaturan awal
-  void resetAllData() {
-    _transactions.clear();
-    _initializeMockData();
-    _prefs.clearAll();
-    _themeMode = ThemeMode.system;
-    _dateFormat = 'dd/MM/yyyy';
-    _currency = 'IDR (Rp)';
-    _language = 'Bahasa Indonesia';
-    _userName = 'Pengguna RINARI';
-    _userAvatar = 'rinari_monogram';
-    if (_userPhotoPath != null) {
-      try {
-        final f = File(_userPhotoPath!);
-        if (f.existsSync()) {
-          f.deleteSync();
-        }
-      } catch (_) {}
-    }
-    _userPhotoPath = null;
-    _reminders = const [
+  /// Hapus seluruh data finansial secara atomik (SQLite + cache RAM + profil & pengingat)
+  /// dan pulihkan kondisi bersih awal aplikasi tanpa menghapus preferensi non-finansial pengguna.
+  Future<void> resetAllData({
+    Future<void> Function()? onBeforeDbResetCommit,
+  }) async {
+    if (_isResetting || _isDisposed) return;
+    _isResetting = true;
+
+    const defaultReminders = [
       ReminderItem(
         id: 'rem_default',
         title: 'Jurnal Keuangan RINARI',
@@ -1468,12 +1846,114 @@ class RinariState extends ChangeNotifier {
         soundType: ReminderSoundType.custom,
       ),
     ];
-    _prefs.saveReminders(_reminders);
+
     try {
-      _notificationService.cancelAllReminders();
-      _syncScheduledReminders();
-    } catch (_) {}
-    notifyListeners();
+      if (_repos != null) {
+        // 1. Bersihkan seluruh tabel SQLite dalam satu transaksi atomik dan semai ulang
+        // jurnal default 'Personal' + 14 kategori bawaan tanpa memutasi RAM sebelum sukses.
+        await _repos!.db.resetAllFinancialData(beforeReseedHook: onBeforeDbResetCommit);
+
+        late final List<Wallet> loadedWallets;
+        late final List<JournalContext> loadedJournals;
+        late final List<CategoryItem> loadedCategories;
+        late final List<TransactionItem> loadedTransactions;
+        late final JournalContext? defaultJournal;
+
+        await _repos!.db.transaction(() async {
+          loadedWallets = await _repos!.wallets.getAllWallets(includeArchived: true);
+          loadedJournals = await _repos!.journals.getAllJournals(includeArchived: true);
+          loadedCategories = await _repos!.categories.getAllCategories();
+          loadedTransactions = await _repos!.transactions.getTransactions(includeDeleted: false);
+          defaultJournal = await _repos!.journals.getDefaultJournal();
+        });
+
+        // 2. Bersihkan kunci profil & pengingat di SharedPreferences sambil mempertahankan
+        // preferensi non-finansial (bahasa, mode tampilan, format tanggal, mata uang default, serta kunci eksternal).
+        await _initPreferences();
+        if (_prefs.isInitialized) {
+          await _prefs.clearFinancialAndProfileData(
+            preserveNonFinancialPreferences: true,
+          );
+          await _prefs.saveReminders(defaultReminders);
+        }
+
+        if (_isDisposed) return;
+
+        // 3. Hapus file foto profil pribadi hanya setelah DB & preferensi berhasil dibersihkan.
+        final oldPhotoPath = _userPhotoPath;
+        if (oldPhotoPath != null) {
+          try {
+            final f = File(oldPhotoPath);
+            if (f.existsSync()) {
+              f.deleteSync();
+            }
+          } catch (_) {}
+        }
+
+        // 4. Publikasikan state bersih secara sinkron & atomik ke RAM.
+        _wallets = List<Wallet>.from(loadedWallets);
+        _journals = List<JournalContext>.from(loadedJournals);
+        _categories = List<CategoryItem>.from(loadedCategories);
+        _transactions = List<TransactionItem>.from(loadedTransactions);
+        _activeJournalId = (defaultJournal != null && !defaultJournal!.isArchived)
+            ? defaultJournal!.id
+            : (_journals.where((j) => !j.isArchived).isNotEmpty
+                ? _journals.firstWhere((j) => !j.isArchived).id
+                : null);
+        _defaultWalletId = null;
+
+        _searchQuery = '';
+        _selectedTypeFilter = null;
+        _selectedCategoryFilter = null;
+        _selectedWalletFilter = null;
+        _selectedJournalFilter = null;
+        _selectedPeriodFilter = JournalPeriodFilter.allTime;
+        _customDateRange = null;
+
+        _userName = 'Pengguna RINARI';
+        _userAvatar = 'rinari_monogram';
+        _userPhotoPath = null;
+        _reminders = defaultReminders;
+
+        try {
+          await _notificationService.cancelAllReminders();
+          await _syncScheduledReminders();
+        } catch (_) {}
+
+        notifyListeners();
+      } else {
+        // Legacy in-memory mock harness (tanpa repository SQLite) untuk uji kompatibilitas mundur
+        _transactions.clear();
+        _initializeMockData();
+        if (_prefs.isInitialized) {
+          await _prefs.clearAll();
+          await _prefs.saveReminders(defaultReminders);
+        }
+        _themeMode = ThemeMode.system;
+        _dateFormat = 'dd/MM/yyyy';
+        _currency = 'IDR (Rp)';
+        _language = 'Bahasa Indonesia';
+        _userName = 'Pengguna RINARI';
+        _userAvatar = 'rinari_monogram';
+        if (_userPhotoPath != null) {
+          try {
+            final f = File(_userPhotoPath!);
+            if (f.existsSync()) {
+              f.deleteSync();
+            }
+          } catch (_) {}
+        }
+        _userPhotoPath = null;
+        _reminders = defaultReminders;
+        try {
+          await _notificationService.cancelAllReminders();
+          await _syncScheduledReminders();
+        } catch (_) {}
+        notifyListeners();
+      }
+    } finally {
+      _isResetting = false;
+    }
   }
 
   // ================= MOCK DATA INITIALIZER =================

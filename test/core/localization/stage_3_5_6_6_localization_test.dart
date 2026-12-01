@@ -106,7 +106,7 @@ void main() {
       expect(find.text('ActiveBalance: TOTAL SALDO AKTIF'), findsOneWidget);
 
       // Switch language to English dynamically
-      state.setLanguage('English');
+      await state.setLanguage('English');
       await tester.pumpAndSettle();
 
       // Verify immediate update to English without restart
@@ -133,7 +133,7 @@ void main() {
       await state1.initialize();
 
       // Switch to English in session 1
-      state1.setLanguage('English');
+      await state1.setLanguage('English');
       expect(state1.language, equals('English'));
       expect(state1.currentLocale, equals(const Locale('en')));
       expect(prefs1.getLanguage(), equals('English'));
@@ -252,7 +252,7 @@ void main() {
         description: 'Dana tabungan liburan keluarga ke Jepang',
         icon: Icons.flight,
       );
-      state.addJournal(customJournal);
+      await state.addJournal(customJournal);
       state.setActiveJournal(customJournal.id);
 
       // Create user-defined wallet
@@ -264,7 +264,7 @@ void main() {
         balance: 5000000,
         currency: 'IDR',
       );
-      state.addWallet(customWallet);
+      await state.addWallet(customWallet);
 
       // Create user-defined category
       const customCategory = CategoryItem(
@@ -274,7 +274,7 @@ void main() {
         icon: Icons.ramen_dining,
         journalId: 'journal_holiday',
       );
-      state.addCategory(customCategory);
+      await state.createCategory(customCategory);
 
       // Add user transaction with personal reflective note
       final customTx = TransactionItem(
@@ -288,7 +288,7 @@ void main() {
         journalId: customJournal.id,
         rawInputText: 'Tiket garuda promo 3500k',
       );
-      state.addTransaction(customTx);
+      await state.addTransaction(customTx);
 
       final customNote = TransactionItem(
         id: 'tx_japan_note_1',
@@ -301,10 +301,10 @@ void main() {
         journalId: customJournal.id,
         isNote: true,
       );
-      state.addTransaction(customNote);
+      await state.addTransaction(customNote);
 
       // Switch language to English
-      state.setLanguage('English');
+      await state.setLanguage('English');
 
       // Verify user content remains completely verbatim
       final activeJournal = state.activeJournal;
@@ -349,7 +349,7 @@ void main() {
         balance: 2500,
         currency: 'USD',
       );
-      state.addWallet(walletUsd);
+      await state.addWallet(walletUsd);
 
       const walletJpy = Wallet(
         id: 'wallet_jpy_val',
@@ -359,7 +359,7 @@ void main() {
         balance: 15000,
         currency: 'JPY',
       );
-      state.addWallet(walletJpy);
+      await state.addWallet(walletJpy);
 
       // Verify initial balances
       expect(state.wallets.firstWhere((w) => w.id == 'wallet_usd_val').balance, equals(2500));
@@ -368,13 +368,13 @@ void main() {
       expect(state.wallets.firstWhere((w) => w.id == 'wallet_jpy_val').currency, equals('JPY'));
 
       // Switch language multiple times
-      state.setLanguage('English');
+      await state.setLanguage('English');
       expect(state.wallets.firstWhere((w) => w.id == 'wallet_usd_val').balance, equals(2500));
       expect(state.wallets.firstWhere((w) => w.id == 'wallet_usd_val').currency, equals('USD'));
       expect(state.wallets.firstWhere((w) => w.id == 'wallet_jpy_val').balance, equals(15000));
       expect(state.wallets.firstWhere((w) => w.id == 'wallet_jpy_val').currency, equals('JPY'));
 
-      state.setLanguage('Bahasa Indonesia');
+      await state.setLanguage('Bahasa Indonesia');
       expect(state.wallets.firstWhere((w) => w.id == 'wallet_usd_val').balance, equals(2500));
       expect(state.wallets.firstWhere((w) => w.id == 'wallet_usd_val').currency, equals('USD'));
       expect(state.wallets.firstWhere((w) => w.id == 'wallet_jpy_val').balance, equals(15000));
@@ -398,19 +398,19 @@ void main() {
       await state.initialize();
 
       // Switch to English
-      state.setLanguage('English');
+      await state.setLanguage('English');
 
       // Create two isolated journals
       const j1 = JournalContext(id: 'j_alpha', name: 'Alpha Corp', description: 'Alpha', icon: Icons.business);
       const j2 = JournalContext(id: 'j_beta', name: 'Beta Ltd', description: 'Beta', icon: Icons.store);
-      state.addJournal(j1);
-      state.addJournal(j2);
+      await state.addJournal(j1);
+      await state.addJournal(j2);
 
       // Add wallets to each
       const w1 = Wallet(id: 'w_alpha', journalId: 'j_alpha', name: 'Alpha Bank', type: WalletType.bank, balance: 1000, currency: 'SGD');
       const w2 = Wallet(id: 'w_beta', journalId: 'j_beta', name: 'Beta Cash', type: WalletType.cash, balance: 500, currency: 'MYR');
-      state.addWallet(w1);
-      state.addWallet(w2);
+      await state.addWallet(w1);
+      await state.addWallet(w2);
 
       // Switch to Alpha
       state.setActiveJournal('j_alpha');
@@ -452,7 +452,7 @@ void main() {
         balance: 500000,
         currency: 'IDR',
       );
-      state.addWallet(wallet);
+      await state.addWallet(wallet);
 
       const cat = CategoryItem(
         id: 'cat_csv_supplies',
@@ -461,7 +461,7 @@ void main() {
         icon: Icons.business,
         journalId: 'journal_default',
       );
-      state.addCategory(cat);
+      await state.createCategory(cat);
 
       // Add sample transaction
       final tx = TransactionItem(
@@ -475,7 +475,7 @@ void main() {
         journalId: state.activeJournalId,
         rawInputText: 'Printer ink',
       );
-      state.addTransaction(tx);
+      await state.addTransaction(tx);
 
       // Test Indonesian CSV export
       final csvId = state.exportTransactionsAsCsv(locale: 'id');
@@ -508,7 +508,7 @@ void main() {
       );
       await state.initialize();
 
-      state.setLanguage('English');
+      await state.setLanguage('English');
 
       // Add wallet & category
       const wallet = Wallet(
@@ -519,7 +519,7 @@ void main() {
         balance: 100000,
         currency: 'IDR',
       );
-      state.addWallet(wallet);
+      await state.addWallet(wallet);
 
       const cat = CategoryItem(
         id: 'cat_eng_coffee',
@@ -528,7 +528,7 @@ void main() {
         icon: Icons.coffee,
         journalId: 'journal_default',
       );
-      state.addCategory(cat);
+      await state.createCategory(cat);
 
       final initialBalance = wallet.balance;
 
@@ -543,7 +543,7 @@ void main() {
         walletId: wallet.id,
         journalId: state.activeJournalId,
       );
-      state.addTransaction(expenseTx);
+      await state.addTransaction(expenseTx);
 
       // Verify balance update
       final updatedWallet = state.wallets.firstWhere((w) => w.id == wallet.id);
@@ -561,7 +561,7 @@ void main() {
         timestamp: DateTime.now(),
         isNote: true,
       );
-      state.addTransaction(noteTx);
+      await state.addTransaction(noteTx);
 
       expect(state.transactions.any((t) => t.id == 'tx_note_eng'), isTrue);
 

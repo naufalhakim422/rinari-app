@@ -5,164 +5,120 @@ import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
 import '../../l10n/app_localizations.dart';
 
-class JournalManagementScreen extends StatelessWidget {
+class JournalManagementScreen extends StatefulWidget {
   final RinariState state;
 
   const JournalManagementScreen({super.key, required this.state});
 
-  void _showAddJournalDialog(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final nameController = TextEditingController();
-    final descController = TextEditingController();
+  @override
+  State<JournalManagementScreen> createState() => _JournalManagementScreenState();
+}
 
-    showDialog(
+class _JournalManagementScreenState extends State<JournalManagementScreen> {
+  final Set<String> _unarchivingIds = <String>{};
+
+  RinariState get state => widget.state;
+
+  Future<void> _showAddJournalDialog(BuildContext context) async {
+    final l10n = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+
+    final createdName = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: RinariColors.surfaceOf(context),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(l10n?.createJournalDialogTitle ?? 'Buat Jurnal Konteks Baru', style: RinariTypography.titleMedium),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameController,
-              decoration: InputDecoration(
-                labelText: l10n?.journalNameLabel ?? 'Nama Jurnal',
-                hintText: l10n?.journalNameHint ?? 'Misal: Usaha Kopi, Liburan Jepang',
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: descController,
-              decoration: InputDecoration(
-                labelText: l10n?.journalDescLabel ?? 'Deskripsi Singkat',
-                hintText: l10n?.journalDescHint ?? 'Tujuan pemisahan catatan ini...',
-              ),
-            ),
-          ],
+      builder: (_) => _AddJournalDialog(state: state),
+    );
+
+    if (createdName != null && context.mounted) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            l10n?.journalCreatedSuccess(createdName) ?? 'Jurnal "$createdName" berhasil dibuat',
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(l10n?.cancel ?? 'Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final name = nameController.text.trim();
-              if (name.isNotEmpty) {
-                final newJ = JournalContext(
-                  id: 'j_${DateTime.now().millisecondsSinceEpoch}',
-                  name: name,
-                  description: descController.text.trim(),
-                  icon: Icons.book_outlined,
-                );
-                state.addJournal(newJ);
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(l10n?.journalCreatedSuccess(name) ?? 'Jurnal "$name" berhasil dibuat')),
-                );
-              }
-            },
-            child: Text(l10n?.createJournalSubmit ?? 'Buat Jurnal'),
-          ),
-        ],
-      ),
-    ).then((_) {
-      nameController.dispose();
-      descController.dispose();
-    });
+      );
+    }
   }
 
-  void _showRenameJournalDialog(BuildContext context, JournalContext journal) {
+  Future<void> _showRenameJournalDialog(BuildContext context, JournalContext journal) async {
     final l10n = AppLocalizations.of(context);
-    final nameController = TextEditingController(text: journal.name);
-    final descController = TextEditingController(text: journal.description);
+    final messenger = ScaffoldMessenger.of(context);
 
-    showDialog(
+    final renamedName = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: RinariColors.surfaceOf(context),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(l10n?.renameJournalTitle ?? 'Ubah Nama Jurnal', style: RinariTypography.titleMedium),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameController,
-              decoration: InputDecoration(labelText: l10n?.journalNameLabel ?? 'Nama Jurnal'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: descController,
-              decoration: InputDecoration(labelText: l10n?.journalDescLabel ?? 'Deskripsi Singkat'),
-            ),
-          ],
+      builder: (_) => _RenameJournalDialog(state: state, journal: journal),
+    );
+
+    if (renamedName != null && context.mounted) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            l10n?.journalRenamedSuccess(renamedName) ?? 'Jurnal diubah menjadi "$renamedName"',
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(l10n?.cancel ?? 'Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final name = nameController.text.trim();
-              if (name.isNotEmpty) {
-                state.renameJournal(journal.id, name, description: descController.text.trim());
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(l10n?.journalRenamedSuccess(name) ?? 'Jurnal diubah menjadi "$name"')),
-                );
-              }
-            },
-            child: Text(l10n?.save ?? 'Simpan'),
-          ),
-        ],
-      ),
-    ).then((_) {
-      nameController.dispose();
-      descController.dispose();
-    });
+      );
+    }
   }
 
-  void _showArchiveJournalDialog(BuildContext context, JournalContext journal) {
+  Future<void> _showArchiveJournalDialog(BuildContext context, JournalContext journal) async {
     final l10n = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
     if (journal.isDefault) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         SnackBar(content: Text(l10n?.cannotArchiveDefaultJournal ?? 'Jurnal utama tidak dapat diarsipkan.')),
       );
       return;
     }
 
-    showDialog(
+    final archived = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: RinariColors.surfaceOf(context),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(l10n?.archiveJournalTitle ?? 'Arsipkan Jurnal?', style: RinariTypography.titleMedium),
-        content: Text(
-          l10n?.archiveJournalMessage(journal.name) ??
-              'Jurnal "${journal.name}" akan diarsipkan dan disembunyikan dari daftar aktif. Seluruh data transaksi dan dompet historis tetap aman.',
-          style: RinariTypography.bodyMediumOf(context),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(l10n?.cancel ?? 'Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: RinariColors.expense),
-            onPressed: () {
-              state.archiveJournal(journal.id);
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(l10n?.journalArchivedSuccess(journal.name) ?? 'Jurnal "${journal.name}" berhasil diarsipkan')),
-              );
-            },
-            child: Text(l10n?.archiveJournalOption ?? 'Arsipkan'),
-          ),
-        ],
-      ),
+      builder: (_) => _ArchiveJournalDialog(state: state, journal: journal),
     );
+
+    if (archived == true && context.mounted) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            l10n?.journalArchivedSuccess(journal.name) ?? 'Jurnal "${journal.name}" berhasil diarsipkan',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleUnarchive(BuildContext context, JournalContext archived) async {
+    if (_unarchivingIds.contains(archived.id)) return;
+    final l10n = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+
+    setState(() {
+      _unarchivingIds.add(archived.id);
+    });
+
+    try {
+      await state.unarchiveJournal(archived.id);
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            l10n?.unarchiveSuccess(archived.name) ?? 'Jurnal "${archived.name}" telah diaktifkan kembali',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: RinariColors.expense,
+          content: Text('Gagal mengaktifkan kembali jurnal: $e'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _unarchivingIds.remove(archived.id);
+        });
+      }
+    }
   }
 
   @override
@@ -240,12 +196,17 @@ class JournalManagementScreen extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
                                 children: [
-                                  Text(
-                                    journal.name,
-                                    style: RinariTypography.titleMediumOf(context).copyWith(
-                                      fontSize: 15,
-                                      fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+                                  Flexible(
+                                    child: Text(
+                                      journal.name,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: RinariTypography.titleMediumOf(context).copyWith(
+                                        fontSize: 15,
+                                        fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+                                      ),
                                     ),
                                   ),
                                   if (isActive) ...[
@@ -272,11 +233,15 @@ class JournalManagementScreen extends StatelessWidget {
                                   ],
                                 ],
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                journal.description,
-                                style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
-                              ),
+                              if (journal.description.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  journal.description,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -378,6 +343,7 @@ class JournalManagementScreen extends StatelessWidget {
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
+                                  const SizedBox(width: 8),
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                     decoration: BoxDecoration(
@@ -409,20 +375,26 @@ class JournalManagementScreen extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        TextButton.icon(
-                          onPressed: () {
-                            state.unarchiveJournal(archived.id);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(l10n?.unarchiveSuccess(archived.name) ?? 'Jurnal "${archived.name}" telah diaktifkan kembali')),
+                        Builder(
+                          builder: (context) {
+                            final isUnarchiving = _unarchivingIds.contains(archived.id);
+                            return TextButton.icon(
+                              onPressed: isUnarchiving ? null : () => _handleUnarchive(context, archived),
+                              icon: isUnarchiving
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.unarchive_outlined, size: 16),
+                              label: Text(l10n?.unarchive ?? 'Aktifkan'),
+                              style: TextButton.styleFrom(
+                                foregroundColor: Theme.of(context).brightness == Brightness.dark
+                                    ? RinariColors.emerald
+                                    : RinariColors.brandPrimary,
+                              ),
                             );
                           },
-                          icon: const Icon(Icons.unarchive_outlined, size: 16),
-                          label: Text(l10n?.unarchive ?? 'Aktifkan'),
-                          style: TextButton.styleFrom(
-                            foregroundColor: Theme.of(context).brightness == Brightness.dark
-                                ? RinariColors.emerald
-                                : RinariColors.brandPrimary,
-                          ),
                         ),
                       ],
                     ),
@@ -432,6 +404,372 @@ class JournalManagementScreen extends StatelessWidget {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _AddJournalDialog extends StatefulWidget {
+  final RinariState state;
+
+  const _AddJournalDialog({required this.state});
+
+  @override
+  State<_AddJournalDialog> createState() => _AddJournalDialogState();
+}
+
+class _AddJournalDialogState extends State<_AddJournalDialog> {
+  final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _descController = TextEditingController();
+  bool _isSaving = false;
+  String? _errorMessage;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _descController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSaving) return;
+    final name = _nameController.text.trim();
+    if (name.isEmpty) {
+      setState(() {
+        _errorMessage = 'Nama jurnal tidak boleh kosong';
+      });
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+      _errorMessage = null;
+    });
+
+    final newJ = JournalContext(
+      id: 'j_${DateTime.now().millisecondsSinceEpoch}',
+      name: name,
+      description: _descController.text.trim(),
+      icon: Icons.book_outlined,
+    );
+
+    try {
+      await widget.state.createJournal(newJ);
+      if (!mounted) return;
+      Navigator.of(context).pop(name);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isSaving = false;
+        _errorMessage = 'Gagal menyimpan jurnal: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+
+    return PopScope(
+      canPop: !_isSaving,
+      child: AlertDialog(
+        backgroundColor: RinariColors.surfaceOf(context),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          l10n?.createJournalDialogTitle ?? 'Buat Jurnal Konteks Baru',
+          style: RinariTypography.titleMedium,
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _nameController,
+                enabled: !_isSaving,
+                decoration: InputDecoration(
+                  labelText: l10n?.journalNameLabel ?? 'Nama Jurnal',
+                  hintText: l10n?.journalNameHint ?? 'Misal: Usaha Kopi, Liburan Jepang',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _descController,
+                enabled: !_isSaving,
+                decoration: InputDecoration(
+                  labelText: l10n?.journalDescLabel ?? 'Deskripsi Singkat',
+                  hintText: l10n?.journalDescHint ?? 'Tujuan pemisahan catatan ini...',
+                ),
+              ),
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _errorMessage!,
+                  style: RinariTypography.captionOf(context).copyWith(
+                    color: RinariColors.expense,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+            child: Text(
+              l10n?.cancel ?? 'Batal',
+              style: TextStyle(color: RinariColors.textSecondaryOf(context)),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: _isSaving ? null : _submit,
+            child: _isSaving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(l10n?.createJournalSubmit ?? 'Buat Jurnal'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RenameJournalDialog extends StatefulWidget {
+  final RinariState state;
+  final JournalContext journal;
+
+  const _RenameJournalDialog({
+    required this.state,
+    required this.journal,
+  });
+
+  @override
+  State<_RenameJournalDialog> createState() => _RenameJournalDialogState();
+}
+
+class _RenameJournalDialogState extends State<_RenameJournalDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _descController;
+  bool _isSaving = false;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.journal.name);
+    _descController = TextEditingController(text: widget.journal.description);
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _descController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSaving) return;
+    final name = _nameController.text.trim();
+    if (name.isEmpty) {
+      setState(() {
+        _errorMessage = 'Nama jurnal tidak boleh kosong';
+      });
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+      _errorMessage = null;
+    });
+
+    try {
+      await widget.state.renameJournal(
+        widget.journal.id,
+        name,
+        description: _descController.text.trim(),
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(name);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isSaving = false;
+        _errorMessage = 'Gagal mengubah nama jurnal: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+
+    return PopScope(
+      canPop: !_isSaving,
+      child: AlertDialog(
+        backgroundColor: RinariColors.surfaceOf(context),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          l10n?.renameJournalTitle ?? 'Ubah Nama Jurnal',
+          style: RinariTypography.titleMedium,
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _nameController,
+                enabled: !_isSaving,
+                decoration: InputDecoration(
+                  labelText: l10n?.journalNameLabel ?? 'Nama Jurnal',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _descController,
+                enabled: !_isSaving,
+                decoration: InputDecoration(
+                  labelText: l10n?.journalDescLabel ?? 'Deskripsi Singkat',
+                ),
+              ),
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _errorMessage!,
+                  style: RinariTypography.captionOf(context).copyWith(
+                    color: RinariColors.expense,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+            child: Text(
+              l10n?.cancel ?? 'Batal',
+              style: TextStyle(color: RinariColors.textSecondaryOf(context)),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: _isSaving ? null : _submit,
+            child: _isSaving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(l10n?.save ?? 'Simpan'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ArchiveJournalDialog extends StatefulWidget {
+  final RinariState state;
+  final JournalContext journal;
+
+  const _ArchiveJournalDialog({
+    required this.state,
+    required this.journal,
+  });
+
+  @override
+  State<_ArchiveJournalDialog> createState() => _ArchiveJournalDialogState();
+}
+
+class _ArchiveJournalDialogState extends State<_ArchiveJournalDialog> {
+  bool _isSaving = false;
+  String? _errorMessage;
+
+  Future<void> _submit() async {
+    if (_isSaving) return;
+
+    setState(() {
+      _isSaving = true;
+      _errorMessage = null;
+    });
+
+    try {
+      await widget.state.archiveJournal(widget.journal.id);
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isSaving = false;
+        _errorMessage = 'Gagal mengarsipkan jurnal: $e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+
+    return PopScope(
+      canPop: !_isSaving,
+      child: AlertDialog(
+        backgroundColor: RinariColors.surfaceOf(context),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          l10n?.archiveJournalTitle ?? 'Arsipkan Jurnal?',
+          style: RinariTypography.titleMedium,
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n?.archiveJournalMessage(widget.journal.name) ??
+                    'Jurnal "${widget.journal.name}" akan diarsipkan dan disembunyikan dari daftar aktif. Seluruh data transaksi dan dompet historis tetap aman.',
+                style: RinariTypography.bodyMediumOf(context),
+              ),
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _errorMessage!,
+                  style: RinariTypography.captionOf(context).copyWith(
+                    color: RinariColors.expense,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _isSaving ? null : () => Navigator.of(context).pop(false),
+            child: Text(
+              l10n?.cancel ?? 'Batal',
+              style: TextStyle(color: RinariColors.textSecondaryOf(context)),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: RinariColors.expense),
+            onPressed: _isSaving ? null : _submit,
+            child: _isSaving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : Text(l10n?.archiveJournalOption ?? 'Arsipkan'),
+          ),
+        ],
       ),
     );
   }

@@ -329,7 +329,7 @@ void main() {
       expect(mockNotifService.lastBody, contains('belum dicatat hari ini'));
 
       // Change to English
-      state.setLanguage('English');
+      await state.setLanguage('English');
       // Wait microtask for async notification sync
       await Future<void>.delayed(const Duration(milliseconds: 50));
 
@@ -372,7 +372,7 @@ void main() {
       expect(state.isReminderEnabled, false);
 
       // Reset
-      state.resetAllData();
+      await state.resetAllData();
       await Future<void>.delayed(const Duration(milliseconds: 50));
 
       expect(state.isReminderEnabled, true);

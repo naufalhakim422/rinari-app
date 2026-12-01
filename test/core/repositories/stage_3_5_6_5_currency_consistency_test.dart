@@ -1,6 +1,7 @@
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rinari_app/core/models/category_item.dart';
 import 'package:rinari_app/core/models/journal_context.dart';
 import 'package:rinari_app/core/models/transaction_item.dart';
@@ -10,6 +11,10 @@ import 'package:rinari_app/core/utils/currency_formatter.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() {
+    SharedPreferences.setMockInitialValues({});
+  });
 
   group('RINARI Step 3.5.6.5: Currency Consistency & Display Integrity Suite', () {
     test('1. CurrencyFormatter.getSymbol returns correct symbol for all supported currencies', () {
@@ -37,7 +42,7 @@ void main() {
         description: 'Jurnal Internasional',
         icon: Icons.public,
       );
-      state.addJournal(journal);
+      await state.addJournal(journal);
       state.setActiveJournal(journal.id);
 
       // Buat kategori terisolasi pada jurnal internasional
@@ -48,7 +53,7 @@ void main() {
         icon: Icons.restaurant,
         journalId: 'journal_intl',
       );
-      state.addCategory(catFoodIntl);
+      await state.addCategory(catFoodIntl);
 
       // Tambahkan dompet dengan mata uang MYR
       final walletMyr = const Wallet(
@@ -59,7 +64,7 @@ void main() {
         balance: 1500,
         currency: 'MYR',
       );
-      state.addWallet(walletMyr);
+      await state.addWallet(walletMyr);
 
       // Pastikan dompet menyimpan MYR
       expect(state.getWalletCurrency('wallet_myr_1'), 'MYR');
@@ -77,7 +82,7 @@ void main() {
         type: TransactionType.expense,
         timestamp: now,
       );
-      state.addTransaction(tx);
+      await state.addTransaction(tx);
 
       // Verifikasi transaksi terhubung ke mata uang dompet
       expect(state.getWalletCurrency(tx.walletId), 'MYR');
@@ -105,7 +110,7 @@ void main() {
         balance: 5000000,
         currency: 'IDR',
       );
-      state.addWallet(walletIdr);
+      await state.addWallet(walletIdr);
 
       final txIdr = TransactionItem(
         id: 'tx_idr_initial',
@@ -117,13 +122,13 @@ void main() {
         type: TransactionType.expense,
         timestamp: DateTime.now(),
       );
-      state.addTransaction(txIdr);
+      await state.addTransaction(txIdr);
 
       final balBefore = state.wallets.firstWhere((w) => w.id == 'w_idr_initial').balance;
       expect(balBefore, 4750000.0);
 
       // Ubah preferensi global ke MYR (RM)
-      state.setCurrency('MYR (RM)');
+      await state.setCurrency('MYR (RM)');
 
       // Preferensi default baru berubah
       expect(state.currencyCode, 'MYR');
@@ -151,7 +156,7 @@ void main() {
         description: 'Trip KL',
         icon: Icons.flight,
       );
-      state.addJournal(journal);
+      await state.addJournal(journal);
       state.setActiveJournal(journal.id);
 
       // Tambahkan 1 dompet MYR
@@ -163,7 +168,7 @@ void main() {
         balance: 350,
         currency: 'MYR',
       );
-      state.addWallet(walletMyr);
+      await state.addWallet(walletMyr);
 
       // Active journal currency wajib MYR meskipun state.currencyCode bernilai IDR
       expect(state.activeCurrencies, {'MYR'});
@@ -188,7 +193,7 @@ void main() {
         description: 'Multi Currency Test',
         icon: Icons.account_balance,
       );
-      state.addJournal(journal);
+      await state.addJournal(journal);
       state.setActiveJournal(journal.id);
 
       final wIdr = const Wallet(
@@ -216,9 +221,9 @@ void main() {
         currency: 'USD',
       );
 
-      state.addWallet(wIdr);
-      state.addWallet(wMyr);
-      state.addWallet(wUsd);
+      await state.addWallet(wIdr);
+      await state.addWallet(wMyr);
+      await state.addWallet(wUsd);
 
       expect(state.isMultiCurrency, isTrue);
       expect(state.activeCurrencies, {'IDR', 'MYR', 'USD'});
@@ -245,7 +250,7 @@ void main() {
         description: 'Dual Currency Test',
         icon: Icons.payments,
       );
-      state.addJournal(journal);
+      await state.addJournal(journal);
       state.setActiveJournal(journal.id);
 
       // Buat kategori untuk journal_dual
@@ -263,10 +268,10 @@ void main() {
         icon: Icons.restaurant,
         journalId: 'journal_dual',
       );
-      state.addCategory(catSalaryDual);
-      state.addCategory(catFoodDual);
+      await state.addCategory(catSalaryDual);
+      await state.addCategory(catFoodDual);
 
-      state.addWallet(const Wallet(
+      await state.addWallet(const Wallet(
         id: 'w_d_idr',
         journalId: 'journal_dual',
         name: 'IDR W',
@@ -274,7 +279,7 @@ void main() {
         balance: 100000,
         currency: 'IDR',
       ));
-      state.addWallet(const Wallet(
+      await state.addWallet(const Wallet(
         id: 'w_d_myr',
         journalId: 'journal_dual',
         name: 'MYR W',
@@ -285,7 +290,7 @@ void main() {
 
       final now = DateTime.now();
       // Transaksi IDR: Income 500k, Expense 100k
-      state.addTransaction(TransactionItem(
+      await state.addTransaction(TransactionItem(
         id: 'tx_inc_idr',
         journalId: 'journal_dual',
         walletId: 'w_d_idr',
@@ -295,7 +300,7 @@ void main() {
         type: TransactionType.income,
         timestamp: now,
       ));
-      state.addTransaction(TransactionItem(
+      await state.addTransaction(TransactionItem(
         id: 'tx_exp_idr',
         journalId: 'journal_dual',
         walletId: 'w_d_idr',
@@ -307,7 +312,7 @@ void main() {
       ));
 
       // Transaksi MYR: Income 50, Expense 20
-      state.addTransaction(TransactionItem(
+      await state.addTransaction(TransactionItem(
         id: 'tx_inc_myr',
         journalId: 'journal_dual',
         walletId: 'w_d_myr',
@@ -317,7 +322,7 @@ void main() {
         type: TransactionType.income,
         timestamp: now,
       ));
-      state.addTransaction(TransactionItem(
+      await state.addTransaction(TransactionItem(
         id: 'tx_exp_myr',
         journalId: 'journal_dual',
         walletId: 'w_d_myr',
@@ -346,7 +351,7 @@ void main() {
       final now = DateTime.now();
       final dayKey = DateTime(now.year, now.month, now.day);
 
-      state.addWallet(const Wallet(
+      await state.addWallet(const Wallet(
         id: 'w_j_idr',
         journalId: 'journal_default',
         name: 'IDR Cash',
@@ -354,7 +359,7 @@ void main() {
         balance: 50000,
         currency: 'IDR',
       ));
-      state.addWallet(const Wallet(
+      await state.addWallet(const Wallet(
         id: 'w_j_sgd',
         journalId: 'journal_default',
         name: 'SGD Cash',
@@ -363,7 +368,7 @@ void main() {
         currency: 'SGD',
       ));
 
-      state.addTransaction(TransactionItem(
+      await state.addTransaction(TransactionItem(
         id: 'tx_sub_idr',
         journalId: 'journal_default',
         walletId: 'w_j_idr',
@@ -373,7 +378,7 @@ void main() {
         type: TransactionType.expense,
         timestamp: now,
       ));
-      state.addTransaction(TransactionItem(
+      await state.addTransaction(TransactionItem(
         id: 'tx_sub_sgd',
         journalId: 'journal_default',
         walletId: 'w_j_sgd',
@@ -395,7 +400,7 @@ void main() {
       final state = RinariState(databaseExecutor: NativeDatabase.memory());
       await state.initialize();
 
-      state.addWallet(const Wallet(
+      await state.addWallet(const Wallet(
         id: 'w_csv_myr',
         journalId: 'journal_default',
         name: 'Maybank Card',
@@ -404,7 +409,7 @@ void main() {
         currency: 'MYR',
       ));
 
-      state.addTransaction(TransactionItem(
+      await state.addTransaction(TransactionItem(
         id: 'tx_csv_1',
         journalId: 'journal_default',
         walletId: 'w_csv_myr',
@@ -430,13 +435,13 @@ void main() {
 
       // Jurnal A: Hanya IDR
       final jA = const JournalContext(id: 'j_idr', name: 'Domestik', description: 'Domestik', icon: Icons.home);
-      state.addJournal(jA);
-      state.addWallet(const Wallet(id: 'w_a', journalId: 'j_idr', name: 'BCA', type: WalletType.bank, balance: 100000, currency: 'IDR'));
+      await state.addJournal(jA);
+      await state.addWallet(const Wallet(id: 'w_a', journalId: 'j_idr', name: 'BCA', type: WalletType.bank, balance: 100000, currency: 'IDR'));
 
       // Jurnal B: Hanya JPY
       final jB = const JournalContext(id: 'j_jpy', name: 'Liburan Jepang', description: 'Jepang', icon: Icons.map);
-      state.addJournal(jB);
-      state.addWallet(const Wallet(id: 'w_b', journalId: 'j_jpy', name: 'Suica', type: WalletType.ewallet, balance: 5000, currency: 'JPY'));
+      await state.addJournal(jB);
+      await state.addWallet(const Wallet(id: 'w_b', journalId: 'j_jpy', name: 'Suica', type: WalletType.ewallet, balance: 5000, currency: 'JPY'));
 
       // Di Jurnal A:
       state.setActiveJournal('j_idr');
@@ -459,8 +464,8 @@ void main() {
 
       final j1 = const JournalContext(id: 'j_rec_1', name: 'Journal 1', description: 'J1', icon: Icons.folder);
       final j2 = const JournalContext(id: 'j_rec_2', name: 'Journal 2', description: 'J2', icon: Icons.folder);
-      state.addJournal(j1);
-      state.addJournal(j2);
+      await state.addJournal(j1);
+      await state.addJournal(j2);
 
       // Dompet ambigu dalam mata uang SGD
       final ambiguousWallet = const Wallet(
@@ -472,7 +477,7 @@ void main() {
         currency: 'SGD',
         reconciliationStatus: 'PENDING_USER_RESOLUTION',
       );
-      state.addWallet(ambiguousWallet);
+      await state.addWallet(ambiguousWallet);
 
       // Rekonsiliasi: 600 ke j_rec_1, 400 ke j_rec_2
       await state.reconcileWallet(

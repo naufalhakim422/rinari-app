@@ -484,9 +484,13 @@ void main() {
       );
       await walletRepo.createWallet(wallet, initialBalance: 50000);
 
-      // Audit repository harus mencatat kedua event tersebut
+      // Audit repository harus mencatat journal insert + 14 seeded category inserts + wallet insert
       final auditEvents = await auditRepo.getAuditEvents(limit: 50);
-      expect(auditEvents.length, 2);
+      expect(auditEvents.length, 16);
+      expect(
+        auditEvents.where((e) => e.entityType == 'CATEGORY' && e.action == 'INSERT').length,
+        14,
+      );
 
       final journalAudit = await auditRepo.getAuditEvents(entityType: 'JOURNAL', entityId: 'j_audit_test');
       expect(journalAudit.length, 1);

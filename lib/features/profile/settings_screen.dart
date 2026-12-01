@@ -40,33 +40,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
       (ThemeMode.dark, l10n?.themeDark ?? 'Gelap (OLED Dark Mode)', l10n?.themeDarkDesc ?? 'Latar hitam pekat #0D0D0F ramah baterai OLED'),
     ];
 
+    bool isSaving = false;
+    final messenger = ScaffoldMessenger.of(context);
+
     showModalBottomSheet(
       context: context,
       backgroundColor: RinariColors.surfaceOf(context),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n?.displayMode ?? 'Mode Tampilan', style: RinariTypography.titleLargeOf(context)),
-            const SizedBox(height: 12),
-            ...options.map((opt) {
-              final isSelected = opt.$1 == current;
-              return ListTile(
-                title: Text(opt.$2, style: RinariTypography.bodyLargeOf(context)),
-                subtitle: Text(opt.$3, style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12)),
-                trailing: isSelected
-                    ? const Icon(Icons.check, color: RinariColors.emerald)
-                    : null,
-                onTap: () {
-                  widget.state.setThemeMode(opt.$1);
-                  Navigator.pop(ctx);
-                },
-              );
-            }),
-          ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n?.displayMode ?? 'Mode Tampilan', style: RinariTypography.titleLargeOf(context)),
+              const SizedBox(height: 12),
+              ...options.map((opt) {
+                final isSelected = opt.$1 == current;
+                return ListTile(
+                  enabled: !isSaving,
+                  title: Text(opt.$2, style: RinariTypography.bodyLargeOf(context)),
+                  subtitle: Text(opt.$3, style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12)),
+                  trailing: isSelected
+                      ? const Icon(Icons.check, color: RinariColors.emerald)
+                      : null,
+                  onTap: isSaving
+                      ? null
+                      : () async {
+                          setModalState(() => isSaving = true);
+                          try {
+                            await widget.state.setThemeMode(opt.$1);
+                            if (!ctx.mounted) return;
+                            Navigator.pop(ctx);
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              setModalState(() => isSaving = false);
+                            }
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text('Gagal menyimpan mode tampilan: $e'),
+                                backgroundColor: RinariColors.expense,
+                              ),
+                            );
+                          }
+                        },
+                );
+              }),
+            ],
+          ),
         ),
       ),
     );
@@ -82,33 +104,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ('dd MMM yyyy', isEn ? 'Example: 19 Nov 2026 (Short Date)' : 'Contoh: 19 Nov 2026 (Format Ringkas)'),
     ];
 
+    bool isSaving = false;
+    final messenger = ScaffoldMessenger.of(context);
+
     showModalBottomSheet(
       context: context,
       backgroundColor: RinariColors.surfaceOf(context),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(l10n?.selectDateFormat ?? 'Pilih Format Tanggal', style: RinariTypography.titleLargeOf(context)),
-            const SizedBox(height: 12),
-            ...options.map((opt) {
-              final isSelected = opt.$1 == current;
-              return ListTile(
-                title: Text(opt.$1, style: RinariTypography.bodyLargeOf(context).copyWith(fontWeight: FontWeight.w600)),
-                subtitle: Text(opt.$2, style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12)),
-                trailing: isSelected
-                    ? const Icon(Icons.check, color: RinariColors.emerald)
-                    : null,
-                onTap: () {
-                  widget.state.setDateFormat(opt.$1);
-                  Navigator.pop(ctx);
-                },
-              );
-            }),
-          ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n?.selectDateFormat ?? 'Pilih Format Tanggal', style: RinariTypography.titleLargeOf(context)),
+              const SizedBox(height: 12),
+              ...options.map((opt) {
+                final isSelected = opt.$1 == current;
+                return ListTile(
+                  enabled: !isSaving,
+                  title: Text(opt.$1, style: RinariTypography.bodyLargeOf(context).copyWith(fontWeight: FontWeight.w600)),
+                  subtitle: Text(opt.$2, style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12)),
+                  trailing: isSelected
+                      ? const Icon(Icons.check, color: RinariColors.emerald)
+                      : null,
+                  onTap: isSaving
+                      ? null
+                      : () async {
+                          setModalState(() => isSaving = true);
+                          try {
+                            await widget.state.setDateFormat(opt.$1);
+                            if (!ctx.mounted) return;
+                            Navigator.pop(ctx);
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              setModalState(() => isSaving = false);
+                            }
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text('Gagal menyimpan format tanggal: $e'),
+                                backgroundColor: RinariColors.expense,
+                              ),
+                            );
+                          }
+                        },
+                );
+              }),
+            ],
+          ),
         ),
       ),
     );
@@ -117,6 +161,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _showCurrencyPicker() {
     final l10n = AppLocalizations.of(context);
     final current = widget.state.currency;
+    final pickerTitle = l10n?.localeName == 'en'
+        ? l10n!.defaultWalletCurrency
+        : 'Mata Uang Default Dompet Baru';
     final options = [
       ('IDR (Rp)', 'Indonesia', 'Rupiah Indonesia'),
       ('MYR (RM)', 'Malaysia', 'Ringgit Malaysia'),
@@ -127,76 +174,122 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ('EUR (€)', 'Eurozone', 'Euro'),
     ];
 
+    bool isSaving = false;
+    String? savingOption;
+    final messenger = ScaffoldMessenger.of(context);
+
     showModalBottomSheet(
       context: context,
       backgroundColor: RinariColors.surfaceOf(context),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       isScrollControlled: true,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.currency_exchange, color: RinariColors.emerald, size: 22),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    l10n?.defaultWalletCurrency ?? 'Mata Uang Bawaan Dompet Baru',
-                    style: RinariTypography.titleLargeOf(context).copyWith(fontSize: 18),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.currency_exchange, color: RinariColors.emerald, size: 22),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      pickerTitle,
+                      style: RinariTypography.titleLargeOf(context).copyWith(fontSize: 18),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: RinariColors.surfaceVariantOf(context),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: RinariColors.borderOf(context)),
+                ),
+                child: Text(
+                  l10n?.defaultWalletCurrencyDesc ??
+                      'Menentukan mata uang awal secara otomatis saat Anda membuat dompet baru. Mengubah preferensi ini TIDAK akan mengubah mata uang, nominal, atau saldo dompet dan riwayat transaksi yang sudah ada.',
+                  style: RinariTypography.captionOf(context).copyWith(
+                    height: 1.4,
+                    color: RinariColors.textSecondaryOf(context),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: RinariColors.surfaceVariantOf(context),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: RinariColors.borderOf(context)),
               ),
-              child: Text(
-                l10n?.defaultWalletCurrencyDesc ??
-                    'Menentukan mata uang awal secara otomatis saat Anda membuat dompet baru. Mengubah preferensi ini TIDAK akan mengubah mata uang, nominal, atau saldo dompet dan riwayat transaksi yang sudah ada.',
-                style: RinariTypography.captionOf(context).copyWith(
-                  height: 1.4,
-                  color: RinariColors.textSecondaryOf(context),
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            ...options.map((opt) {
-              final isSelected = opt.$1 == current || opt.$1.startsWith(widget.state.currencyCode);
-              return ListTile(
-                title: Row(
-                  children: [
-                    Text(opt.$1, style: RinariTypography.bodyLargeOf(context).copyWith(fontWeight: FontWeight.w600)),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: RinariColors.surfaceVariantOf(context),
-                        borderRadius: BorderRadius.circular(6),
+              const SizedBox(height: 14),
+              ...options.map((opt) {
+                final isSelected = opt.$1 == current || opt.$1.startsWith(widget.state.currencyCode);
+                final isThisSaving = isSaving && savingOption == opt.$1;
+                return ListTile(
+                  enabled: !isSaving,
+                  title: Row(
+                    children: [
+                      Text(opt.$1, style: RinariTypography.bodyLargeOf(context).copyWith(fontWeight: FontWeight.w600)),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: RinariColors.surfaceVariantOf(context),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          opt.$2,
+                          style: RinariTypography.captionOf(context).copyWith(fontSize: 10),
+                        ),
                       ),
-                      child: Text(
-                        opt.$2,
-                        style: RinariTypography.captionOf(context).copyWith(fontSize: 10),
-                      ),
-                    ),
-                  ],
-                ),
-                subtitle: Text(opt.$3, style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12)),
-                trailing: isSelected ? const Icon(Icons.check, color: RinariColors.emerald) : null,
-                onTap: () {
-                  widget.state.setCurrency(opt.$1);
-                  Navigator.pop(ctx);
-                },
-              );
-            }),
-          ],
+                    ],
+                  ),
+                  subtitle: Text(opt.$3, style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12)),
+                  trailing: isThisSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : (isSelected ? const Icon(Icons.check, color: RinariColors.emerald) : null),
+                  onTap: isSaving
+                      ? null
+                      : () async {
+                          setModalState(() {
+                            isSaving = true;
+                            savingOption = opt.$1;
+                          });
+                          try {
+                            await widget.state.setCurrency(opt.$1);
+                            if (!ctx.mounted) return;
+                            Navigator.pop(ctx);
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Mata uang default dompet baru diubah ke ${opt.$1}. Pengaturan ini hanya memengaruhi dompet yang dibuat berikutnya.',
+                                ),
+                                backgroundColor: RinariColors.emerald,
+                              ),
+                            );
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              setModalState(() {
+                                isSaving = false;
+                                savingOption = null;
+                              });
+                            }
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text('Gagal menyimpan mata uang default: $e'),
+                                backgroundColor: RinariColors.expense,
+                              ),
+                            );
+                          }
+                        },
+                );
+              }),
+            ],
+          ),
+        ),
         ),
       ),
     );
@@ -207,8 +300,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final current = widget.state.language;
     final options = ['Bahasa Indonesia', 'English'];
 
-    _showSimplePicker(l10n?.appLanguage ?? 'Bahasa Aplikasi', options, current, (val) {
-      widget.state.setLanguage(val);
+    _showSimplePicker(l10n?.appLanguage ?? 'Bahasa Aplikasi', options, current, (val) async {
+      await widget.state.setLanguage(val);
     });
   }
 
@@ -217,11 +310,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final nameCtrl = TextEditingController(text: widget.state.userName);
     String selectedAvatar = widget.state.userAvatar;
     String? selectedPhotoPath = widget.state.userPhotoPath;
+    bool isSaving = false;
+    final messenger = ScaffoldMessenger.of(context);
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
+        builder: (ctx, setDialogState) => PopScope(
+          canPop: !isSaving,
+          child: AlertDialog(
           backgroundColor: RinariColors.surfaceOf(context),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Text(l10n?.editUserProfile ?? 'Ubah Profil Pengguna', style: RinariTypography.titleMedium),
@@ -352,28 +449,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
+              onPressed: isSaving ? null : () => Navigator.pop(ctx),
               child: Text(l10n?.cancel ?? 'Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
             ),
             ElevatedButton(
-              onPressed: () {
-                widget.state.updateProfile(
-                  name: nameCtrl.text,
-                  avatar: selectedAvatar,
-                  photoPath: selectedPhotoPath,
-                );
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(l10n?.profileUpdatedSuccess ?? 'Profil berhasil diperbarui'),
-                    backgroundColor: RinariColors.brandPrimary,
-                  ),
-                );
-              },
-              child: Text(l10n?.save ?? 'Simpan'),
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      setDialogState(() => isSaving = true);
+                      try {
+                        await widget.state.updateProfile(
+                          name: nameCtrl.text,
+                          avatar: selectedAvatar,
+                          photoPath: selectedPhotoPath,
+                        );
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(l10n?.profileUpdatedSuccess ?? 'Profil berhasil diperbarui'),
+                            backgroundColor: RinariColors.brandPrimary,
+                          ),
+                        );
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setDialogState(() => isSaving = false);
+                        }
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text('Gagal memperbarui profil: $e'),
+                            backgroundColor: RinariColors.expense,
+                          ),
+                        );
+                      }
+                    },
+              child: isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : Text(l10n?.save ?? 'Simpan'),
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -538,38 +658,69 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _confirmDeleteAllData() {
     final l10n = AppLocalizations.of(context);
+    bool isResetting = false;
+    final messenger = ScaffoldMessenger.of(context);
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: RinariColors.surfaceOf(context),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(l10n?.resetAllDataConfirmTitle ?? 'Hapus Seluruh Data?', style: RinariTypography.titleMedium),
-        content: Text(
-          l10n?.resetAllDataConfirmMessage ??
-              'Peringatan: Seluruh data catatan, riwayat transaksi, dompet, dan profil akan dibersihkan permanen dan dikembalikan ke kondisi awal aplikasi.\n\nTindakan ini tidak dapat dibatalkan.',
-          style: RinariTypography.bodyMediumOf(context),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => PopScope(
+          canPop: !isResetting,
+          child: AlertDialog(
+            backgroundColor: RinariColors.surfaceOf(context),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: Text(l10n?.resetAllDataConfirmTitle ?? 'Hapus Seluruh Data?', style: RinariTypography.titleMedium),
+            content: Text(
+              l10n?.resetAllDataConfirmMessage ??
+                  'Peringatan: Seluruh data catatan, riwayat transaksi, dompet, dan profil akan dibersihkan permanen dan dikembalikan ke kondisi awal aplikasi.\n\nTindakan ini tidak dapat dibatalkan.',
+              style: RinariTypography.bodyMediumOf(context),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isResetting ? null : () => Navigator.pop(ctx),
+                child: Text(l10n?.cancel ?? 'Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
+              ),
+              ElevatedButton(
+                onPressed: isResetting
+                    ? null
+                    : () async {
+                        setDialogState(() => isResetting = true);
+                        try {
+                          await widget.state.resetAllData();
+                          if (!ctx.mounted) return;
+                          Navigator.pop(ctx);
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text(l10n?.resetAllDataSuccess ?? 'Seluruh data lokal telah dibersihkan dan dipulihkan ke awal.'),
+                              backgroundColor: RinariColors.expense,
+                              duration: const Duration(seconds: 3),
+                            ),
+                          );
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            setDialogState(() => isResetting = false);
+                          }
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text('Gagal menghapus seluruh data: $e'),
+                              backgroundColor: RinariColors.expense,
+                              duration: const Duration(seconds: 3),
+                            ),
+                          );
+                        }
+                      },
+                style: ElevatedButton.styleFrom(backgroundColor: RinariColors.expense),
+                child: isResetting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : Text(l10n?.deletePermanently ?? 'Hapus Permanen'),
+              ),
+            ],
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(l10n?.cancel ?? 'Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              widget.state.resetAllData();
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(l10n?.resetAllDataSuccess ?? 'Seluruh data lokal telah dibersihkan dan dipulihkan ke awal.'),
-                  backgroundColor: RinariColors.expense,
-                  duration: const Duration(seconds: 3),
-                ),
-              );
-            },
-            style: ElevatedButton.styleFrom(backgroundColor: RinariColors.expense),
-            child: Text(l10n?.deletePermanently ?? 'Hapus Permanen'),
-          ),
-        ],
       ),
     );
   }
@@ -749,30 +900,57 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  void _showSimplePicker(String title, List<String> options, String current, ValueChanged<String> onSelect) {
+  void _showSimplePicker(
+    String title,
+    List<String> options,
+    String current,
+    Future<void> Function(String) onSelect,
+  ) {
+    bool isSaving = false;
+    final messenger = ScaffoldMessenger.of(context);
+
     showModalBottomSheet(
       context: context,
       backgroundColor: RinariColors.surfaceOf(context),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: RinariTypography.titleLargeOf(context)),
-            const SizedBox(height: 12),
-            ...options.map((opt) {
-              return ListTile(
-                title: Text(opt, style: RinariTypography.bodyLargeOf(context)),
-                trailing: opt == current ? const Icon(Icons.check, color: RinariColors.emerald) : null,
-                onTap: () {
-                  onSelect(opt);
-                  Navigator.pop(ctx);
-                },
-              );
-            }),
-          ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: RinariTypography.titleLargeOf(context)),
+              const SizedBox(height: 12),
+              ...options.map((opt) {
+                return ListTile(
+                  enabled: !isSaving,
+                  title: Text(opt, style: RinariTypography.bodyLargeOf(context)),
+                  trailing: opt == current ? const Icon(Icons.check, color: RinariColors.emerald) : null,
+                  onTap: isSaving
+                      ? null
+                      : () async {
+                          setModalState(() => isSaving = true);
+                          try {
+                            await onSelect(opt);
+                            if (!ctx.mounted) return;
+                            Navigator.pop(ctx);
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              setModalState(() => isSaving = false);
+                            }
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text('Gagal menyimpan pilihan: $e'),
+                                backgroundColor: RinariColors.expense,
+                              ),
+                            );
+                          }
+                        },
+                );
+              }),
+            ],
+          ),
         ),
       ),
     );
@@ -841,7 +1019,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onTap: _showDateFormatPicker,
               ),
               _buildSettingTile(
-                title: l10n?.defaultWalletCurrency ?? 'Mata Uang Bawaan Dompet Baru',
+                title: l10n?.localeName == 'en'
+                    ? l10n!.defaultWalletCurrency
+                    : 'Mata Uang Default Dompet Baru',
                 subtitle: l10n?.defaultWalletCurrencySubtitle(widget.state.currency) ?? '${widget.state.currency} • Hanya untuk dompet baru',
                 icon: Icons.currency_exchange,
                 onTap: _showCurrencyPicker,

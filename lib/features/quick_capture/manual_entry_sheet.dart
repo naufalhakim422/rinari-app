@@ -24,12 +24,10 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
   TransactionType _selectedType = TransactionType.expense;
   late String _selectedCategoryId;
   String? _selectedWalletId;
+  bool _isSaving = false;
 
   List<CategoryItem> _getJournalCategories() {
-    final journalCats = widget.state.categories;
-    if (journalCats.isEmpty) return const [];
-    final filtered = journalCats.where((c) => c.type == _selectedType).toList();
-    return filtered.isNotEmpty ? filtered : journalCats;
+    return widget.state.categories.where((c) => c.type == _selectedType).toList();
   }
 
   @override
@@ -54,7 +52,8 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_isSaving) return;
     final l10n = AppLocalizations.of(context);
     final desc = _descController.text.trim();
     if (desc.isEmpty) {
@@ -65,6 +64,34 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
     }
 
     final isFinancial = _selectedType != TransactionType.note;
+    final activeJId = widget.state.activeJournalIdOrNull;
+    if (activeJId == null || activeJId.isEmpty || !widget.state.hasActiveJournal) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Jurnal aktif tidak ditemukan atau sudah diarsipkan.'),
+          backgroundColor: RinariColors.expense,
+        ),
+      );
+      return;
+    }
+
+    final typedCats = _getJournalCategories();
+    final selectedCatValid = typedCats.any((c) => c.id == _selectedCategoryId);
+    final String resolvedCategoryId = selectedCatValid
+        ? _selectedCategoryId
+        : (typedCats.isNotEmpty ? typedCats.first.id : '');
+
+    if (isFinancial && resolvedCategoryId.isEmpty) {
+      final typeLabel = _selectedType == TransactionType.income ? 'pemasukan' : 'pengeluaran';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Kategori $typeLabel tidak tersedia di jurnal aktif.'),
+          backgroundColor: RinariColors.expense,
+        ),
+      );
+      return;
+    }
+
     double amount = 0.0;
 
     if (isFinancial) {
@@ -104,22 +131,36 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
       description: desc,
       amount: amount,
       type: _selectedType,
-      categoryId: _selectedCategoryId,
+      categoryId: resolvedCategoryId,
       walletId: _selectedWalletId ?? '',
-      journalId: widget.state.activeJournalIdOrNull ?? '',
+      journalId: activeJId,
       timestamp: now,
       isNote: !isFinancial,
     );
 
-    widget.state.addTransaction(item);
-    Navigator.pop(context);
+    setState(() => _isSaving = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await widget.state.addTransaction(item);
+      if (!mounted) return;
+      Navigator.pop(context);
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(l10n?.noteSavedSuccess(desc) ?? 'Tersimpan: $desc'),
-        backgroundColor: RinariColors.brandPrimary,
-      ),
-    );
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(l10n?.noteSavedSuccess(desc) ?? 'Tersimpan: $desc'),
+          backgroundColor: RinariColors.brandPrimary,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Gagal menyimpan transaksi: $e'),
+          backgroundColor: RinariColors.expense,
+        ),
+      );
+    }
   }
 
   @override
@@ -296,9 +337,10 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: (_selectedType == TransactionType.note ||
-                        (_selectedWalletId != null &&
-                            widget.state.activeWallets.any((w) => w.id == _selectedWalletId)))
+                onPressed: (!_isSaving &&
+                        (_selectedType == TransactionType.note ||
+                            (_selectedWalletId != null &&
+                                widget.state.activeWallets.any((w) => w.id == _selectedWalletId))))
                     ? _save
                     : null,
                 child: Text(_selectedType == TransactionType.note

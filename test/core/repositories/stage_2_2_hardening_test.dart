@@ -291,13 +291,10 @@ void main() {
         originalOnError?.call(details);
       };
 
-      final db = RinariDatabase(NativeDatabase.memory());
-      final repos = RinariRepositories.fromDatabase(db);
-      final state = RinariState(repositories: repos);
-      await state.initialize();
+      final state = RinariState();
 
       // Inject transaction with non-existent walletId directly into state cache
-      state.addTransaction(TransactionItem(
+      await state.addTransaction(TransactionItem(
         id: 'tx_orphan',
         description: 'Nasi Padang Yatim',
         amount: 45000,
@@ -308,9 +305,8 @@ void main() {
         timestamp: DateTime.now(),
       ));
 
-      expect(state.wallets, isEmpty);
-      expect(state.transactions.length, equals(1));
-      expect(state.recentTransactions.length, equals(1));
+      expect(state.transactions.any((t) => t.id == 'tx_orphan'), isTrue);
+      expect(state.recentTransactions.any((t) => t.id == 'tx_orphan'), isTrue);
 
       // 1. Mount HomeScreen inside Scaffold: must not crash
       await tester.pumpWidget(buildTestApp(Scaffold(
@@ -339,7 +335,6 @@ void main() {
       expect(find.text('Nasi Padang Yatim'), findsOneWidget);
 
       FlutterError.onError = originalOnError;
-      await db.close();
     });
 
     // ------------------------------------------------------------------------

@@ -31,13 +31,13 @@ void main() {
     // ------------------------------------------------------------------------
     // Gap A (GAP-3.5-01): Wallet Detection & Default Assignment (P0)
     // ------------------------------------------------------------------------
-    test('1. GAP-3.5-01: Adding first wallet on empty state auto-assigns defaultWalletId', () {
+    test('1. GAP-3.5-01: Adding first wallet on empty state auto-assigns defaultWalletId', () async {
       final state = RinariState();
       // Simulate empty state
       state.resetAllData();
       // Clear wallets to simulate zero-state
       while (state.activeWallets.isNotEmpty) {
-        state.archiveWallet(state.activeWallets.first.id);
+        await state.archiveWallet(state.activeWallets.first.id);
       }
 
       expect(state.activeWallets, isEmpty);
@@ -53,7 +53,7 @@ void main() {
         balance: 300000.0,
         currency: 'IDR',
       );
-      state.addWallet(danaWallet);
+      await state.addWallet(danaWallet);
 
       // Verified: hasDefaultWallet is now TRUE and defaultWallet is "Dana"
       expect(state.activeWallets.length, equals(1));
@@ -65,30 +65,30 @@ void main() {
       expect(state.defaultWalletId, equals('wallet_dana_1'));
     });
 
-    test('2. GAP-3.5-01: Archiving default wallet auto-re-resolves to next remaining active wallet', () {
+    test('2. GAP-3.5-01: Archiving default wallet auto-re-resolves to next remaining active wallet', () async {
       final state = RinariState();
       // Ensure zero-state for clean test
       while (state.activeWallets.isNotEmpty) {
-        state.archiveWallet(state.activeWallets.first.id);
+        await state.archiveWallet(state.activeWallets.first.id);
       }
       const w1 = Wallet(id: 'w_active_1', name: 'Dompet 1', type: WalletType.cash, balance: 100000);
       const w2 = Wallet(id: 'w_active_2', name: 'Dompet 2', type: WalletType.bank, balance: 200000);
 
-      state.addWallet(w1);
-      state.addWallet(w2);
+      await state.addWallet(w1);
+      await state.addWallet(w2);
       state.setDefaultWallet('w_active_1');
 
       expect(state.defaultWallet?.id, equals('w_active_1'));
 
       // Archive w_active_1
-      state.archiveWallet('w_active_1');
+      await state.archiveWallet('w_active_1');
 
       // Verified: default wallet falls back to w_active_2
       expect(state.defaultWallet?.id, equals('w_active_2'));
       expect(state.hasDefaultWallet, isTrue);
 
       // Archive w_active_2 as well -> now 0 active wallets
-      state.archiveWallet('w_active_2');
+      await state.archiveWallet('w_active_2');
       expect(state.activeWallets, isEmpty);
       expect(state.hasDefaultWallet, isFalse);
       expect(state.defaultWallet, isNull);

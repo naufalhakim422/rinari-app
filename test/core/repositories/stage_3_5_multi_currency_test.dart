@@ -10,17 +10,17 @@ void main() {
     late Wallet walletIdr;
     late Wallet walletSgd;
 
-    setUp(() {
+    setUp(() async {
       state = RinariState();
 
       // Clear existing active transactions to establish clean test state
       while (state.transactions.isNotEmpty) {
-        state.deleteTransaction(state.transactions.first.id);
+        await state.deleteTransaction(state.transactions.first.id);
       }
 
       // Clear existing active wallets by archiving them to establish isolated test state
       for (final w in List<Wallet>.from(state.activeWallets)) {
-        state.archiveWallet(w.id);
+        await state.archiveWallet(w.id);
       }
 
       // Create test wallets in two distinct currencies
@@ -40,8 +40,8 @@ void main() {
         currency: 'SGD',
       );
 
-      state.addWallet(walletIdr);
-      state.addWallet(walletSgd);
+      await state.addWallet(walletIdr);
+      await state.addWallet(walletSgd);
     });
 
     test('1. Saldo IDR dan SGD tidak pernah dijumlahkan (Zero-Conversion Invariant)', () {
@@ -245,11 +245,11 @@ void main() {
       expect(state.monthlyExpenseByCurrency['IDR'] ?? 0, 0);
     });
 
-    test('7. Wallet archived tidak masuk saldo aktif', () {
+    test('7. Wallet archived tidak masuk saldo aktif', () async {
       expect(state.balancesByCurrency.containsKey('SGD'), isTrue);
       expect(state.isMultiCurrency, isTrue);
 
-      state.archiveWallet(walletSgd.id);
+      await state.archiveWallet(walletSgd.id);
 
       expect(state.balancesByCurrency.containsKey('SGD'), isFalse);
       expect(state.isMultiCurrency, isFalse);

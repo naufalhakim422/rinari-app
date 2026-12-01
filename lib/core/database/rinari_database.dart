@@ -323,6 +323,10 @@ class RinariDatabase extends _$RinariDatabase {
     beforeOpen: (details) async {
       // Wajib diaktifkan per koneksi sesi SQLite
       await customStatement('PRAGMA foreign_keys = ON;');
+      // Backfill idempoten untuk jurnal aktif lama yang belum memiliki kategori
+      if (details.versionNow >= 3) {
+        await backfillMissingDefaultCategories();
+      }
     },
     onCreate: (m) async {
       // 1. Eksekusi pembuatan 7 tabel sesuai urutan dependensi
@@ -524,35 +528,129 @@ class RinariDatabase extends _$RinariDatabase {
     ''', [nowEpoch, nowEpoch]);
   }
 
+  /// Daftar kanonik 14 kategori sistem bawaan untuk setiap jurnal
+  static const List<(String idKey, String name, String type, String iconCode, int colorValue)> canonicalDefaultCategories = [
+    // Kategori Pengeluaran
+    ('food', 'Makanan & Minuman', 'EXPENSE', 'restaurant', 4293998370),
+    ('transport', 'Transportasi', 'EXPENSE', 'directions_car', 4280191205),
+    ('bills', 'Tagihan & Utilitas', 'EXPENSE', 'receipt_long', 4294198070),
+    ('shopping', 'Belanja Harian', 'EXPENSE', 'shopping_bag', 4290772948),
+    ('entertainment', 'Hiburan', 'EXPENSE', 'movie', 4287349182),
+    ('health', 'Kesehatan', 'EXPENSE', 'medical_services', 4293467747),
+    ('education', 'Edukasi & Buku', 'EXPENSE', 'school', 4282548848),
+    ('other_expense', 'Lain-lain', 'EXPENSE', 'more_horiz', 4286611584),
+    // Kategori Pemasukan
+    ('salary', 'Gaji Bulanan', 'INCOME', 'payments', 4281240400),
+    ('freelance', 'Proyek Lepas', 'INCOME', 'laptop_mac', 4280793540),
+    ('investment', 'Investasi & Dividen', 'INCOME', 'trending_up', 4283533420),
+    ('gift', 'Hadiah & Bonus', 'INCOME', 'card_giftcard', 4294348630),
+    ('other_income', 'Pemasukan Lain', 'INCOME', 'attach_money', 4284984180),
+    // Kategori Reflektif
+    ('thought', 'Refleksi Pikiran', 'NOTE', 'edit_note', 4282548848),
+  ];
+
   /// Penyemaian kategori standar bawaan secara idempoten untuk suatu jurnal
   Future<void> _seedDefaultCategories({String journalId = 'journal_default'}) async {
-    final nowEpoch = DateTime.now().toUtc().millisecondsSinceEpoch;
-    final defaultCategories = [
-      // Kategori Pengeluaran
-      ('food', 'Makanan & Minuman', 'EXPENSE', 'restaurant', 4293998370),
-      ('transport', 'Transportasi', 'EXPENSE', 'directions_car', 4280191205),
-      ('bills', 'Tagihan & Utilitas', 'EXPENSE', 'receipt_long', 4294198070),
-      ('shopping', 'Belanja Harian', 'EXPENSE', 'shopping_bag', 4290772948),
-      ('entertainment', 'Hiburan', 'EXPENSE', 'movie', 4287349182),
-      ('health', 'Kesehatan', 'EXPENSE', 'medical_services', 4293467747),
-      ('education', 'Edukasi & Buku', 'EXPENSE', 'school', 4282548848),
-      ('other_expense', 'Lain-lain', 'EXPENSE', 'more_horiz', 4286611584),
-      // Kategori Pemasukan
-      ('salary', 'Gaji Pokok', 'INCOME', 'payments', 4281240400),
-      ('freelance', 'Proyek Lepas', 'INCOME', 'laptop_mac', 4280793540),
-      ('investment', 'Investasi & Dividen', 'INCOME', 'trending_up', 4283533420),
-      ('gift', 'Hadiah & Bonus', 'INCOME', 'card_giftcard', 4294348630),
-      ('other_income', 'Pemasukan Lain', 'INCOME', 'attach_money', 4284984180),
-      // Kategori Reflektif
-      ('thought', 'Refleksi Pikiran', 'NOTE', 'edit_note', 4282548848),
-    ];
+    await seedDefaultCategoriesForJournal(journalId);
+  }
 
-    for (final cat in defaultCategories) {
+  /// Menambahkan kategori default secara idempoten untuk suatu jurnal tertentu.
+  /// Aman dijalankan di dalam transaksi pemanggil tanpa menduplikasi data.
+  Future<void> seedDefaultCategoriesForJournal(String journalId, {int? epochMs}) async {
+    final nowEpoch = epochMs ?? DateTime.now().toUtc().millisecondsSinceEpoch;
+    for (final cat in canonicalDefaultCategories) {
       final catId = journalId == 'journal_default' ? cat.$1 : 'cat_${journalId}_${cat.$1}';
       await customStatement('''
         INSERT OR IGNORE INTO categories (id, journal_id, name, type, icon_code, color_value, is_default, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?);
       ''', [catId, journalId, cat.$2, cat.$3, cat.$4, cat.$5, nowEpoch, nowEpoch]);
     }
+  }
+
+  /// Backfill idempoten dan transaksional bagi jurnal aktif yang belum memiliki kategori.
+  Future<void> backfillMissingDefaultCategories() async {
+    final missingJournals = await customSelect('''
+      SELECT j.id
+      FROM journal_contexts j
+      WHERE j.is_archived = 0
+        AND NOT EXISTS (
+          SELECT 1 FROM categories c WHERE c.journal_id = j.id
+        );
+    ''').get();
+
+    if (missingJournals.isEmpty) return;
+
+    await transaction(() async {
+      final nowEpoch = DateTime.now().toUtc().millisecondsSinceEpoch;
+      for (final row in missingJournals) {
+        final jId = row.read<String>('id');
+        await seedDefaultCategoriesForJournal(jId, epochMs: nowEpoch);
+      }
+    });
+  }
+
+  /// Menghapus seluruh data finansial dan ledger audit dari SQLite secara atomik
+  /// dalam satu database transaction, mematuhi urutan Foreign Key,
+  /// lalu menyemai ulang jurnal default bersih ('Personal') beserta 14 kategori bawaan
+  /// dan memasang kembali seluruh 39 trigger proteksi basis data.
+  Future<void> resetAllFinancialData({
+    Future<void> Function()? beforeReseedHook,
+  }) async {
+    await transaction(() async {
+      // 1. Lepas sementara trigger proteksi penghapusan fisik & trigger audit ledger
+      // agar penghapusan terstruktur seluruh tabel tidak memicu blokir trigger atau log palsu.
+      const tempDropTriggers = [
+        'trg_block_audit_events_delete',
+        'trg_block_audit_events_update',
+        'trg_block_quarantine_physical_delete',
+        'trg_block_tx_physical_delete',
+        'trg_block_exchange_rate_delete',
+        'trg_block_journal_delete_with_entities',
+        'trg_audit_tx_insert',
+        'trg_audit_tx_update',
+        'trg_wallet_audit_insert',
+        'trg_wallet_audit_update',
+        'trg_journal_audit_insert',
+        'trg_journal_audit_update',
+        'trg_category_audit_insert',
+        'trg_category_audit_update',
+        'trg_exchange_rate_audit_insert',
+        'trg_quarantine_audit_insert',
+        'trg_quarantine_audit_lifecycle',
+      ];
+      for (final trg in tempDropTriggers) {
+        await customStatement('DROP TRIGGER IF EXISTS $trg;');
+      }
+
+      // 2. Bersihkan tabel sesuai urutan dependensi Foreign Key (anak -> induk).
+      await customStatement('DELETE FROM audit_events;');
+      await customStatement('DELETE FROM quarantined_transactions;');
+      // Hapus transaksi reversal terlebih dahulu untuk memenuhi self-FK reversal_of_transaction_id.
+      await customStatement('DELETE FROM transactions WHERE is_reversal = 1;');
+      await customStatement('DELETE FROM transactions;');
+      await customStatement('DELETE FROM wallets;');
+      await customStatement('DELETE FROM categories;');
+      await customStatement('DELETE FROM exchange_rates;');
+      await customStatement('DELETE FROM journal_contexts;');
+
+      // Hook khusus pengujian untuk memverifikasi rollback transaksi atomik saat kegagalan terjadi.
+      if (beforeReseedHook != null) {
+        await beforeReseedHook();
+      }
+
+      // 3. Semai ulang kondisi awal aplikasi yang bersih (tanpa transaksi/dompet fiktif).
+      await _seedDefaultJournal();
+      await seedDefaultCategoriesForJournal('journal_default');
+
+      // 4. Pasang kembali seluruh 39 trigger integritas & audit trail.
+      await installDatabaseTriggers(customStatement);
+
+      // 5. Pastikan tidak ada pelanggaran foreign key setelah reset.
+      final fkCheck = await customSelect('PRAGMA foreign_key_check;').get();
+      if (fkCheck.isNotEmpty) {
+        final violations = fkCheck.map((r) => r.data).toList();
+        throw StateError('RESET_FK_VIOLATION: Terdeteksi pelanggaran foreign key setelah reset: $violations');
+      }
+    });
   }
 }

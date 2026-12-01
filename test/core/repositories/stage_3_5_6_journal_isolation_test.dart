@@ -360,7 +360,7 @@ void main() {
           balance: 300000,
           currency: 'IDR',
         );
-        state.addWallet(personalWallet);
+        await state.addWallet(personalWallet);
 
         final persTx = TransactionItem(
           id: 'tx_pers_1',
@@ -372,7 +372,7 @@ void main() {
           description: 'Gaji Bulanan',
           timestamp: DateTime.now(),
         );
-        state.addTransaction(persTx);
+        await state.addTransaction(persTx);
 
         // Verify Personal financial status
         expect(state.wallets.length, equals(1));
@@ -394,7 +394,7 @@ void main() {
           balance: 10000000,
           currency: 'IDR',
         );
-        state.addWallet(bizWallet);
+        await state.addWallet(bizWallet);
 
         // Add a category for Bisnis
         const bizCategory = CategoryItem(
@@ -404,7 +404,7 @@ void main() {
           icon: Icons.inventory_2_outlined,
           type: TransactionType.expense,
         );
-        state.addCategory(bizCategory);
+        await state.createCategory(bizCategory);
 
         final bizTx = TransactionItem(
           id: 'tx_biz_1',
@@ -416,7 +416,7 @@ void main() {
           description: 'Beli Bahan Baku',
           timestamp: DateTime.now(),
         );
-        state.addTransaction(bizTx);
+        await state.addTransaction(bizTx);
 
         // Verify Bisnis financial status
         expect(state.wallets.length, equals(1));

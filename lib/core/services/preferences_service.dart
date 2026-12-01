@@ -19,13 +19,50 @@ class PreferencesService {
   static const String _keyNextReminderSlotId = 'rinari_pref_next_reminder_slot_id';
 
   SharedPreferences? _prefs;
+  Future<void>? _initFuture;
+
+  bool get isInitialized => _prefs != null;
 
   Future<void> init() async {
+    if (_prefs != null) return;
+    if (_initFuture != null) return _initFuture!;
+    _initFuture = _performInit();
+    try {
+      await _initFuture;
+    } finally {
+      _initFuture = null;
+    }
+  }
+
+  Future<void> _performInit() async {
     try {
       _prefs = await SharedPreferences.getInstance();
     } catch (_) {
       // Fallback untuk environment test headless
       _prefs = null;
+    }
+  }
+
+  Future<void> _writeStringStrict(String key, String value, String fieldLabel) async {
+    await init();
+    if (_prefs == null) {
+      throw StateError('PREFERENCES_UNAVAILABLE: SharedPreferences tidak tersedia saat menyimpan $fieldLabel.');
+    }
+    final ok = await _prefs!.setString(key, value);
+    if (!ok) {
+      throw StateError('PREFERENCES_WRITE_FAILED: Gagal menyimpan $fieldLabel.');
+    }
+  }
+
+  Future<void> _removeKeyStrict(String key, String fieldLabel) async {
+    await init();
+    if (_prefs == null) {
+      throw StateError('PREFERENCES_UNAVAILABLE: SharedPreferences tidak tersedia saat menghapus $fieldLabel.');
+    }
+    if (!_prefs!.containsKey(key)) return;
+    final ok = await _prefs!.remove(key);
+    if (!ok) {
+      throw StateError('PREFERENCES_WRITE_FAILED: Gagal menghapus $fieldLabel.');
     }
   }
 
@@ -41,7 +78,7 @@ class PreferencesService {
     String str = 'system';
     if (mode == ThemeMode.light) str = 'light';
     if (mode == ThemeMode.dark) str = 'dark';
-    await _prefs?.setString(_keyThemeMode, str);
+    await _writeStringStrict(_keyThemeMode, str, 'mode tampilan');
   }
 
   // --- DATE FORMAT ---
@@ -50,7 +87,7 @@ class PreferencesService {
   }
 
   Future<void> setDateFormat(String format) async {
-    await _prefs?.setString(_keyDateFormat, format);
+    await _writeStringStrict(_keyDateFormat, format, 'format tanggal');
   }
 
   // --- CURRENCY ---
@@ -59,7 +96,7 @@ class PreferencesService {
   }
 
   Future<void> setCurrency(String currency) async {
-    await _prefs?.setString(_keyCurrency, currency);
+    await _writeStringStrict(_keyCurrency, currency, 'preferensi mata uang');
   }
 
   // --- LANGUAGE ---
@@ -68,7 +105,7 @@ class PreferencesService {
   }
 
   Future<void> setLanguage(String lang) async {
-    await _prefs?.setString(_keyLanguage, lang);
+    await _writeStringStrict(_keyLanguage, lang, 'bahasa aplikasi');
   }
 
   // --- USER PROFILE ---
@@ -77,7 +114,7 @@ class PreferencesService {
   }
 
   Future<void> setUserName(String name) async {
-    await _prefs?.setString(_keyUserName, name);
+    await _writeStringStrict(_keyUserName, name, 'nama pengguna');
   }
 
   String getUserAvatar() {
@@ -85,7 +122,7 @@ class PreferencesService {
   }
 
   Future<void> setUserAvatar(String avatar) async {
-    await _prefs?.setString(_keyUserAvatar, avatar);
+    await _writeStringStrict(_keyUserAvatar, avatar, 'avatar pengguna');
   }
 
   String? getUserPhotoPath() {
@@ -94,9 +131,50 @@ class PreferencesService {
 
   Future<void> setUserPhotoPath(String? path) async {
     if (path == null) {
-      await _prefs?.remove(_keyUserPhotoPath);
+      await _removeKeyStrict(_keyUserPhotoPath, 'foto profil');
     } else {
-      await _prefs?.setString(_keyUserPhotoPath, path);
+      await _writeStringStrict(_keyUserPhotoPath, path, 'foto profil');
+    }
+  }
+
+  /// Menyimpan seluruh atribut profil secara konsisten; rollback ke nilai sebelumnya
+  /// apabila salah satu kunci gagal ditulis agar SharedPreferences tetap sinkron.
+  Future<void> saveProfilePreferences({
+    required String name,
+    required String avatar,
+    String? photoPath,
+  }) async {
+    await init();
+    if (_prefs == null) {
+      throw StateError('PREFERENCES_UNAVAILABLE: SharedPreferences tidak tersedia saat menyimpan profil.');
+    }
+    final oldName = _prefs!.getString(_keyUserName);
+    final oldAvatar = _prefs!.getString(_keyUserAvatar);
+    final oldPhoto = _prefs!.getString(_keyUserPhotoPath);
+
+    try {
+      await setUserName(name);
+      await setUserAvatar(avatar);
+      await setUserPhotoPath(photoPath);
+    } catch (_) {
+      try {
+        if (oldName == null) {
+          await _prefs!.remove(_keyUserName);
+        } else {
+          await _prefs!.setString(_keyUserName, oldName);
+        }
+        if (oldAvatar == null) {
+          await _prefs!.remove(_keyUserAvatar);
+        } else {
+          await _prefs!.setString(_keyUserAvatar, oldAvatar);
+        }
+        if (oldPhoto == null) {
+          await _prefs!.remove(_keyUserPhotoPath);
+        } else {
+          await _prefs!.setString(_keyUserPhotoPath, oldPhoto);
+        }
+      } catch (_) {}
+      rethrow;
     }
   }
 
@@ -242,7 +320,45 @@ class PreferencesService {
   }
 
   // --- RESET ALL ---
+  /// Menghapus kunci profil & pengingat saat reset data pengguna.
+  /// Preferensi non-finansial (bahasa aplikasi, kunci eksternal, serta tampilan/mata uang
+  /// bila [preserveNonFinancialPreferences] = true) tetap dipertahankan.
+  Future<void> clearFinancialAndProfileData({
+    bool preserveNonFinancialPreferences = true,
+  }) async {
+    await init();
+    if (_prefs == null) {
+      throw StateError('PREFERENCES_UNAVAILABLE: SharedPreferences tidak tersedia saat reset.');
+    }
+
+    final keysToRemove = <String>[
+      _keyUserName,
+      _keyUserAvatar,
+      _keyUserPhotoPath,
+      _keyReminderEnabled,
+      _keyReminderHour,
+      _keyReminderMinute,
+      _keyReminderDays,
+      _keyReminderList,
+      _keyNextReminderSlotId,
+      if (!preserveNonFinancialPreferences) ...[
+        _keyThemeMode,
+        _keyDateFormat,
+        _keyCurrency,
+      ],
+    ];
+
+    for (final key in keysToRemove) {
+      if (_prefs!.containsKey(key)) {
+        final ok = await _prefs!.remove(key);
+        if (!ok) {
+          throw StateError('PREFERENCES_WRITE_FAILED: Gagal menghapus kunci preferensi $key.');
+        }
+      }
+    }
+  }
+
   Future<void> clearAll() async {
-    await _prefs?.clear();
+    await clearFinancialAndProfileData(preserveNonFinancialPreferences: false);
   }
 }

@@ -278,7 +278,7 @@ void main() {
       final state = RinariState(databaseExecutor: NativeDatabase.memory());
       await state.initialize();
 
-      state.addWallet(const Wallet(
+      await state.addWallet(const Wallet(
         id: 'w_csv_usd',
         journalId: 'journal_default',
         name: 'Chase USD',
@@ -287,7 +287,7 @@ void main() {
         currency: 'USD',
       ));
 
-      state.addTransaction(TransactionItem(
+      await state.addTransaction(TransactionItem(
         id: 'tx_csv_usd_1',
         journalId: 'journal_default',
         walletId: 'w_csv_usd',
@@ -330,7 +330,7 @@ void main() {
         description: 'Business Journal',
         icon: Icons.business,
       );
-      state.addJournal(businessJournal);
+      await state.addJournal(businessJournal);
 
       final wPersonal = const Wallet(
         id: 'w_p_idr',
@@ -349,8 +349,8 @@ void main() {
         currency: 'USD',
       );
 
-      state.addWallet(wPersonal);
-      state.addWallet(wBusiness);
+      await state.addWallet(wPersonal);
+      await state.addWallet(wBusiness);
 
       // Verify personal journal only sees personal wallet
       state.setActiveJournal('journal_default');
