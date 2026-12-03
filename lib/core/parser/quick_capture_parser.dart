@@ -9,6 +9,56 @@ enum CurrencySource {
   contextualId,
 }
 
+/// Representasi immutable satu kandidat nominal beserta asal mata uangnya.
+class AmountCandidate {
+  final double amount;
+  final String? currencyCode;
+  final CurrencySource currencySource;
+  final String? roleLabel;
+
+  const AmountCandidate({
+    required this.amount,
+    this.currencyCode,
+    this.currencySource = CurrencySource.none,
+    this.roleLabel,
+  });
+
+  AmountCandidate copyWith({
+    double? amount,
+    String? currencyCode,
+    bool clearCurrencyCode = false,
+    CurrencySource? currencySource,
+    String? roleLabel,
+    bool clearRoleLabel = false,
+  }) {
+    return AmountCandidate(
+      amount: amount ?? this.amount,
+      currencyCode:
+          clearCurrencyCode ? null : (currencyCode ?? this.currencyCode),
+      currencySource: currencySource ?? this.currencySource,
+      roleLabel: clearRoleLabel ? null : (roleLabel ?? this.roleLabel),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AmountCandidate &&
+          runtimeType == other.runtimeType &&
+          amount == other.amount &&
+          currencyCode == other.currencyCode &&
+          currencySource == other.currencySource &&
+          roleLabel == other.roleLabel;
+
+  @override
+  int get hashCode =>
+      Object.hash(amount, currencyCode, currencySource, roleLabel);
+
+  @override
+  String toString() =>
+      'AmountCandidate(amount: $amount, currencyCode: $currencyCode, currencySource: $currencySource, roleLabel: $roleLabel)';
+}
+
 class ParsedItem {
   static const double confidenceConfirmationThreshold = 0.75;
 
@@ -31,8 +81,16 @@ class ParsedItem {
   final QuickCaptureLanguage detectedLanguage;
   final double confidence;
   final String parserSource;
+  final bool isAmountAmbiguous;
+  final String? amountAmbiguityReason;
+  final List<AmountCandidate> _candidateAmounts;
+  final double? quantity;
+  final double? unitPrice;
+  final double? grossAmount;
+  final double? discountAmount;
+  final bool hasPercentageDiscount;
 
-  const ParsedItem({
+  ParsedItem({
     required this.description,
     required this.amount,
     required this.type,
@@ -52,14 +110,69 @@ class ParsedItem {
     this.detectedLanguage = QuickCaptureLanguage.unknown,
     this.confidence = 1.0,
     this.parserSource = 'local',
-  });
+    this.isAmountAmbiguous = false,
+    this.amountAmbiguityReason,
+    List<AmountCandidate> candidateAmounts = const [],
+    this.quantity,
+    this.unitPrice,
+    this.grossAmount,
+    this.discountAmount,
+    this.hasPercentageDiscount = false,
+  }) : _candidateAmounts = candidateAmounts.isEmpty
+            ? const <AmountCandidate>[]
+            : List<AmountCandidate>.unmodifiable(candidateAmounts);
 
-  /// True apabila transaksi finansial belum cukup meyakinkan dan wajib dikonfirmasi pengguna.
+  /// Daftar kandidat nominal yang tidak dapat dimutasi dari luar maupun via referensi pemanggil.
+  List<AmountCandidate> get candidateAmounts => _candidateAmounts;
+
+  bool get _isNoteItem => isNote || type == TransactionType.note;
+
+  /// True apabila arah transaksi belum cukup meyakinkan dan wajib dikonfirmasi pengguna.
   bool get requiresDirectionConfirmation =>
-      !isNote &&
+      !_isNoteItem &&
       (isAmbiguous ||
           hasDirectionConflict ||
           confidence < confidenceConfirmationThreshold);
+
+  /// True apabila nominal transaksi masih ambigu, diskon persentase, bernilai pecahan,
+  /// atau tidak bernilai positif terhingga sehingga wajib dikonfirmasi/diperbaiki pengguna.
+  bool get requiresAmountConfirmation =>
+      !_isNoteItem &&
+      (isAmountAmbiguous ||
+          hasUnsupportedFraction ||
+          hasPercentageDiscount ||
+          !amount.isFinite ||
+          amount <= 0);
+
+  /// Memperbarui arah transaksi (Expense/Income) tanpa menghapus metadata
+  /// maupun status konfirmasi nominal (Amount Gate).
+  ParsedItem withDirectionResolved({
+    required TransactionType type,
+    required String categoryId,
+    bool? isDebtRepayment,
+    double? confidence,
+  }) {
+    if (type == TransactionType.note) {
+      throw ArgumentError.value(
+        type,
+        'type',
+        'withDirectionResolved hanya mendukung Expense atau Income.',
+      );
+    }
+    final nextConfidence = confidence ??
+        (this.confidence < confidenceConfirmationThreshold
+            ? 0.90
+            : this.confidence);
+    return copyWith(
+      type: type,
+      categoryId: categoryId,
+      isAmbiguous: false,
+      hasDirectionConflict: false,
+      clearAmbiguityReason: true,
+      isDebtRepayment: isDebtRepayment ?? this.isDebtRepayment,
+      confidence: nextConfidence,
+    );
+  }
 
   ParsedItem copyWith({
     String? description,
@@ -74,15 +187,35 @@ class ParsedItem {
     String? rawSegment,
     bool? hasUnsupportedFraction,
     String? fractionalPart,
+    bool clearFractionalPart = false,
     String? validationError,
+    bool clearValidationError = false,
     String? detectedCurrency,
+    bool clearDetectedCurrency = false,
     CurrencySource? currencySource,
     WalletType? paymentMethod,
     bool? isDebtRepayment,
     QuickCaptureLanguage? detectedLanguage,
     double? confidence,
     String? parserSource,
+    bool? isAmountAmbiguous,
+    String? amountAmbiguityReason,
+    bool clearAmountAmbiguityReason = false,
+    List<AmountCandidate>? candidateAmounts,
+    bool clearCandidateAmounts = false,
+    double? quantity,
+    bool clearQuantity = false,
+    double? unitPrice,
+    bool clearUnitPrice = false,
+    double? grossAmount,
+    bool clearGrossAmount = false,
+    double? discountAmount,
+    bool clearDiscountAmount = false,
+    bool? hasPercentageDiscount,
   }) {
+    final nextCandidates = clearCandidateAmounts
+        ? const <AmountCandidate>[]
+        : (candidateAmounts ?? _candidateAmounts);
     return ParsedItem(
       description: description ?? this.description,
       amount: amount ?? this.amount,
@@ -94,16 +227,33 @@ class ParsedItem {
           clearAmbiguityReason ? null : (ambiguityReason ?? this.ambiguityReason),
       isNote: isNote ?? this.isNote,
       rawSegment: rawSegment ?? this.rawSegment,
-      hasUnsupportedFraction: hasUnsupportedFraction ?? this.hasUnsupportedFraction,
-      fractionalPart: fractionalPart ?? this.fractionalPart,
-      validationError: validationError ?? this.validationError,
-      detectedCurrency: detectedCurrency ?? this.detectedCurrency,
+      hasUnsupportedFraction:
+          hasUnsupportedFraction ?? this.hasUnsupportedFraction,
+      fractionalPart:
+          clearFractionalPart ? null : (fractionalPart ?? this.fractionalPart),
+      validationError:
+          clearValidationError ? null : (validationError ?? this.validationError),
+      detectedCurrency: clearDetectedCurrency
+          ? null
+          : (detectedCurrency ?? this.detectedCurrency),
       currencySource: currencySource ?? this.currencySource,
       paymentMethod: paymentMethod ?? this.paymentMethod,
       isDebtRepayment: isDebtRepayment ?? this.isDebtRepayment,
       detectedLanguage: detectedLanguage ?? this.detectedLanguage,
       confidence: confidence ?? this.confidence,
       parserSource: parserSource ?? this.parserSource,
+      isAmountAmbiguous: isAmountAmbiguous ?? this.isAmountAmbiguous,
+      amountAmbiguityReason: clearAmountAmbiguityReason
+          ? null
+          : (amountAmbiguityReason ?? this.amountAmbiguityReason),
+      candidateAmounts: nextCandidates,
+      quantity: clearQuantity ? null : (quantity ?? this.quantity),
+      unitPrice: clearUnitPrice ? null : (unitPrice ?? this.unitPrice),
+      grossAmount: clearGrossAmount ? null : (grossAmount ?? this.grossAmount),
+      discountAmount:
+          clearDiscountAmount ? null : (discountAmount ?? this.discountAmount),
+      hasPercentageDiscount:
+          hasPercentageDiscount ?? this.hasPercentageDiscount,
     );
   }
 }
