@@ -559,3 +559,923 @@ class NormalizedSourceText {
   String toString() =>
       'NormalizedSourceText(sourceLength: $sourceLength, normalizedLength: $normalizedLength)';
 }
+
+/// Deterministic, offline candidate token extractor for Quick Capture (B1 Phase 2.2).
+///
+/// Extracts numeric, scaled, percentage, local currency-qualified, and invalid
+/// candidate tokens from arbitrary multilingual input while projecting exact
+/// `[start, end)` UTF-16 spans back onto the original [sourceText].
+///
+/// Intentionally does not select final transaction amounts (Phase 2.3) and does
+/// not convert to or modify Phase 1 public `AmountCandidate`/`ParsedItem` contracts (Phase 2.4).
+class AmountCandidateExtractor {
+  AmountCandidateExtractor._();
+
+  // Strictly linear (no nested quantifiers) digit+separator core scanner.
+  static final RegExp _numberCoreRegex = RegExp(r'\d+(?:[.,]+\d+)*');
+  static final RegExp _repeatedSeparatorRegex = RegExp(r'[.,]{2,}');
+  static final RegExp _plainDigitsRegex = RegExp(r'^\d+$');
+  static final RegExp _dotThousandsRegex =
+      RegExp(r'^[1-9]\d{0,2}(?:\.\d{3})+$');
+  static final RegExp _commaThousandsRegex =
+      RegExp(r'^[1-9]\d{0,2}(?:,\d{3})+$');
+  static final RegExp _singleDotDecimalRegex = RegExp(r'^\d+\.\d+$');
+  static final RegExp _singleCommaDecimalRegex = RegExp(r'^\d+,\d+$');
+
+  // Approved Phase 2.2-A scale suffixes only (rb, ribu, jt, juta, 千, 万, 億, 亿).
+  // Anchored via `matchAsPrefix(text, cursor)` — do NOT prefix with `^`, which
+  // in Dart RegExp only matches index 0 rather than the cursor offset (F-22A-01).
+  // Deferred by product decision: k, ID slang, 萬, rts.
+  static final RegExp _leadingScaleRegex = RegExp(
+    r' *(?:(rb|ribu|jt|juta)(?![A-Za-z0-9_])|(千|万|億|亿))',
+    caseSensitive: false,
+  );
+
+  // Used with `matchAsPrefix(text, coreEnd)` (F-22A-04 zero-substring scan).
+  static final RegExp _leadingPercentageRegex = RegExp(
+    r' *(?:[%％٪]|(?:persen|percent)(?![A-Za-z0-9_]))',
+    caseSensitive: false,
+  );
+
+  // Explicit currency prefixes ordered so SGD (S$) takes precedence over USD ($).
+  // Negative lookbehind `(?<![A-Za-z])` wraps both `SGD` and `S$` so `US$20`
+  // is not hijacked as `SGD` (F-22A-03).
+  static final List<({String code, RegExp tailRegex})> _prefixCurrencyRules = [
+    (
+      code: 'SGD',
+      tailRegex: RegExp(r'(?<![A-Za-z])(?:SGD(?![A-Za-z])|S\$) *$',
+          caseSensitive: false),
+    ),
+    (
+      code: 'MYR',
+      tailRegex: RegExp(r'(?<![A-Za-z])(?:MYR|RM)(?![A-Za-z])\.? *$',
+          caseSensitive: false),
+    ),
+    (
+      code: 'JPY',
+      tailRegex: RegExp(r'(?:(?<![A-Za-z])JPY(?![A-Za-z])|¥) *$',
+          caseSensitive: false),
+    ),
+    (
+      code: 'SAR',
+      tailRegex:
+          RegExp(r'(?<![A-Za-z])SAR(?![A-Za-z]) *$', caseSensitive: false),
+    ),
+    (
+      code: 'EUR',
+      tailRegex: RegExp(r'(?:(?<![A-Za-z])EUR(?![A-Za-z])|€) *$',
+          caseSensitive: false),
+    ),
+    (
+      code: 'USD',
+      tailRegex: RegExp(
+          r'(?:(?<![A-Za-z])USD(?![A-Za-z])|(?<![A-Za-z])US\$|(?<![A-Za-z])\$) *$',
+          caseSensitive: false),
+    ),
+    (
+      code: 'IDR',
+      tailRegex: RegExp(r'(?<![A-Za-z0-9_])(?:IDR|Rp)(?![A-Za-z0-9_])\.? *$',
+          caseSensitive: false),
+    ),
+  ];
+
+  // Explicit currency suffixes used with `matchAsPrefix(text, bodyEnd)` (F-22A-04).
+  // Excludes standalone CJK `元` to preserve neutral B3 CNY scope (`3亿元` -> `3亿`).
+  static final List<({String code, RegExp headRegex})> _suffixCurrencyRules = [
+    (
+      code: 'SGD',
+      headRegex: RegExp(
+        r' *(?:(?:SGD|dolar +singapura|singapore +dollars?)(?![A-Za-z0-9_])|S\$|新币|新加坡元|新元|シンガポールドル|دولار +سنغافوري(?=$|[\s.,!?;:،؛]))',
+        caseSensitive: false,
+      ),
+    ),
+    (
+      code: 'MYR',
+      headRegex: RegExp(
+        r' *(?:(?:MYR|RM|ringgit)(?![A-Za-z0-9_])|令吉|马币|リンギット|رينغيت(?=$|[\s.,!?;:،؛]))',
+        caseSensitive: false,
+      ),
+    ),
+    (
+      code: 'JPY',
+      headRegex: RegExp(
+        r' *(?:(?:JPY|yen)(?![A-Za-z0-9_])|¥|円|日元|ين(?=$|[\s.,!?;:،؛]))',
+        caseSensitive: false,
+      ),
+    ),
+    (
+      code: 'SAR',
+      headRegex: RegExp(
+        r' *(?:(?:SAR|riyals?)(?![A-Za-z0-9_])|リヤル|(?:ريالات|ريالا|ريال)(?=$|[\s.,!?;:،؛]))',
+        caseSensitive: false,
+      ),
+    ),
+    (
+      code: 'EUR',
+      headRegex: RegExp(
+        r' *(?:(?:EUR|euros?)(?![A-Za-z0-9_])|€|欧元|ユーロ|يورو(?=$|[\s.,!?;:،؛]))',
+        caseSensitive: false,
+      ),
+    ),
+    (
+      code: 'USD',
+      headRegex: RegExp(
+        r' *(?:(?:USD|us +dollars?|dollars?|dolar)(?![A-Za-z0-9_])|US\$|\$|美元|美金|ドル|(?:دولارات|دولار)(?=$|[\s.,!?;:،؛]))',
+        caseSensitive: false,
+      ),
+    ),
+    (
+      code: 'IDR',
+      headRegex: RegExp(
+        r' *(?:(?:IDR|Rp|rupiah)(?![A-Za-z0-9_])|印尼盾|ルピア|روبية(?=$|[\s.,!?;:،؛]))',
+        caseSensitive: false,
+      ),
+    ),
+  ];
+
+  /// Extracts all candidate numeric/monetary tokens from [sourceText] in
+  /// deterministic source order.
+  ///
+  /// Returns an empty unmodifiable list for empty or whitespace-only input.
+  static List<ExtractedAmountCandidate> extract(String sourceText) {
+    final norm = NormalizedSourceText.fromSource(sourceText);
+    if (norm.isEmpty) {
+      return List<ExtractedAmountCandidate>.unmodifiable(
+        const <ExtractedAmountCandidate>[],
+      );
+    }
+
+    final text = norm.normalizedText;
+    final coreMatches = _numberCoreRegex.allMatches(text);
+    final draftTokens = <_RawTokenDraft>[];
+
+    for (final m in coreMatches) {
+      final int coreStart = m.start;
+      final int coreEnd = m.end;
+      final String rawCore = m.group(0)!;
+
+      // 1. Check scale(s) immediately following the numeric core.
+      final _ScaleMatchResult scaleResult = _matchScales(text, coreEnd);
+
+      // 2. Check percentage marker only when no scale suffix was consumed.
+      int percentageEnd = coreEnd;
+      bool isPercentage = false;
+      if (scaleResult.scaleCount == 0) {
+        final pctMatch = _leadingPercentageRegex.matchAsPrefix(text, coreEnd);
+        if (pctMatch != null) {
+          isPercentage = true;
+          percentageEnd = pctMatch.end;
+        }
+      }
+
+      // 3. Check unary minus directly attached before coreStart, distinguishing
+      // subtraction (`200rb -50rb`, `200rb - 50rb`) and ranges (`300-350rb`).
+      int normStart = coreStart;
+      bool isUnaryNegative = false;
+      if (coreStart > 0 && text[coreStart - 1] == '-') {
+        final int minusIdx = coreStart - 1;
+        final bool precededByLeftToken = draftTokens.isNotEmpty &&
+            _isOnlyHorizontalSpaces(text, draftTokens.last.tokenEnd, minusIdx);
+        final bool precededByBoundaryOrSpace = minusIdx == 0 ||
+            _isUnaryMinusBoundaryChar(text.codeUnitAt(minusIdx - 1));
+        if (!precededByLeftToken && precededByBoundaryOrSpace) {
+          isUnaryNegative = true;
+          normStart = minusIdx;
+        }
+      }
+
+      final int bodyEnd =
+          isPercentage ? percentageEnd : scaleResult.afterScaleEnd;
+
+      // 4. Parse numeric core & fractional/invalid/overflow status.
+      final _ParsedNumberCore parsedCore = _parseNumericCore(rawCore);
+
+      // 5. Try explicit currency prefix binding before normStart (skipped for
+      // percentages and unary negative tokens). If the previous token had a
+      // provisional suffix currency (`2 JPY 500`, `2rb JPY 500`), scan from
+      // `bodyEnd` so the shared currency token can re-bind as a right-hand prefix (F-22A-02).
+      String? explicitCurrency;
+      int finalStart = normStart;
+      int finalEnd = bodyEnd;
+      int currencyClaimStart = -1;
+      int currencyClaimEnd = -1;
+
+      if (!isPercentage &&
+          !isUnaryNegative &&
+          !scaleResult.hasStackedScales &&
+          parsedCore.isValid) {
+        final int prevBound;
+        if (draftTokens.isEmpty) {
+          prevBound = 0;
+        } else {
+          final prev = draftTokens.last;
+          prevBound =
+              prev.suffixCurrencyClaimStart >= 0 ? prev.bodyEnd : prev.tokenEnd;
+        }
+        if (normStart > prevBound) {
+          final int windowStart =
+              normStart - 64 > prevBound ? normStart - 64 : prevBound;
+          final prefix = _matchPrefixCurrency(
+            text.substring(windowStart, normStart),
+          );
+          if (prefix != null) {
+            final int candidateClaimStart = windowStart + prefix.relativeStart;
+            if (candidateClaimStart >= prevBound) {
+              explicitCurrency = prefix.code;
+              currencyClaimStart = candidateClaimStart;
+              currencyClaimEnd = normStart;
+              finalStart = currencyClaimStart;
+
+              // Spec priority rule ("2 JPY 500"): revoke provisional suffix
+              // from the left-hand token when claimed as right-hand prefix.
+              if (draftTokens.isNotEmpty) {
+                final prev = draftTokens.last;
+                if (prev.suffixCurrencyClaimStart >= 0 &&
+                    prev.suffixCurrencyClaimStart == currencyClaimStart) {
+                  draftTokens[draftTokens.length - 1] =
+                      prev.withoutSuffixCurrency();
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 6. If no explicit prefix currency was bound, check explicit currency suffix.
+      int suffixCurrStart = -1;
+      if (explicitCurrency == null &&
+          !isPercentage &&
+          !isUnaryNegative &&
+          !scaleResult.hasStackedScales &&
+          parsedCore.isValid) {
+        final suffix = _matchSuffixCurrency(text, bodyEnd);
+        if (suffix != null) {
+          explicitCurrency = suffix.code;
+          suffixCurrStart = suffix.claimStart;
+          finalEnd = suffix.matchEnd;
+        }
+      }
+
+      draftTokens.add(
+        _RawTokenDraft(
+          normStart: finalStart,
+          normEnd: finalEnd,
+          coreEnd: coreEnd,
+          bodyEnd: bodyEnd,
+          tokenEnd: finalEnd,
+          rawCore: rawCore,
+          parsedCore: parsedCore,
+          scale: scaleResult.scale,
+          hasStackedScales: scaleResult.hasStackedScales,
+          isPercentage: isPercentage,
+          isUnaryNegative: isUnaryNegative,
+          explicitCurrencyCode: explicitCurrency,
+          suffixCurrencyClaimStart: suffixCurrStart,
+          prefixCurrencyClaimEnd: currencyClaimEnd,
+        ),
+      );
+    }
+
+    if (draftTokens.isEmpty) {
+      return List<ExtractedAmountCandidate>.unmodifiable(
+        const <ExtractedAmountCandidate>[],
+      );
+    }
+
+    // 7. Resolve any interval overlaps deterministically & map spans.
+    final resolved = _resolveOverlaps(draftTokens);
+
+    final candidates = <ExtractedAmountCandidate>[];
+    for (final token in resolved) {
+      final span = norm.mapToSourceSpan(token.normStart, token.normEnd);
+      final rawText = span.slice(sourceText);
+      candidates.add(
+        _buildCandidate(
+          sourceText: sourceText,
+          span: span,
+          rawText: rawText,
+          token: token,
+        ),
+      );
+    }
+
+    return List<ExtractedAmountCandidate>.unmodifiable(candidates);
+  }
+
+  static _ScaleMatchResult _matchScales(String text, int startPos) {
+    int cursor = startPos;
+    CandidateScale firstScale = CandidateScale.none;
+    int scaleCount = 0;
+
+    while (cursor < text.length) {
+      final match = _leadingScaleRegex.matchAsPrefix(text, cursor);
+      if (match == null) {
+        break;
+      }
+      final String? rawToken = match.group(1) ?? match.group(2);
+      if (rawToken == null) {
+        break;
+      }
+      if (scaleCount == 0) {
+        firstScale = _createScale(rawToken);
+      }
+      scaleCount++;
+      cursor = match.end;
+    }
+
+    return _ScaleMatchResult(
+      scale: scaleCount == 1 ? firstScale : CandidateScale.none,
+      scaleCount: scaleCount,
+      afterScaleEnd: cursor,
+    );
+  }
+
+  static CandidateScale _createScale(String rawToken) {
+    final lower = rawToken.toLowerCase();
+    if (lower == 'rb' || lower == 'ribu') {
+      return CandidateScale(
+        kind: CandidateScaleKind.ribu,
+        multiplier: CandidateScaleKind.ribu.multiplier,
+        rawScaleText: rawToken,
+      );
+    }
+    if (lower == 'jt' || lower == 'juta') {
+      return CandidateScale(
+        kind: CandidateScaleKind.juta,
+        multiplier: CandidateScaleKind.juta.multiplier,
+        rawScaleText: rawToken,
+      );
+    }
+    if (rawToken == '千') {
+      return CandidateScale(
+        kind: CandidateScaleKind.cjkQian,
+        multiplier: CandidateScaleKind.cjkQian.multiplier,
+        rawScaleText: rawToken,
+      );
+    }
+    if (rawToken == '万') {
+      return CandidateScale(
+        kind: CandidateScaleKind.cjkWan,
+        multiplier: CandidateScaleKind.cjkWan.multiplier,
+        rawScaleText: rawToken,
+      );
+    }
+    // Both Traditional 億 and Simplified 亿 map to 1e8 (OQ-P2-3).
+    return CandidateScale(
+      kind: CandidateScaleKind.cjkYi,
+      multiplier: CandidateScaleKind.cjkYi.multiplier,
+      rawScaleText: rawToken,
+    );
+  }
+
+  static ({String code, int relativeStart})? _matchPrefixCurrency(
+    String leftSlice,
+  ) {
+    for (final rule in _prefixCurrencyRules) {
+      final match = rule.tailRegex.firstMatch(leftSlice);
+      if (match != null) {
+        return (code: rule.code, relativeStart: match.start);
+      }
+    }
+    return null;
+  }
+
+  static ({
+    String code,
+    int claimStart,
+    int matchEnd,
+  })? _matchSuffixCurrency(String text, int bodyEnd) {
+    if (bodyEnd >= text.length) return null;
+    for (final rule in _suffixCurrencyRules) {
+      final match = rule.headRegex.matchAsPrefix(text, bodyEnd);
+      if (match != null) {
+        int firstNonSpace = bodyEnd;
+        while (firstNonSpace < match.end &&
+            text.codeUnitAt(firstNonSpace) == 0x20) {
+          firstNonSpace++;
+        }
+        return (
+          code: rule.code,
+          claimStart: firstNonSpace,
+          matchEnd: match.end,
+        );
+      }
+    }
+    return null;
+  }
+
+  static bool _isOnlyHorizontalSpaces(String text, int start, int end) {
+    for (int i = start; i < end; i++) {
+      if (text.codeUnitAt(i) != 0x20) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool _isUnaryMinusBoundaryChar(int codeUnit) {
+    return codeUnit == 0x20 || // ' '
+        codeUnit == 0x28 || // '('
+        codeUnit == 0x5B || // '['
+        codeUnit == 0x2C || // ','
+        codeUnit == 0x3A || // ':'
+        codeUnit == 0x40; // '@'
+  }
+
+  static _ParsedNumberCore _parseNumericCore(String rawCore) {
+    if (_repeatedSeparatorRegex.hasMatch(rawCore)) {
+      return const _ParsedNumberCore.invalid(
+        groupingStyle: NumericGroupingStyle.malformed,
+        invalidReason: 'Repeated numeric separators.',
+      );
+    }
+
+    if (_plainDigitsRegex.hasMatch(rawCore)) {
+      final value = double.tryParse(rawCore);
+      if (value == null || !value.isFinite) {
+        return const _ParsedNumberCore.invalid(
+          groupingStyle: NumericGroupingStyle.none,
+          invalidReason: 'Numeric value overflows finite double range.',
+        );
+      }
+      return _ParsedNumberCore.valid(
+        parsedValue: value,
+        groupingStyle: NumericGroupingStyle.none,
+      );
+    }
+
+    final bool hasDot = rawCore.contains('.');
+    final bool hasComma = rawCore.contains(',');
+
+    if (hasDot && hasComma) {
+      final int lastDot = rawCore.lastIndexOf('.');
+      final int lastComma = rawCore.lastIndexOf(',');
+      if (lastDot > lastComma) {
+        final String prefix = rawCore.substring(0, lastDot);
+        final String decTail = rawCore.substring(lastDot + 1);
+        if (prefix.contains('.') ||
+            !_commaThousandsRegex.hasMatch(prefix) ||
+            !_plainDigitsRegex.hasMatch(decTail)) {
+          return const _ParsedNumberCore.invalid(
+            groupingStyle: NumericGroupingStyle.malformed,
+            invalidReason: 'Malformed mixed thousands and decimal separators.',
+          );
+        }
+        final String normalized = '${prefix.replaceAll(',', '')}.$decTail';
+        final double? value = double.tryParse(normalized);
+        if (value == null || !value.isFinite) {
+          return const _ParsedNumberCore.invalid(
+            groupingStyle: NumericGroupingStyle.mixedThousandsDotDecimal,
+            invalidReason: 'Numeric value overflows finite double range.',
+          );
+        }
+        return _ParsedNumberCore.valid(
+          parsedValue: value,
+          groupingStyle: NumericGroupingStyle.mixedThousandsDotDecimal,
+          rawFractionDigits: decTail,
+        );
+      } else {
+        final String prefix = rawCore.substring(0, lastComma);
+        final String decTail = rawCore.substring(lastComma + 1);
+        if (prefix.contains(',') ||
+            !_dotThousandsRegex.hasMatch(prefix) ||
+            !_plainDigitsRegex.hasMatch(decTail)) {
+          return const _ParsedNumberCore.invalid(
+            groupingStyle: NumericGroupingStyle.malformed,
+            invalidReason: 'Malformed mixed thousands and decimal separators.',
+          );
+        }
+        final String normalized = '${prefix.replaceAll('.', '')}.$decTail';
+        final double? value = double.tryParse(normalized);
+        if (value == null || !value.isFinite) {
+          return const _ParsedNumberCore.invalid(
+            groupingStyle: NumericGroupingStyle.mixedThousandsCommaDecimal,
+            invalidReason: 'Numeric value overflows finite double range.',
+          );
+        }
+        return _ParsedNumberCore.valid(
+          parsedValue: value,
+          groupingStyle: NumericGroupingStyle.mixedThousandsCommaDecimal,
+          rawFractionDigits: decTail,
+        );
+      }
+    }
+
+    if (hasDot) {
+      if (_dotThousandsRegex.hasMatch(rawCore)) {
+        final double? value = double.tryParse(rawCore.replaceAll('.', ''));
+        if (value == null || !value.isFinite) {
+          return const _ParsedNumberCore.invalid(
+            groupingStyle: NumericGroupingStyle.dotThousands,
+            invalidReason: 'Numeric value overflows finite double range.',
+          );
+        }
+        return _ParsedNumberCore.valid(
+          parsedValue: value,
+          groupingStyle: NumericGroupingStyle.dotThousands,
+        );
+      }
+      if (_singleDotDecimalRegex.hasMatch(rawCore)) {
+        final String decTail = rawCore.substring(rawCore.indexOf('.') + 1);
+        final double? value = double.tryParse(rawCore);
+        if (value == null || !value.isFinite) {
+          return const _ParsedNumberCore.invalid(
+            groupingStyle: NumericGroupingStyle.dotDecimal,
+            invalidReason: 'Numeric value overflows finite double range.',
+          );
+        }
+        return _ParsedNumberCore.valid(
+          parsedValue: value,
+          groupingStyle: NumericGroupingStyle.dotDecimal,
+          rawFractionDigits: decTail,
+        );
+      }
+      return const _ParsedNumberCore.invalid(
+        groupingStyle: NumericGroupingStyle.malformed,
+        invalidReason: 'Malformed dot-separated number.',
+      );
+    }
+
+    // Only comma present.
+    if (_commaThousandsRegex.hasMatch(rawCore)) {
+      final double? value = double.tryParse(rawCore.replaceAll(',', ''));
+      if (value == null || !value.isFinite) {
+        return const _ParsedNumberCore.invalid(
+          groupingStyle: NumericGroupingStyle.commaThousands,
+          invalidReason: 'Numeric value overflows finite double range.',
+        );
+      }
+      return _ParsedNumberCore.valid(
+        parsedValue: value,
+        groupingStyle: NumericGroupingStyle.commaThousands,
+      );
+    }
+    if (_singleCommaDecimalRegex.hasMatch(rawCore)) {
+      final String decTail = rawCore.substring(rawCore.indexOf(',') + 1);
+      final double? value = double.tryParse(rawCore.replaceAll(',', '.'));
+      if (value == null || !value.isFinite) {
+        return const _ParsedNumberCore.invalid(
+          groupingStyle: NumericGroupingStyle.commaDecimal,
+          invalidReason: 'Numeric value overflows finite double range.',
+        );
+      }
+      return _ParsedNumberCore.valid(
+        parsedValue: value,
+        groupingStyle: NumericGroupingStyle.commaDecimal,
+        rawFractionDigits: decTail,
+      );
+    }
+
+    return const _ParsedNumberCore.invalid(
+      groupingStyle: NumericGroupingStyle.malformed,
+      invalidReason: 'Malformed comma-separated number.',
+    );
+  }
+
+  /// Resolves overlapping interval drafts in `O(K log K)` by partitioning into
+  /// non-overlapping sweep components first and applying priority/length/start
+  /// resolution only inside conflicting multi-token components (F-22A-04).
+  static List<_RawTokenDraft> _resolveOverlaps(List<_RawTokenDraft> drafts) {
+    if (drafts.length <= 1) {
+      return List<_RawTokenDraft>.from(drafts);
+    }
+
+    final sortedByStart = List<_RawTokenDraft>.from(drafts)
+      ..sort((a, b) {
+        final cmpStart = a.normStart.compareTo(b.normStart);
+        return cmpStart != 0 ? cmpStart : a.normEnd.compareTo(b.normEnd);
+      });
+
+    final result = <_RawTokenDraft>[];
+    int componentStartIdx = 0;
+    int componentMaxEnd = sortedByStart.first.normEnd;
+
+    void resolveComponent(int fromIdx, int toIdxExclusive) {
+      if (toIdxExclusive - fromIdx == 1) {
+        result.add(sortedByStart[fromIdx]);
+        return;
+      }
+
+      final component = sortedByStart.sublist(fromIdx, toIdxExclusive)
+        ..sort((a, b) {
+          final cmpPriority = b.overlapPriority.compareTo(a.overlapPriority);
+          if (cmpPriority != 0) return cmpPriority;
+          final cmpLen = b.spanLength.compareTo(a.spanLength);
+          if (cmpLen != 0) return cmpLen;
+          return a.normStart.compareTo(b.normStart);
+        });
+
+      final accepted = <_RawTokenDraft>[];
+      for (final candidate in component) {
+        final bool overlaps = accepted.any(
+          (existing) =>
+              existing.normStart < candidate.normEnd &&
+              candidate.normStart < existing.normEnd,
+        );
+        if (!overlaps) {
+          accepted.add(candidate);
+        }
+      }
+      accepted.sort((a, b) {
+        final cmpStart = a.normStart.compareTo(b.normStart);
+        return cmpStart != 0 ? cmpStart : a.normEnd.compareTo(b.normEnd);
+      });
+      result.addAll(accepted);
+    }
+
+    for (int i = 1; i < sortedByStart.length; i++) {
+      final current = sortedByStart[i];
+      if (current.normStart < componentMaxEnd) {
+        if (current.normEnd > componentMaxEnd) {
+          componentMaxEnd = current.normEnd;
+        }
+      } else {
+        resolveComponent(componentStartIdx, i);
+        componentStartIdx = i;
+        componentMaxEnd = current.normEnd;
+      }
+    }
+    resolveComponent(componentStartIdx, sortedByStart.length);
+
+    return result;
+  }
+
+  static ExtractedAmountCandidate _buildCandidate({
+    required String sourceText,
+    required SourceSpan span,
+    required String rawText,
+    required _RawTokenDraft token,
+  }) {
+    if (token.hasStackedScales) {
+      return ExtractedAmountCandidate.create(
+        sourceText: sourceText,
+        start: span.start,
+        end: span.end,
+        rawText: rawText,
+        kind: CandidateTokenKind.unsupportedNumericToken,
+        groupingStyle: NumericGroupingStyle.malformed,
+        isValid: false,
+        invalidReason: 'Conflicting stacked scale suffixes.',
+      );
+    }
+
+    if (!token.parsedCore.isValid) {
+      return ExtractedAmountCandidate.create(
+        sourceText: sourceText,
+        start: span.start,
+        end: span.end,
+        rawText: rawText,
+        kind: CandidateTokenKind.unsupportedNumericToken,
+        isPercentage: token.isPercentage,
+        isNegative: token.isUnaryNegative,
+        groupingStyle: token.parsedCore.groupingStyle,
+        isValid: false,
+        invalidReason:
+            token.parsedCore.invalidReason ?? 'Invalid numeric token.',
+      );
+    }
+
+    final double baseVal = token.parsedCore.parsedValue!;
+
+    if (token.isUnaryNegative) {
+      final double signedParsed = -baseVal;
+      final double signedNormalized = -(baseVal * token.scale.multiplier);
+      return ExtractedAmountCandidate.create(
+        sourceText: sourceText,
+        start: span.start,
+        end: span.end,
+        rawText: rawText,
+        parsedValue: signedParsed.isFinite ? signedParsed : null,
+        normalizedValue: signedNormalized.isFinite ? signedNormalized : null,
+        kind: CandidateTokenKind.unsupportedNumericToken,
+        isPercentage: token.isPercentage,
+        scale: token.scale,
+        isNegative: true,
+        groupingStyle: token.parsedCore.groupingStyle,
+        isValid: false,
+        invalidReason: 'Unary negative amounts are not supported.',
+      );
+    }
+
+    if (token.isPercentage) {
+      final bool hasFrac = (baseVal - baseVal.roundToDouble()).abs() > 1e-6;
+      return ExtractedAmountCandidate.create(
+        sourceText: sourceText,
+        start: span.start,
+        end: span.end,
+        rawText: rawText,
+        parsedValue: baseVal,
+        normalizedValue: baseVal,
+        kind: CandidateTokenKind.percentage,
+        isPercentage: true,
+        hasUnsupportedFraction: hasFrac,
+        fractionalPart: hasFrac
+            ? _formatFractionalPart(
+                value: baseVal,
+                rawDigits: token.parsedCore.rawFractionDigits,
+                isScaled: false,
+              )
+            : null,
+        groupingStyle: token.parsedCore.groupingStyle,
+      );
+    }
+
+    final double normalizedVal = baseVal * token.scale.multiplier;
+    if (!normalizedVal.isFinite) {
+      return ExtractedAmountCandidate.create(
+        sourceText: sourceText,
+        start: span.start,
+        end: span.end,
+        rawText: rawText,
+        kind: CandidateTokenKind.unsupportedNumericToken,
+        scale: token.scale,
+        groupingStyle: token.parsedCore.groupingStyle,
+        isValid: false,
+        invalidReason: 'Normalized value overflows finite double range.',
+      );
+    }
+
+    final bool hasFrac =
+        (normalizedVal - normalizedVal.roundToDouble()).abs() > 1e-6;
+    final String? fracPart = hasFrac
+        ? _formatFractionalPart(
+            value: normalizedVal,
+            rawDigits: token.parsedCore.rawFractionDigits,
+            isScaled: token.scale.kind != CandidateScaleKind.none,
+          )
+        : null;
+
+    String? resolvedCurrency = token.explicitCurrencyCode;
+    ExtractedCurrencySource resolvedCurrencySource = resolvedCurrency != null
+        ? ExtractedCurrencySource.explicit
+        : ExtractedCurrencySource.none;
+
+    if (resolvedCurrency == null &&
+        (token.scale.kind == CandidateScaleKind.ribu ||
+            token.scale.kind == CandidateScaleKind.juta)) {
+      resolvedCurrency = 'IDR';
+      resolvedCurrencySource = ExtractedCurrencySource.contextualId;
+    }
+
+    final CandidateTokenKind kind;
+    if (token.explicitCurrencyCode != null) {
+      kind = CandidateTokenKind.currencyQualifiedNumber;
+    } else if (token.scale.kind != CandidateScaleKind.none) {
+      kind = CandidateTokenKind.scaledNumber;
+    } else if (_isDecimalGrouping(token.parsedCore.groupingStyle)) {
+      kind = CandidateTokenKind.decimal;
+    } else {
+      kind = CandidateTokenKind.integer;
+    }
+
+    return ExtractedAmountCandidate.create(
+      sourceText: sourceText,
+      start: span.start,
+      end: span.end,
+      rawText: rawText,
+      parsedValue: baseVal,
+      normalizedValue: normalizedVal,
+      kind: kind,
+      currencyCode: resolvedCurrency,
+      currencySource: resolvedCurrencySource,
+      scale: token.scale,
+      hasUnsupportedFraction: hasFrac,
+      fractionalPart: fracPart,
+      groupingStyle: token.parsedCore.groupingStyle,
+    );
+  }
+
+  static bool _isDecimalGrouping(NumericGroupingStyle style) =>
+      style == NumericGroupingStyle.dotDecimal ||
+      style == NumericGroupingStyle.commaDecimal ||
+      style == NumericGroupingStyle.mixedThousandsDotDecimal ||
+      style == NumericGroupingStyle.mixedThousandsCommaDecimal;
+
+  static String _formatFractionalPart({
+    required double value,
+    required String? rawDigits,
+    required bool isScaled,
+  }) {
+    if (!isScaled && rawDigits != null && rawDigits.isNotEmpty) {
+      return '.$rawDigits';
+    }
+    final fixed = value.toStringAsFixed(6);
+    final dotIdx = fixed.indexOf('.');
+    if (dotIdx < 0) return '.00';
+    String tail = fixed.substring(dotIdx + 1);
+    while (tail.length > 2 && tail.endsWith('0')) {
+      tail = tail.substring(0, tail.length - 1);
+    }
+    return '.$tail';
+  }
+}
+
+class _ScaleMatchResult {
+  final CandidateScale scale;
+  final int scaleCount;
+  final int afterScaleEnd;
+
+  const _ScaleMatchResult({
+    required this.scale,
+    required this.scaleCount,
+    required this.afterScaleEnd,
+  });
+
+  bool get hasStackedScales => scaleCount > 1;
+}
+
+class _ParsedNumberCore {
+  final double? parsedValue;
+  final NumericGroupingStyle groupingStyle;
+  final String? rawFractionDigits;
+  final bool isValid;
+  final String? invalidReason;
+
+  const _ParsedNumberCore.valid({
+    required this.parsedValue,
+    required this.groupingStyle,
+    this.rawFractionDigits,
+  })  : isValid = true,
+        invalidReason = null;
+
+  const _ParsedNumberCore.invalid({
+    required this.groupingStyle,
+    required this.invalidReason,
+  })  : parsedValue = null,
+        rawFractionDigits = null,
+        isValid = false;
+}
+
+class _RawTokenDraft {
+  final int normStart;
+  final int normEnd;
+  final int coreEnd;
+  final int bodyEnd;
+  final int tokenEnd;
+  final String rawCore;
+  final _ParsedNumberCore parsedCore;
+  final CandidateScale scale;
+  final bool hasStackedScales;
+  final bool isPercentage;
+  final bool isUnaryNegative;
+  final String? explicitCurrencyCode;
+  final int suffixCurrencyClaimStart;
+  final int prefixCurrencyClaimEnd;
+
+  const _RawTokenDraft({
+    required this.normStart,
+    required this.normEnd,
+    required this.coreEnd,
+    required this.bodyEnd,
+    required this.tokenEnd,
+    required this.rawCore,
+    required this.parsedCore,
+    required this.scale,
+    required this.hasStackedScales,
+    required this.isPercentage,
+    required this.isUnaryNegative,
+    required this.explicitCurrencyCode,
+    required this.suffixCurrencyClaimStart,
+    required this.prefixCurrencyClaimEnd,
+  });
+
+  int get spanLength => normEnd - normStart;
+
+  int get overlapPriority {
+    if (hasStackedScales || !parsedCore.isValid || isUnaryNegative) return 7;
+    if (isPercentage) return 6;
+    if (explicitCurrencyCode != null && scale.kind != CandidateScaleKind.none) {
+      return 5;
+    }
+    if (scale.kind != CandidateScaleKind.none) return 4;
+    if (explicitCurrencyCode != null) return 3;
+    if (parsedCore.groupingStyle == NumericGroupingStyle.dotDecimal ||
+        parsedCore.groupingStyle == NumericGroupingStyle.commaDecimal ||
+        parsedCore.groupingStyle ==
+            NumericGroupingStyle.mixedThousandsDotDecimal ||
+        parsedCore.groupingStyle ==
+            NumericGroupingStyle.mixedThousandsCommaDecimal) {
+      return 2;
+    }
+    return 1;
+  }
+
+  _RawTokenDraft withoutSuffixCurrency() {
+    return _RawTokenDraft(
+      normStart: normStart,
+      normEnd: bodyEnd,
+      coreEnd: coreEnd,
+      bodyEnd: bodyEnd,
+      tokenEnd: bodyEnd,
+      rawCore: rawCore,
+      parsedCore: parsedCore,
+      scale: scale,
+      hasStackedScales: hasStackedScales,
+      isPercentage: isPercentage,
+      isUnaryNegative: isUnaryNegative,
+      explicitCurrencyCode: null,
+      suffixCurrencyClaimStart: -1,
+      prefixCurrencyClaimEnd: prefixCurrencyClaimEnd,
+    );
+  }
+}
