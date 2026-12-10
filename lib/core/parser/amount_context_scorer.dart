@@ -1,10 +1,13 @@
-/// Context scoring foundation, input/output contracts, and UTF-16 source-to-
-/// normalized context window mapping for Quick Capture B1 Phase 2.3 (Substep A1).
+/// Context scoring foundation, input/output contracts, UTF-16 source-to-
+/// normalized context window mapping, and bounded multilingual feature
+/// extraction for Quick Capture B1 Phase 2.3 (Substeps A1 & A2).
 ///
 /// Substep 2.3-A1 establishes the immutable input/output contracts and exact
-/// UTF-16 context mapping over [AmountCandidateExtractor] outputs without
-/// implementing full context rules, Pure Rule-Priority tier ranking, tie
-/// resolution, arithmetic, parser integration, or database writes.
+/// UTF-16 context mapping over [AmountCandidateExtractor] outputs.
+/// Substep 2.3-A2 adds inter-candidate bounded context windowing and
+/// deterministic, non-weighted multilingual feature signal extraction without
+/// implementing Pure Rule-Priority ranking selection (A3), transaction
+/// resolution/safeguards (A4), arithmetic, parser integration, or database writes.
 library;
 
 import 'amount_candidate_extractor.dart';
@@ -31,6 +34,19 @@ enum ContextFeatureFlag {
   normalizedContextMapped,
   invalidCandidateToken,
   overlappingCandidateSpan,
+  explicitTotalCue,
+  unitPriceOperatorCue,
+  explicitDiscountCue,
+  descriptorPrefixCue,
+  quantityNounOrOperatorCue,
+  quantityMultiplierAboveLimit,
+  transactionVerbCue,
+  binaryMinusCue,
+  alternativeConnectorCue,
+  explicitCurrencyOrScale,
+  invalidInMonetarySlot,
+  multiQuantityPattern,
+  crossCurrencyConflictCue,
 }
 
 /// Segment-level conflict classification for [ContextScoringResult].
@@ -226,6 +242,12 @@ class NormalizedSpanMapping {
 }
 
 /// Immutable bounded left/right normalized context slices around a candidate.
+///
+/// [leftNormalizedContext] and [rightNormalizedContext] preserve the A1
+/// `maxWindowCodeUnits` (default 80 UTF-16 code units) contract for full
+/// backward compatibility, while [boundedLeftNormalizedContext] and
+/// [boundedRightNormalizedContext] clamp slices at adjacent non-overlapping
+/// candidate boundaries (Substep 2.3-A2).
 class CandidateContextWindow {
   static const int defaultMaxWindowCodeUnits = 80;
 
@@ -234,6 +256,10 @@ class CandidateContextWindow {
   final String rightNormalizedContext;
   final String leftKeywordWindow;
   final String rightKeywordWindow;
+  final String? _boundedLeftNormalizedContext;
+  final String? _boundedRightNormalizedContext;
+  final String? _boundedLeftKeywordWindow;
+  final String? _boundedRightKeywordWindow;
 
   const CandidateContextWindow({
     required this.spanMapping,
@@ -241,7 +267,32 @@ class CandidateContextWindow {
     required this.rightNormalizedContext,
     required this.leftKeywordWindow,
     required this.rightKeywordWindow,
-  });
+    String? boundedLeftNormalizedContext,
+    String? boundedRightNormalizedContext,
+    String? boundedLeftKeywordWindow,
+    String? boundedRightKeywordWindow,
+  })  : _boundedLeftNormalizedContext = boundedLeftNormalizedContext,
+        _boundedRightNormalizedContext = boundedRightNormalizedContext,
+        _boundedLeftKeywordWindow = boundedLeftKeywordWindow,
+        _boundedRightKeywordWindow = boundedRightKeywordWindow;
+
+  /// Inter-candidate bounded left normalized slice (falls back to
+  /// [leftNormalizedContext] when constructed directly without neighbor bounds).
+  String get boundedLeftNormalizedContext =>
+      _boundedLeftNormalizedContext ?? leftNormalizedContext;
+
+  /// Inter-candidate bounded right normalized slice (falls back to
+  /// [rightNormalizedContext] when constructed directly without neighbor bounds).
+  String get boundedRightNormalizedContext =>
+      _boundedRightNormalizedContext ?? rightNormalizedContext;
+
+  /// Keyword-normalized form of [boundedLeftNormalizedContext].
+  String get boundedLeftKeywordWindow =>
+      _boundedLeftKeywordWindow ?? leftKeywordWindow;
+
+  /// Keyword-normalized form of [boundedRightNormalizedContext].
+  String get boundedRightKeywordWindow =>
+      _boundedRightKeywordWindow ?? rightKeywordWindow;
 
   @override
   bool operator ==(Object other) =>
@@ -252,7 +303,12 @@ class CandidateContextWindow {
           leftNormalizedContext == other.leftNormalizedContext &&
           rightNormalizedContext == other.rightNormalizedContext &&
           leftKeywordWindow == other.leftKeywordWindow &&
-          rightKeywordWindow == other.rightKeywordWindow;
+          rightKeywordWindow == other.rightKeywordWindow &&
+          boundedLeftNormalizedContext == other.boundedLeftNormalizedContext &&
+          boundedRightNormalizedContext ==
+              other.boundedRightNormalizedContext &&
+          boundedLeftKeywordWindow == other.boundedLeftKeywordWindow &&
+          boundedRightKeywordWindow == other.boundedRightKeywordWindow;
 
   @override
   int get hashCode => Object.hash(
@@ -261,6 +317,10 @@ class CandidateContextWindow {
         rightNormalizedContext,
         leftKeywordWindow,
         rightKeywordWindow,
+        boundedLeftNormalizedContext,
+        boundedRightNormalizedContext,
+        boundedLeftKeywordWindow,
+        boundedRightKeywordWindow,
       );
 
   @override
@@ -440,10 +500,18 @@ class NormalizedContextMapper {
 
   /// Extracts bounded normalized context slices on the left and right of
   /// [spanMapping] without modifying source candidate spans.
+  ///
+  /// When [minLeftNormBound] or [maxRightNormBound] is supplied (Substep A2),
+  /// [CandidateContextWindow.boundedLeftNormalizedContext] and
+  /// [CandidateContextWindow.boundedRightNormalizedContext] additionally clamp
+  /// to those neighbor boundaries while preserving the A1 80-code-unit contract
+  /// on `leftNormalizedContext` and `rightNormalizedContext`.
   static CandidateContextWindow extractContextWindow(
     NormalizedSourceText normalized,
     NormalizedSpanMapping spanMapping, {
     int maxWindowCodeUnits = CandidateContextWindow.defaultMaxWindowCodeUnits,
+    int? minLeftNormBound,
+    int? maxRightNormBound,
   }) {
     if (maxWindowCodeUnits <= 0) {
       throw RangeError.value(
@@ -482,15 +550,52 @@ class NormalizedContextMapper {
 
     final String leftRaw = normText.substring(leftStart, normStart);
     final String rightRaw = normText.substring(normEnd, rightEnd);
+    final String leftKeyword =
+        MultilingualNormalizer.normalizeForKeywordMatch(leftRaw);
+    final String rightKeyword =
+        MultilingualNormalizer.normalizeForKeywordMatch(rightRaw);
+
+    int boundedLeftStart = leftStart;
+    if (minLeftNormBound != null && minLeftNormBound > boundedLeftStart) {
+      boundedLeftStart =
+          minLeftNormBound <= normStart ? minLeftNormBound : normStart;
+      if (boundedLeftStart < normStart &&
+          _splitsSurrogateBoundary(normText, boundedLeftStart)) {
+        boundedLeftStart += 1;
+      }
+    }
+
+    int boundedRightEnd = rightEnd;
+    if (maxRightNormBound != null && maxRightNormBound < boundedRightEnd) {
+      boundedRightEnd =
+          maxRightNormBound >= normEnd ? maxRightNormBound : normEnd;
+      if (boundedRightEnd > normEnd &&
+          _splitsSurrogateBoundary(normText, boundedRightEnd)) {
+        boundedRightEnd -= 1;
+      }
+    }
+
+    final String boundedLeftRaw = boundedLeftStart == leftStart
+        ? leftRaw
+        : normText.substring(boundedLeftStart, normStart);
+    final String boundedRightRaw = boundedRightEnd == rightEnd
+        ? rightRaw
+        : normText.substring(normEnd, boundedRightEnd);
 
     return CandidateContextWindow(
       spanMapping: spanMapping,
       leftNormalizedContext: leftRaw,
       rightNormalizedContext: rightRaw,
-      leftKeywordWindow:
-          MultilingualNormalizer.normalizeForKeywordMatch(leftRaw),
-      rightKeywordWindow:
-          MultilingualNormalizer.normalizeForKeywordMatch(rightRaw),
+      leftKeywordWindow: leftKeyword,
+      rightKeywordWindow: rightKeyword,
+      boundedLeftNormalizedContext: boundedLeftRaw,
+      boundedRightNormalizedContext: boundedRightRaw,
+      boundedLeftKeywordWindow: boundedLeftStart == leftStart
+          ? leftKeyword
+          : MultilingualNormalizer.normalizeForKeywordMatch(boundedLeftRaw),
+      boundedRightKeywordWindow: boundedRightEnd == rightEnd
+          ? rightKeyword
+          : MultilingualNormalizer.normalizeForKeywordMatch(boundedRightRaw),
     );
   }
 }
@@ -564,8 +669,8 @@ class ScoredAmountCandidate {
 /// Separates four independent concepts: validity (`isValid` per candidate),
 /// context relevance (`priorityTier` and `contextRelevance`), `confidence`, and
 /// `isAmbiguous`. [selectedCandidate] represents only the scorer's identified
-/// candidate (never automatically final/DB-saveable) and remains `null` in A1
-/// while rule ranking (A2-A4) is not yet implemented.
+/// candidate (never automatically final/DB-saveable) and remains `null` in A1/A2
+/// while rule ranking (A3-A4) is not yet implemented.
 class ContextScoringResult {
   final String sourceText;
   final String normalizedSourceText;
@@ -580,6 +685,7 @@ class ContextScoringResult {
   final ScoringConflictKind conflictKind;
   final List<ScoringReasonCode> reasonCodes;
   final ScoringNextAction recommendedNextAction;
+  final List<ContextFeatureFlag> segmentFeatureFlags;
 
   ContextScoringResult({
     required this.sourceText,
@@ -595,6 +701,7 @@ class ContextScoringResult {
     required this.conflictKind,
     required List<ScoringReasonCode> reasonCodes,
     required this.recommendedNextAction,
+    List<ContextFeatureFlag> segmentFeatureFlags = const <ContextFeatureFlag>[],
   })  : assert(
           confidence >= 0.0 && confidence <= 1.0,
           'confidence must be within [0.0, 1.0]',
@@ -608,7 +715,9 @@ class ContextScoringResult {
         selectableMonetaryCandidates = List<ScoredAmountCandidate>.unmodifiable(
           selectableMonetaryCandidates,
         ),
-        reasonCodes = List<ScoringReasonCode>.unmodifiable(reasonCodes);
+        reasonCodes = List<ScoringReasonCode>.unmodifiable(reasonCodes),
+        segmentFeatureFlags =
+            List<ContextFeatureFlag>.unmodifiable(segmentFeatureFlags);
 
   @override
   bool operator ==(Object other) =>
@@ -630,7 +739,8 @@ class ContextScoringResult {
           hasConflict == other.hasConflict &&
           conflictKind == other.conflictKind &&
           _listEquals(reasonCodes, other.reasonCodes) &&
-          recommendedNextAction == other.recommendedNextAction;
+          recommendedNextAction == other.recommendedNextAction &&
+          _listEquals(segmentFeatureFlags, other.segmentFeatureFlags);
 
   @override
   int get hashCode => Object.hash(
@@ -647,6 +757,7 @@ class ContextScoringResult {
         conflictKind,
         Object.hashAll(reasonCodes),
         recommendedNextAction,
+        Object.hashAll(segmentFeatureFlags),
       );
 
   @override
@@ -654,11 +765,279 @@ class ContextScoringResult {
       'ContextScoringResult(candidates: ${rankedCandidates.length}, selectable: ${selectableMonetaryCandidates.length}, selectedCandidate: $selectedCandidate, isAmbiguous: $isAmbiguous, confidence: $confidence, conflictKind: $conflictKind, recommendedNextAction: $recommendedNextAction)';
 }
 
+class _ContextFeatureExtractor {
+  _ContextFeatureExtractor._();
+
+  static const String _arNotWord = r'[^\u0621-\u064a\u0671-\u06d30-9a-z_]';
+
+  static RegExp _latinToken(String pattern) =>
+      RegExp('(?:^|[^a-z0-9_])(?:$pattern)(?=\$|[^a-z0-9_])');
+
+  static RegExp _arabicToken(String pattern) => RegExp(
+        '(?:^|$_arNotWord)(?:و|ف|ل|ب|ك)?(?:ال)?(?:$pattern)(?=\$|$_arNotWord)',
+      );
+
+  static final RegExp _descriptorLeftTailLatin = RegExp(
+    r'(?:^|[^a-z0-9_])(?:kamar|bilik|nomor|nombor|no|ukuran|size|saiz|kode|kod|code|pin|lantai|tingkat|floor|blok|block|rt|rw|meja|table|kursi|kerusi|chair|seat|gate|jam|pukul|hour|tanggal|tgl|tarikh|date|bulan|month|tahun|year|antrian|urut|absen|plat|seri|versi|version|ver|room|number|num|id|ref|ext)[\s:#.\-\(]*$',
+  );
+  static final RegExp _descriptorLeftTailCjk = RegExp(
+    r'(?:第|番号|部屋|サイズ|コード|房间|房号|编号|号码|尺码)[\s:：#.\-]*$',
+  );
+  static final RegExp _descriptorLeftTailAr = RegExp(
+    '(?:^|$_arNotWord)(?:و|ف|ل|ب|ك)?(?:ال)?(?:رقم|غرفة|طابق|دور|طاولة|حجم|مقاس|رمز|تاريخ|سنة|شهر|يوم|ساعة)[\\s:：#.\\-\\(]*\$',
+  );
+  static final RegExp _descriptorRightHeadCjk = RegExp(
+    r'^\s*(?:号室|号楼|房间|号|階|番地|番|丁目|年|月|日|時|歳|岁|楼|层|码|点)',
+  );
+
+  static final RegExp _explicitTotalLeftTailLatin = RegExp(
+    r'(?:^|[^a-z0-9_])(?:grand\s+total|totaling|totalling|totalnya|total|subtotal|sejumlah|jumlahnya|jumlah|sebesar|senilai|jadi|sum|all\s+in)(?:\s+(?:harga|bayar|tagihan|belanja|semua|sebesar|senilai|adalah|yaitu|yakni|amount|is|of|was|equals))?[\s:=\-\(#]*$',
+  );
+  static final RegExp _explicitTotalLeftTailCjk = RegExp(
+    r'(?:合計|総計|総額|小計|トータル|合计|总计|总额|小计|共计|总共|一共|(?:^|[\s，,。:：;；!！?？\-\(\)])(?:計|共))(?:は|が|で|为|是)?[\s:：=\-（\(]*$',
+  );
+  static final RegExp _explicitTotalLeftTailAr = RegExp(
+    '(?:^|$_arNotWord)(?:و|ف|ل|ب|ك)?(?:ال)?(?:مجموع|اجمالي|مبلغ|جملة|كل)(?:\\s+(?:هو|هي|تبلغ|يبلغ))?[\\s:：=\\-\\(]*\$',
+  );
+  static final RegExp _explicitTotalRightHeadLatin = RegExp(
+    r'^[\s:=\-\)]*(?:grand\s+total|total|subtotal)(?=$|[^a-z0-9_])',
+  );
+
+  static final RegExp _unitPriceLeftTailSymbol = RegExp(r'(?:@|×)\s*$');
+  static final RegExp _unitPriceLeftTailLatin = RegExp(
+    r'(?:^|[^a-z0-9_])(?:masing-masing|masing\s+masing|harga\s+satuan|satuan|per\s+unit|per\s+item|per\s+pcs|per\s+buah|per\s+botol|per|tiap|setiap|each|apiece)[\s:]*$',
+  );
+  static final RegExp _unitPriceLeftTailCjk = RegExp(
+    r'(?:単価|各|1個|1つ|单价|每个|每件|每瓶|每份|每张|每袋|每盒|每本)[\s:：]*$',
+  );
+  static final RegExp _unitPriceLeftTailAr = RegExp(
+    '(?:^|$_arNotWord)(?:للوحدة|للكل|لكل\\s+واحدة|لكل\\s+قطعة|لكل\\s+حبة|لكل|للقطعة|سعر\\s+الوحدة|سعر\\s+القطعة|سعر\\s+الحبة|الواحدة)[\\s:：]*\$',
+  );
+  static final RegExp _unitPriceRightHead = RegExp(
+    '^\\s*(?:each(?=\$|[^a-z0-9_])|apiece(?=\$|[^a-z0-9_])|masing-masing(?=\$|[^a-z0-9_])|masing\\s+masing(?=\$|[^a-z0-9_])|per\\s+(?:unit|item|pcs|buah|botol|box|pack|kg|gr|gram|liter|ml)(?=\$|[^a-z0-9_])|/\\s*(?:unit|pcs|pc|item|buah|botol|kg|gr|g|l|ml)(?=\$|[^a-z0-9_])|(?:[元块塊])?/\\s*[個个件本枚袋箱瓶份张張杯]|毎|للوحدة(?=\$|$_arNotWord)|للقطعة(?=\$|$_arNotWord)|لكل\\s+واحدة(?=\$|$_arNotWord))',
+  );
+
+  static final RegExp _discountLatin = _latinToken(
+    r'diskon|potongan|potong\s+harga|cashback|hemat|diskaun|discount|disc|rebate|rebat',
+  );
+  static final RegExp _discountOffRightHead = RegExp(
+    r'^\s*off(?=$|[^a-z0-9_])',
+  );
+  static final RegExp _discountOffLeftPercent = RegExp(
+    r'(?:%|percent)\s+off[\s:=\-]*$',
+  );
+  static final RegExp _discountCjk = RegExp(
+    r'割引|値引き|オフ|キャッシュバック|折扣|优惠|满减|减价',
+  );
+  static final RegExp _discountAr = _arabicToken(r'خصم|تخفيض|حسم');
+
+  static final RegExp _txVerbLatin = _latinToken(
+    r'beli|membeli|beliin|belikan|bayar|membayar|bayarin|transfer|transferred|tf|trf|terima|menerima|diterima|dapat|dapet|gaji|gajian|belanja|perbelanjaan|jajan|makan|minum|sewa|menyewa|kirim|mengirim|kasih|ngasih|beri|memberi|cicil|tagihan|pengeluaran|pendapatan|bayaran|pulangkan|habis|habiskan|pesan|pesen|buy|bought|purchase|purchased|pay|paid|paid\s+back|repaid|spend|spent|receive|received|earn|earned|salary|income|expense|order|ordered|rent|ate|shopping',
+  );
+  static final RegExp _txVerbCjk = RegExp(
+    r'買った|買う|払った|払う|支払った|支払い|支払|使った|使う|入金|振込|振り込まれ|受け取った|給料|給与|収入|支出|購入|買い物|出費|买了|买|付了|付款|支付|花了|花费|消费|转账|汇款|收到|入账|进账|工资|薪水|薪资|收入|支出|购物|报销',
+  );
+  static final RegExp _txVerbAr = _arabicToken(
+    r'دفعت|دفع|انفقت|انفق|اشتريت|اشتري|شراء|صرف|صرفت|استلمت|وصلني|حولت|تحويل|حوالة|راتب|دخل|مصروف|تسوق|فاتورة|ايجار',
+  );
+
+  static final RegExp _kurangLebihLatin = _latinToken(r'kurang\s+lebih');
+  static final RegExp _kurangWordLatin = _latinToken(r'kurang');
+  static final RegExp _binaryMinusSymbol =
+      RegExp(r'(?:^|\s)[-–—]|[-–—](?:\s|$)');
+
+  static final RegExp _altPairLatin = _latinToken(
+    r'atau|or|antara|sekitar|kurang\s+lebih|kira-kira|approx|approximately|around|about|vs',
+  );
+  static final RegExp _altPairAr = _arabicToken(r'او|ام|حوالي|تقريبا');
+  static final RegExp _altPairCjk = RegExp(
+    r'または|あるいは|約|くらい|ぐらい|或者|还是|大约|左右|或|(?<=[^\d]|^)か(?=$|[^\d])',
+  );
+  static final RegExp _altPrefixLeftTail = RegExp(
+    r'(?:(?:^|[^a-z0-9_])(?:sekitar|kurang\s+lebih|kira-kira|antara|approx|approximately|around|about)[\s:=]*$)|(?:(?:حوالي|تقريبا|約|大约|大概)[\s:：]*$)',
+  );
+  static final RegExp _altRightQuestion = RegExp(r'^\s*[?？؟]');
+
+  static final RegExp _quantityClassifierHead = RegExp(
+    '^\\s*(?:(?:botol|roti|susu|buah|biji|pcs|pc|pack|pak|dus|kardus|box|kotak|bungkus|bks|gelas|porsi|cup|cups|piring|mangkok|item|items|unit|units|barang|orang|org|lembar|ekor|ikat|kg|gr|gram|liter|ml|meter|stiker|tiket|karcis|paket|bottle|bottles|piece|pieces|boxes|packs|bag|bags|stick|sticks|sticker|stickers|ticket|tickets|book|books|glass|glasses|serving|servings|bread|milk)(?=\$|[^a-z0-9_])|(?:個|本|枚|杯|冊|台|人|つ|袋|箱|回|个|瓶|张|件|盒|双|条|位|份)|(?:زجاجة|حبة|قطعة|قطع|علبة|كيس|كوب|اكواب|كتاب|كتب|تذكرة|تذاكر|وحدة|وحدات|اشخاص|ملصق|ملصقات)(?=\$|$_arNotWord))',
+  );
+  static final RegExp _monetarySlotCueLatin = _latinToken(
+    r'harga|price|bayar|pay|paid|total|subtotal|jumlah|diskon|discount|disc|rp|idr|usd|sgd|myr|jpy|sar|eur|rm|nominal|senilai|sebesar|cost|fee|bill|tagihan',
+  );
+
+  static bool hasDescriptorCue(String leftKw, String rightKw) {
+    return _descriptorLeftTailLatin.hasMatch(leftKw) ||
+        _descriptorLeftTailCjk.hasMatch(leftKw) ||
+        _descriptorLeftTailAr.hasMatch(leftKw) ||
+        _descriptorRightHeadCjk.hasMatch(rightKw);
+  }
+
+  static bool hasExplicitTotalCue(
+    String leftKw,
+    String rightKw, {
+    required bool hasDescriptor,
+  }) {
+    if (hasDescriptor) return false;
+    return _explicitTotalLeftTailLatin.hasMatch(leftKw) ||
+        _explicitTotalLeftTailCjk.hasMatch(leftKw) ||
+        _explicitTotalLeftTailAr.hasMatch(leftKw) ||
+        _explicitTotalRightHeadLatin.hasMatch(rightKw);
+  }
+
+  static bool hasUnitPriceOperatorCue(
+    String leftKw,
+    String rightKw, {
+    required bool hasValidLeftNeighbor,
+    required bool leftNeighborIsPercentage,
+    required bool currentIsValidNonPercentage,
+  }) {
+    if (!currentIsValidNonPercentage) return false;
+    if (_unitPriceLeftTailSymbol.hasMatch(leftKw) ||
+        _unitPriceLeftTailLatin.hasMatch(leftKw) ||
+        _unitPriceLeftTailCjk.hasMatch(leftKw) ||
+        _unitPriceLeftTailAr.hasMatch(leftKw) ||
+        _unitPriceRightHead.hasMatch(rightKw)) {
+      return true;
+    }
+    // ASCII 'x' is accepted ONLY when directly framed between two valid
+    // non-percentage candidates (e.g. '3 x 5000' or '3x5000', never 'X100').
+    if (hasValidLeftNeighbor &&
+        !leftNeighborIsPercentage &&
+        leftKw.trim() == 'x') {
+      return true;
+    }
+    return false;
+  }
+
+  static bool hasExplicitDiscountCue(String leftKw, String rightKw) {
+    final String leftClause = _sliceAfterLastClauseSeparator(leftKw);
+    final String rightClause = _sliceBeforeFirstClauseSeparator(rightKw);
+    return _matchesDiscount(leftClause) ||
+        _matchesDiscount(rightClause) ||
+        _discountOffLeftPercent.hasMatch(leftClause) ||
+        _discountOffRightHead.hasMatch(rightClause);
+  }
+
+  static bool _matchesDiscount(String text) {
+    if (text.isEmpty) return false;
+    return _discountLatin.hasMatch(text) ||
+        _discountCjk.hasMatch(text) ||
+        _discountAr.hasMatch(text);
+  }
+
+  static bool hasTransactionVerbCue(String leftKw, String rightKw) {
+    final String leftClause = _sliceAfterLastClauseSeparator(leftKw);
+    final String rightClause = _sliceBeforeFirstClauseSeparator(rightKw);
+    return _txVerbLatin.hasMatch(leftClause) ||
+        _txVerbCjk.hasMatch(leftClause) ||
+        _txVerbAr.hasMatch(leftClause) ||
+        _txVerbCjk.hasMatch(rightClause);
+  }
+
+  static bool isBinaryMinusGap(
+    String gapKw, {
+    required bool hasDiscountCue,
+  }) {
+    if (gapKw.isEmpty) return false;
+    if (_binaryMinusSymbol.hasMatch(gapKw)) return true;
+    if (!hasDiscountCue &&
+        !_kurangLebihLatin.hasMatch(gapKw) &&
+        _kurangWordLatin.hasMatch(gapKw)) {
+      return true;
+    }
+    return false;
+  }
+
+  static bool isAlternativeGap(String gapKw) {
+    if (gapKw.isEmpty) return false;
+    if (_altPairLatin.hasMatch(gapKw) ||
+        _altPairAr.hasMatch(gapKw) ||
+        _altPairCjk.hasMatch(gapKw)) {
+      return true;
+    }
+    return gapKw.contains('?') ||
+        gapKw.contains('？') ||
+        gapKw.contains('؟') ||
+        gapKw.contains('~') ||
+        gapKw.contains('±') ||
+        gapKw.contains('/');
+  }
+
+  static bool hasSingleAlternativePrefixOrSuffix(
+      String leftKw, String rightKw) {
+    return _altPrefixLeftTail.hasMatch(leftKw) ||
+        _altRightQuestion.hasMatch(rightKw);
+  }
+
+  static bool hasQuantityPattern({
+    required ExtractedAmountCandidate candidate,
+    required String rightKw,
+    required bool hasDescriptor,
+    required bool hasExplicitTotal,
+    required bool hasUnitPriceLeft,
+    required bool hasBinaryMinus,
+    required bool hasAlternativeConnector,
+    required bool rightNeighborIsUnitPrice,
+  }) {
+    if (!candidate.isValid ||
+        candidate.isNegative ||
+        candidate.isPercentage ||
+        candidate.currencySource != ExtractedCurrencySource.none ||
+        candidate.currencyCode != null ||
+        candidate.scale.kind != CandidateScaleKind.none ||
+        candidate.hasUnsupportedFraction) {
+      return false;
+    }
+    if (hasDescriptor ||
+        hasExplicitTotal ||
+        hasUnitPriceLeft ||
+        hasBinaryMinus ||
+        hasAlternativeConnector) {
+      return false;
+    }
+    final double? val = candidate.normalizedValue;
+    if (val == null || val < 1.0 || val != val.truncateToDouble()) {
+      return false;
+    }
+    if (rightNeighborIsUnitPrice) return true;
+    if (_quantityClassifierHead.hasMatch(rightKw)) return true;
+    return false;
+  }
+
+  static bool hasMonetarySlotCue(String leftKw) {
+    final String leftClause = _sliceAfterLastClauseSeparator(leftKw);
+    return _monetarySlotCueLatin.hasMatch(leftClause) ||
+        _discountCjk.hasMatch(leftClause) ||
+        _discountAr.hasMatch(leftClause) ||
+        _txVerbCjk.hasMatch(leftClause) ||
+        _txVerbAr.hasMatch(leftClause) ||
+        _explicitTotalLeftTailCjk.hasMatch(leftClause) ||
+        _explicitTotalLeftTailAr.hasMatch(leftClause) ||
+        _unitPriceLeftTailSymbol.hasMatch(leftClause) ||
+        _unitPriceLeftTailCjk.hasMatch(leftClause) ||
+        _unitPriceLeftTailAr.hasMatch(leftClause);
+  }
+
+  static String _sliceAfterLastClauseSeparator(String text) {
+    final int idx = text.lastIndexOf(RegExp(r'[+;؛\n]'));
+    if (idx < 0) return text;
+    return text.substring(idx + 1);
+  }
+
+  static String _sliceBeforeFirstClauseSeparator(String text) {
+    final int idx = text.indexOf(RegExp(r'[+;؛\n]'));
+    if (idx < 0) return text;
+    return text.substring(0, idx);
+  }
+}
+
 /// Deterministic, offline, stateless context scoring entry point (Phase 2.3).
 ///
 /// Substep 2.3-A1 implements the validated input contract, original-source
 /// preservation, UTF-16 normalized context window mapping, basic validity
 /// isolation, and foundation output structure.
+/// Substep 2.3-A2 adds bounded inter-candidate windowing and non-weighted
+/// multilingual context feature signal extraction across ID, MS, EN, JA, ZH, AR.
 class AmountContextScorer {
   AmountContextScorer._();
 
@@ -702,6 +1081,7 @@ class AmountContextScorer {
         conflictKind: ScoringConflictKind.none,
         reasonCodes: emptyReasons,
         recommendedNextAction: ScoringNextAction.treatAsNonMonetaryNote,
+        segmentFeatureFlags: const <ContextFeatureFlag>[],
       );
     }
 
@@ -760,31 +1140,296 @@ class AmountContextScorer {
     }
     final bool hasOverlap = overlappingIndices.isNotEmpty;
 
+    // Pass 1 (A1 mapping): map every candidate span before neighbor window clamping.
+    final int n = indexedOrder.length;
+    final List<NormalizedSpanMapping> spanMappings =
+        List<NormalizedSpanMapping>.generate(n, (int pos) {
+      final ExtractedAmountCandidate c = candidates[indexedOrder[pos]];
+      return NormalizedContextMapper.mapSourceSpan(
+        normalized,
+        c.start,
+        c.end,
+        expectedRawText: c.rawText,
+      );
+    });
+
+    // Pass 2 (A2 bounded windowing): compute disjoint neighbor bounds & windows.
+    final List<int?> leftNeighborPos = List<int?>.filled(n, null);
+    final List<int?> rightNeighborPos = List<int?>.filled(n, null);
+    final List<CandidateContextWindow?> windows =
+        List<CandidateContextWindow?>.filled(n, null);
+
+    for (int pos = 0; pos < n; pos++) {
+      final NormalizedSpanMapping mapping = spanMappings[pos];
+      if (!mapping.isValid) continue;
+      final int normStart = mapping.normStart!;
+      final int normEnd = mapping.normEnd!;
+
+      int? bestLeftPos;
+      int? minLeftBound;
+      int? bestRightPos;
+      int? maxRightBound;
+
+      for (int j = 0; j < n; j++) {
+        if (j == pos || !spanMappings[j].isValid) continue;
+        final int otherStart = spanMappings[j].normStart!;
+        final int otherEnd = spanMappings[j].normEnd!;
+        if (otherEnd <= normStart &&
+            (minLeftBound == null || otherEnd > minLeftBound)) {
+          minLeftBound = otherEnd;
+          bestLeftPos = j;
+        }
+        if (otherStart >= normEnd &&
+            (maxRightBound == null || otherStart < maxRightBound)) {
+          maxRightBound = otherStart;
+          bestRightPos = j;
+        }
+      }
+
+      leftNeighborPos[pos] = bestLeftPos;
+      rightNeighborPos[pos] = bestRightPos;
+      windows[pos] = NormalizedContextMapper.extractContextWindow(
+        normalized,
+        mapping,
+        minLeftNormBound: minLeftBound,
+        maxRightNormBound: maxRightBound,
+      );
+    }
+
+    // Pass 3 (A2 feature extraction): deterministic non-weighted feature signals.
+    final List<Set<ContextFeatureFlag>> featureSets =
+        List<Set<ContextFeatureFlag>>.generate(
+            n, (_) => <ContextFeatureFlag>{});
+    final List<bool> validFlags = List<bool>.filled(n, false);
+    final List<bool> pctFlags = List<bool>.filled(n, false);
+    final List<bool> hasDescriptorFlags = List<bool>.filled(n, false);
+    final List<bool> hasTotalFlags = List<bool>.filled(n, false);
+    final List<bool> hasUnitLeftFlags = List<bool>.filled(n, false);
+    final List<bool> hasDiscountFlags = List<bool>.filled(n, false);
+    final List<bool> hasTxVerbFlags = List<bool>.filled(n, false);
+
+    for (int pos = 0; pos < n; pos++) {
+      final int originalIndex = indexedOrder[pos];
+      final ExtractedAmountCandidate c = candidates[originalIndex];
+      final NormalizedSpanMapping mapping = spanMappings[pos];
+      final CandidateContextWindow? window = windows[pos];
+      final String leftKw = window?.boundedLeftKeywordWindow ?? '';
+      final String rightKw = window?.boundedRightKeywordWindow ?? '';
+
+      final bool candidateValid = c.isValid && !c.isNegative;
+      final bool isPercentage =
+          c.kind == CandidateTokenKind.percentage || c.isPercentage;
+      validFlags[pos] = candidateValid;
+      pctFlags[pos] = isPercentage;
+
+      final Set<ContextFeatureFlag> flags = featureSets[pos]
+        ..add(ContextFeatureFlag.validFoundationInput);
+      if (mapping.isValid) {
+        flags.add(ContextFeatureFlag.normalizedContextMapped);
+      }
+      if (!candidateValid) {
+        flags.add(ContextFeatureFlag.invalidCandidateToken);
+      }
+      if (overlappingIndices.contains(originalIndex)) {
+        flags.add(ContextFeatureFlag.overlappingCandidateSpan);
+      }
+
+      if (candidateValid &&
+          !isPercentage &&
+          (c.currencySource != ExtractedCurrencySource.none ||
+              c.currencyCode != null ||
+              c.scale.kind != CandidateScaleKind.none)) {
+        flags.add(ContextFeatureFlag.explicitCurrencyOrScale);
+      }
+
+      final bool hasDescriptor =
+          _ContextFeatureExtractor.hasDescriptorCue(leftKw, rightKw);
+      hasDescriptorFlags[pos] = hasDescriptor;
+      if (hasDescriptor) {
+        flags.add(ContextFeatureFlag.descriptorPrefixCue);
+      }
+
+      final bool hasTotal = _ContextFeatureExtractor.hasExplicitTotalCue(
+        leftKw,
+        rightKw,
+        hasDescriptor: hasDescriptor,
+      );
+      hasTotalFlags[pos] = hasTotal;
+      if (hasTotal) {
+        flags.add(ContextFeatureFlag.explicitTotalCue);
+      }
+
+      final int? leftPos = leftNeighborPos[pos];
+      final bool hasValidLeftNeighbor = leftPos != null && validFlags[leftPos];
+      final bool leftIsPct = leftPos != null && pctFlags[leftPos];
+
+      final bool hasUnitOp = _ContextFeatureExtractor.hasUnitPriceOperatorCue(
+        leftKw,
+        rightKw,
+        hasValidLeftNeighbor: hasValidLeftNeighbor,
+        leftNeighborIsPercentage: leftIsPct,
+        currentIsValidNonPercentage: candidateValid && !isPercentage,
+      );
+      hasUnitLeftFlags[pos] = hasUnitOp;
+      if (hasUnitOp) {
+        flags.add(ContextFeatureFlag.unitPriceOperatorCue);
+      }
+
+      final bool hasDiscount =
+          _ContextFeatureExtractor.hasExplicitDiscountCue(leftKw, rightKw);
+      hasDiscountFlags[pos] = hasDiscount;
+      if (hasDiscount) {
+        flags.add(ContextFeatureFlag.explicitDiscountCue);
+      }
+
+      final bool hasTxVerb =
+          _ContextFeatureExtractor.hasTransactionVerbCue(leftKw, rightKw);
+      hasTxVerbFlags[pos] = hasTxVerb;
+      if (hasTxVerb) {
+        flags.add(ContextFeatureFlag.transactionVerbCue);
+      }
+
+      if (_ContextFeatureExtractor.hasSingleAlternativePrefixOrSuffix(
+          leftKw, rightKw)) {
+        flags.add(ContextFeatureFlag.alternativeConnectorCue);
+      }
+    }
+
+    // Pass 3b: Pairwise gap operators (binary minus, alternative connector) & quantities.
+    for (int pos = 0; pos < n; pos++) {
+      final int? leftPos = leftNeighborPos[pos];
+      if (leftPos != null) {
+        final int gapLen =
+            spanMappings[pos].normStart! - spanMappings[leftPos].normEnd!;
+        if (gapLen <= CandidateContextWindow.defaultMaxWindowCodeUnits) {
+          final String gapKw = windows[pos]?.boundedLeftKeywordWindow ?? '';
+          final bool eitherDiscount =
+              hasDiscountFlags[pos] || hasDiscountFlags[leftPos];
+          if (_ContextFeatureExtractor.isBinaryMinusGap(
+            gapKw,
+            hasDiscountCue: eitherDiscount,
+          )) {
+            featureSets[pos].add(ContextFeatureFlag.binaryMinusCue);
+            featureSets[leftPos].add(ContextFeatureFlag.binaryMinusCue);
+          }
+          if (_ContextFeatureExtractor.isAlternativeGap(gapKw) &&
+              !(hasDescriptorFlags[pos] && hasDescriptorFlags[leftPos])) {
+            featureSets[pos].add(ContextFeatureFlag.alternativeConnectorCue);
+            featureSets[leftPos]
+                .add(ContextFeatureFlag.alternativeConnectorCue);
+          }
+        }
+      }
+    }
+
+    for (int pos = 0; pos < n; pos++) {
+      final int? rightPos = rightNeighborPos[pos];
+      final bool rightIsUnit = rightPos != null &&
+          hasUnitLeftFlags[rightPos] &&
+          !hasDiscountFlags[pos];
+      final bool hasBinaryMinus =
+          featureSets[pos].contains(ContextFeatureFlag.binaryMinusCue);
+      final bool hasAlternative =
+          featureSets[pos].contains(ContextFeatureFlag.alternativeConnectorCue);
+      final bool isQty = _ContextFeatureExtractor.hasQuantityPattern(
+        candidate: candidates[indexedOrder[pos]],
+        rightKw: windows[pos]?.boundedRightKeywordWindow ?? '',
+        hasDescriptor: hasDescriptorFlags[pos],
+        hasExplicitTotal: hasTotalFlags[pos],
+        hasUnitPriceLeft: hasUnitLeftFlags[pos],
+        hasBinaryMinus: hasBinaryMinus,
+        hasAlternativeConnector: hasAlternative,
+        rightNeighborIsUnitPrice: rightIsUnit,
+      );
+      if (isQty) {
+        final double qtyVal = candidates[indexedOrder[pos]].normalizedValue!;
+        if (qtyVal <= 1000.0) {
+          featureSets[pos].add(ContextFeatureFlag.quantityNounOrOperatorCue);
+        } else {
+          featureSets[pos].add(ContextFeatureFlag.quantityMultiplierAboveLimit);
+        }
+      }
+    }
+
+    // Pass 3c: Monetary-slot invalid checks, multi-quantity pattern, cross-currency.
+    final Set<ContextFeatureFlag> segmentFlags = <ContextFeatureFlag>{};
+    for (int pos = 0; pos < n; pos++) {
+      if (!validFlags[pos]) {
+        final String leftKw = windows[pos]?.boundedLeftKeywordWindow ?? '';
+        final Set<ContextFeatureFlag> f = featureSets[pos];
+        final bool inMonetarySlot =
+            f.contains(ContextFeatureFlag.explicitTotalCue) ||
+                f.contains(ContextFeatureFlag.explicitDiscountCue) ||
+                f.contains(ContextFeatureFlag.unitPriceOperatorCue) ||
+                f.contains(ContextFeatureFlag.transactionVerbCue) ||
+                f.contains(ContextFeatureFlag.binaryMinusCue) ||
+                f.contains(ContextFeatureFlag.alternativeConnectorCue) ||
+                _ContextFeatureExtractor.hasMonetarySlotCue(leftKw);
+        if (inMonetarySlot) {
+          f.add(ContextFeatureFlag.invalidInMonetarySlot);
+          segmentFlags.add(ContextFeatureFlag.invalidInMonetarySlot);
+        }
+      }
+    }
+
+    final int qtyCount = featureSets
+        .where((f) => f.contains(ContextFeatureFlag.quantityNounOrOperatorCue))
+        .length;
+    if (qtyCount >= 2) {
+      segmentFlags.add(ContextFeatureFlag.multiQuantityPattern);
+      for (int pos = 0; pos < n; pos++) {
+        if (validFlags[pos] && !pctFlags[pos]) {
+          featureSets[pos].add(ContextFeatureFlag.multiQuantityPattern);
+        }
+      }
+    }
+
+    final Set<String> distinctCurrencies = <String>{};
+    bool hasIdrScale = false;
+    for (int pos = 0; pos < n; pos++) {
+      if (!validFlags[pos] || pctFlags[pos]) continue;
+      final ExtractedAmountCandidate c = candidates[indexedOrder[pos]];
+      if (c.currencyCode != null) {
+        distinctCurrencies.add(c.currencyCode!);
+      }
+      if (!featureSets[pos]
+              .contains(ContextFeatureFlag.quantityNounOrOperatorCue) &&
+          (c.scale.kind == CandidateScaleKind.ribu ||
+              c.scale.kind == CandidateScaleKind.juta ||
+              c.scale.kind == CandidateScaleKind.slangId)) {
+        hasIdrScale = true;
+      }
+    }
+    final bool hasForeignNonIdr =
+        distinctCurrencies.any((String code) => code != 'IDR');
+    if (distinctCurrencies.length >= 2 || (hasForeignNonIdr && hasIdrScale)) {
+      segmentFlags.add(ContextFeatureFlag.crossCurrencyConflictCue);
+      for (int pos = 0; pos < n; pos++) {
+        if (!validFlags[pos] || pctFlags[pos]) continue;
+        final ExtractedAmountCandidate c = candidates[indexedOrder[pos]];
+        if (c.currencyCode != null ||
+            c.scale.kind == CandidateScaleKind.ribu ||
+            c.scale.kind == CandidateScaleKind.juta ||
+            c.scale.kind == CandidateScaleKind.slangId) {
+          featureSets[pos].add(ContextFeatureFlag.crossCurrencyConflictCue);
+        }
+      }
+    }
+
+    // Pass 4 (A1 foundation output assembly — roles/selection unchanged until A3/A4).
     final List<ScoredAmountCandidate> scoredCandidates =
         <ScoredAmountCandidate>[];
     final List<ScoredAmountCandidate> selectable = <ScoredAmountCandidate>[];
     bool anyValidCandidate = false;
     bool anyInvalidCandidate = false;
 
-    for (int pos = 0; pos < indexedOrder.length; pos++) {
+    for (int pos = 0; pos < n; pos++) {
       final int originalIndex = indexedOrder[pos];
       final ExtractedAmountCandidate c = candidates[originalIndex];
-      final NormalizedSpanMapping spanMapping =
-          NormalizedContextMapper.mapSourceSpan(
-        normalized,
-        c.start,
-        c.end,
-        expectedRawText: c.rawText,
-      );
-
-      final CandidateContextWindow? window = spanMapping.isValid
-          ? NormalizedContextMapper.extractContextWindow(
-              normalized, spanMapping)
-          : null;
-
-      final bool candidateValid = c.isValid && !c.isNegative;
-      final bool isPercentage =
-          c.kind == CandidateTokenKind.percentage || c.isPercentage;
+      final NormalizedSpanMapping spanMapping = spanMappings[pos];
+      final CandidateContextWindow? window = windows[pos];
+      final bool candidateValid = validFlags[pos];
+      final bool isPercentage = pctFlags[pos];
 
       if (!candidateValid) {
         anyInvalidCandidate = true;
@@ -809,13 +1454,9 @@ class AmountContextScorer {
         tier = 0;
       }
 
-      final List<ContextFeatureFlag> relevance = <ContextFeatureFlag>[
-        ContextFeatureFlag.validFoundationInput,
-        if (spanMapping.isValid) ContextFeatureFlag.normalizedContextMapped,
-        if (!candidateValid) ContextFeatureFlag.invalidCandidateToken,
-        if (overlappingIndices.contains(originalIndex))
-          ContextFeatureFlag.overlappingCandidateSpan,
-      ];
+      final List<ContextFeatureFlag> relevance = ContextFeatureFlag.values
+          .where((ContextFeatureFlag f) => featureSets[pos].contains(f))
+          .toList(growable: false);
 
       final List<ScoringReasonCode> candReasons = <ScoringReasonCode>[
         ScoringReasonCode.a1FoundationInputValidated,
@@ -882,6 +1523,11 @@ class AmountContextScorer {
       if (hasOverlap) ScoringReasonCode.overlappingCandidateSpans,
     ];
 
+    final List<ContextFeatureFlag> orderedSegmentFlags = ContextFeatureFlag
+        .values
+        .where((ContextFeatureFlag f) => segmentFlags.contains(f))
+        .toList(growable: false);
+
     return ContextScoringResult(
       sourceText: sourceText,
       normalizedSourceText: normalized.normalizedText,
@@ -889,7 +1535,7 @@ class AmountContextScorer {
       clauseContext: effectiveClause,
       rankedCandidates: scoredCandidates,
       selectableMonetaryCandidates: selectable,
-      // A1 does not implement rule-priority selection; never pre-select a final amount.
+      // A1/A2 do not implement rule-priority selection; never pre-select a final amount.
       selectedCandidate: null,
       isAmbiguous: isAmbiguous,
       confidence: 0.0,
@@ -897,6 +1543,7 @@ class AmountContextScorer {
       conflictKind: conflictKind,
       reasonCodes: resultReasons,
       recommendedNextAction: nextAction,
+      segmentFeatureFlags: orderedSegmentFlags,
     );
   }
 
