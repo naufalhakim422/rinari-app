@@ -1009,4 +1009,834 @@ void main() {
       expect(run1, equals(run2));
     });
   });
+
+  group(
+      'Group E — A2 Bounded Windows & Multilingual Feature Extraction (Phase 2.3-A2)',
+      () {
+    test(
+        'A2-WIN-01: Bounded windows isolate adjacent candidates while preserving A1 80-unit slices',
+        () {
+      const String adj = '1000円2000円';
+      final ContextScoringResult adjRes =
+          AmountContextScorer.extractAndScore(adj);
+      expect(adjRes.selectedCandidate, isNull);
+      expect(adjRes.rankedCandidates.length, 2);
+      final cand0Win = adjRes.rankedCandidates[0].contextWindow!;
+      final cand1Win = adjRes.rankedCandidates[1].contextWindow!;
+      // A1 80-unit context slices remain preserved.
+      expect(cand0Win.rightNormalizedContext, '2000円');
+      expect(cand1Win.leftNormalizedContext, '1000円');
+      // A2 bounded slices stop cleanly at neighbor boundary.
+      expect(cand0Win.boundedLeftNormalizedContext, '');
+      expect(cand0Win.boundedRightNormalizedContext, '');
+      expect(cand1Win.boundedLeftNormalizedContext, '');
+      expect(cand1Win.boundedRightNormalizedContext, '');
+
+      const String spaced = 'Beli 2 roti total 50000 + diskon 10000?';
+      final ContextScoringResult spacedRes =
+          AmountContextScorer.extractAndScore(spaced);
+      expect(spacedRes.selectedCandidate, isNull);
+      expect(spacedRes.rankedCandidates.length, 3);
+      final s0 = spacedRes.rankedCandidates[0]; // 2
+      final s1 = spacedRes.rankedCandidates[1]; // 50000
+      final s2 = spacedRes.rankedCandidates[2]; // 10000
+      expect(s0.contextWindow!.boundedLeftNormalizedContext, 'Beli ');
+      expect(s0.contextWindow!.boundedRightNormalizedContext, ' roti total ');
+      expect(s1.contextWindow!.boundedLeftNormalizedContext, ' roti total ');
+      expect(s1.contextWindow!.boundedRightNormalizedContext, ' + diskon ');
+      expect(s2.contextWindow!.boundedLeftNormalizedContext, ' + diskon ');
+      expect(s2.contextWindow!.boundedRightNormalizedContext, '?');
+      // Cue ownership does not bleed across neighbors.
+      expect(
+          s0.contextRelevance, contains(ContextFeatureFlag.transactionVerbCue));
+      expect(s0.contextRelevance,
+          isNot(contains(ContextFeatureFlag.explicitTotalCue)));
+      expect(
+          s1.contextRelevance, contains(ContextFeatureFlag.explicitTotalCue));
+      expect(s1.contextRelevance,
+          isNot(contains(ContextFeatureFlag.explicitDiscountCue)));
+      expect(s2.contextRelevance,
+          contains(ContextFeatureFlag.explicitDiscountCue));
+      expect(s2.contextRelevance,
+          contains(ContextFeatureFlag.alternativeConnectorCue));
+    });
+
+    test(
+        'A2-WIN-02: Bounded windows on overlapping spans, first/last candidates, empty context, and outside-80-unit limit',
+        () {
+      // Overlapping nested candidates.
+      const String nestedSrc = 'Total 1234567890 diskon';
+      final List<ExtractedAmountCandidate> overlapping = [
+        ExtractedAmountCandidate.create(
+          sourceText: nestedSrc,
+          start: 6,
+          end: 16,
+          rawText: '1234567890',
+          parsedValue: 1234567890.0,
+          normalizedValue: 1234567890.0,
+          kind: CandidateTokenKind.integer,
+        ),
+        ExtractedAmountCandidate.create(
+          sourceText: nestedSrc,
+          start: 8,
+          end: 10,
+          rawText: '34',
+          parsedValue: 34.0,
+          normalizedValue: 34.0,
+          kind: CandidateTokenKind.integer,
+        ),
+        ExtractedAmountCandidate.create(
+          sourceText: nestedSrc,
+          start: 12,
+          end: 14,
+          rawText: '78',
+          parsedValue: 78.0,
+          normalizedValue: 78.0,
+          kind: CandidateTokenKind.integer,
+        ),
+      ];
+      final ContextScoringResult overlapRes = AmountContextScorer.score(
+        sourceText: nestedSrc,
+        candidates: overlapping,
+      );
+      expect(overlapRes.isAmbiguous, isTrue);
+      expect(overlapRes.selectedCandidate, isNull);
+      expect(
+          overlapRes
+              .rankedCandidates[0].contextWindow!.boundedLeftNormalizedContext,
+          'Total ');
+      expect(
+          overlapRes
+              .rankedCandidates[0].contextWindow!.boundedRightNormalizedContext,
+          ' diskon');
+      expect(
+          overlapRes
+              .rankedCandidates[1].contextWindow!.boundedLeftNormalizedContext,
+          'Total 12');
+      expect(
+          overlapRes
+              .rankedCandidates[1].contextWindow!.boundedRightNormalizedContext,
+          '56');
+      expect(
+          overlapRes
+              .rankedCandidates[2].contextWindow!.boundedLeftNormalizedContext,
+          '56');
+      expect(
+          overlapRes
+              .rankedCandidates[2].contextWindow!.boundedRightNormalizedContext,
+          '90 diskon');
+
+      // Empty context.
+      final ContextScoringResult emptyCtx =
+          AmountContextScorer.extractAndScore('15000');
+      expect(
+          emptyCtx.rankedCandidates.single.contextWindow!
+              .boundedLeftNormalizedContext,
+          '');
+      expect(
+          emptyCtx.rankedCandidates.single.contextWindow!
+              .boundedRightNormalizedContext,
+          '');
+      expect(emptyCtx.rankedCandidates.single.contextRelevance, [
+        ContextFeatureFlag.validFoundationInput,
+        ContextFeatureFlag.normalizedContextMapped,
+      ]);
+
+      // Context outside 80-code-unit bounded window must not leak in.
+      final String farSrc = 'diskon ${'a ' * 45}50000';
+      final ContextScoringResult farRes =
+          AmountContextScorer.extractAndScore(farSrc);
+      expect(
+        farRes.rankedCandidates.single.contextWindow!
+            .boundedLeftNormalizedContext.length,
+        lessThanOrEqualTo(CandidateContextWindow.defaultMaxWindowCodeUnits),
+      );
+      expect(
+        farRes.rankedCandidates.single.contextRelevance,
+        isNot(contains(ContextFeatureFlag.explicitDiscountCue)),
+      );
+    });
+
+    test(
+        'A2-UTF16-01: UTF-16 surrogates, Arabic-Indic/Eastern Arabic-Indic digits, harakat, combining marks, and fullwidth CJK',
+        () {
+      // Surrogate boundaries with neighboring candidate clamping & emoji framing.
+      const String emojiSrc = '😀5000😀10000😀';
+      final ContextScoringResult emojiRes =
+          AmountContextScorer.extractAndScore(emojiSrc);
+      expect(emojiRes.rankedCandidates.length, 2);
+      expect(emojiRes.rankedCandidates[0].candidate.start, 2);
+      expect(emojiRes.rankedCandidates[0].candidate.end, 6);
+      expect(
+          emojiRes
+              .rankedCandidates[0].contextWindow!.boundedLeftNormalizedContext,
+          '😀');
+      expect(
+          emojiRes
+              .rankedCandidates[0].contextWindow!.boundedRightNormalizedContext,
+          '😀');
+      expect(
+          emojiRes
+              .rankedCandidates[1].contextWindow!.boundedLeftNormalizedContext,
+          '😀');
+      expect(
+          emojiRes
+              .rankedCandidates[1].contextWindow!.boundedRightNormalizedContext,
+          '😀');
+
+      // Arabic-Indic with harakat & Alef normalization + combining marks.
+      const String arSrc = 'أَنْفَقْتُ ٢٠ ريالًا خَصْم ١٠ رَقْم ٧';
+      final ContextScoringResult arRes = AmountContextScorer.extractAndScore(
+        arSrc,
+        languageHint: QuickCaptureLanguage.ar,
+      );
+      expect(arRes.selectedCandidate, isNull);
+      expect(arRes.rankedCandidates.length, 3);
+      expect(arRes.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.transactionVerbCue));
+      expect(arRes.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.explicitCurrencyOrScale));
+      expect(arRes.rankedCandidates[1].contextRelevance,
+          contains(ContextFeatureFlag.explicitDiscountCue));
+      expect(arRes.rankedCandidates[2].contextRelevance,
+          contains(ContextFeatureFlag.descriptorPrefixCue));
+
+      // Eastern Arabic-Indic total cue.
+      const String eaSrc = 'المجموع ۲۵۰۰۰ ريال';
+      final ContextScoringResult eaRes =
+          AmountContextScorer.extractAndScore(eaSrc);
+      expect(eaRes.rankedCandidates.single.contextRelevance,
+          contains(ContextFeatureFlag.explicitTotalCue));
+      expect(eaRes.rankedCandidates.single.contextRelevance,
+          contains(ContextFeatureFlag.explicitCurrencyOrScale));
+
+      // Combining mark + Japanese/Chinese fullwidth & mixed CJK cues.
+      const String combiningSrc = 'Café\u0301 total 25000';
+      final ContextScoringResult combRes =
+          AmountContextScorer.extractAndScore(combiningSrc);
+      expect(combRes.rankedCandidates.single.candidate.start, 12);
+      expect(combRes.rankedCandidates.single.candidate.end, 17);
+      expect(combRes.rankedCandidates.single.contextRelevance,
+          contains(ContextFeatureFlag.explicitTotalCue));
+
+      const String cjkSrc = '合計 １，０００円 割引 ２００円 ４０２号室';
+      final ContextScoringResult cjkRes =
+          AmountContextScorer.extractAndScore(cjkSrc);
+      expect(cjkRes.rankedCandidates.length, 3);
+      expect(cjkRes.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.explicitTotalCue));
+      expect(cjkRes.rankedCandidates[1].contextRelevance,
+          contains(ContextFeatureFlag.explicitDiscountCue));
+      expect(cjkRes.rankedCandidates[2].contextRelevance,
+          contains(ContextFeatureFlag.descriptorPrefixCue));
+    });
+
+    test(
+        'A2-LANG-01: Six languages (ID, MS, EN, JA, ZH, AR), token boundaries, and languageHint neutrality',
+        () {
+      const Map<String, ContextFeatureFlag> verbInputs = {
+        'Bayar kopi 20rb': ContextFeatureFlag.transactionVerbCue, // ID
+        'Bayaran bil 30 MYR': ContextFeatureFlag.transactionVerbCue, // MS
+        'Spent 25 USD on lunch': ContextFeatureFlag.transactionVerbCue, // EN
+        'ランチを払った 1200円': ContextFeatureFlag.transactionVerbCue, // JA
+        '今天午饭花了 35元': ContextFeatureFlag.transactionVerbCue, // ZH
+        'دفعت ٢٠ ريالًا': ContextFeatureFlag.transactionVerbCue, // AR
+      };
+      for (final entry in verbInputs.entries) {
+        final ContextScoringResult nullHint =
+            AmountContextScorer.extractAndScore(entry.key);
+        final ContextScoringResult unknownHint =
+            AmountContextScorer.extractAndScore(
+          entry.key,
+          languageHint: QuickCaptureLanguage.unknown,
+        );
+        expect(nullHint.rankedCandidates.single.contextRelevance,
+            contains(entry.value),
+            reason: entry.key);
+        expect(
+          unknownHint.rankedCandidates.single.contextRelevance,
+          equals(nullHint.rankedCandidates.single.contextRelevance),
+          reason: entry.key,
+        );
+      }
+
+      // Word boundary protection: 'nominal' must NOT trigger descriptor 'no'.
+      final ContextScoringResult nominalRes =
+          AmountContextScorer.extractAndScore('nominal 50000');
+      expect(
+        nominalRes.rankedCandidates.single.contextRelevance,
+        isNot(contains(ContextFeatureFlag.descriptorPrefixCue)),
+      );
+
+      // Malay / Chinese / English / Arabic total & discount token variations.
+      expect(
+        AmountContextScorer.extractAndScore('Sejumlah 80 MYR')
+            .rankedCandidates
+            .single
+            .contextRelevance,
+        contains(ContextFeatureFlag.explicitTotalCue),
+      );
+      expect(
+        AmountContextScorer.extractAndScore('总计 500')
+            .rankedCandidates
+            .single
+            .contextRelevance,
+        contains(ContextFeatureFlag.explicitTotalCue),
+      );
+      expect(
+        AmountContextScorer.extractAndScore('Diskaun 15rb')
+            .rankedCandidates
+            .single
+            .contextRelevance,
+        contains(ContextFeatureFlag.explicitDiscountCue),
+      );
+      expect(
+        AmountContextScorer.extractAndScore('折扣 20')
+            .rankedCandidates
+            .single
+            .contextRelevance,
+        contains(ContextFeatureFlag.explicitDiscountCue),
+      );
+    });
+
+    test(
+        'A2-FEAT-01: Explicit total vs descriptor and unit price vs explicit total',
+        () {
+      // Total prefix before a descriptor ('Total kamar 4') stays descriptor, not total.
+      final ContextScoringResult descAfterTotal =
+          AmountContextScorer.extractAndScore('Total kamar 4');
+      expect(descAfterTotal.rankedCandidates.single.contextRelevance,
+          contains(ContextFeatureFlag.descriptorPrefixCue));
+      expect(
+        descAfterTotal.rankedCandidates.single.contextRelevance,
+        isNot(contains(ContextFeatureFlag.explicitTotalCue)),
+      );
+
+      // Multi-candidate descriptor + explicit total.
+      final ContextScoringResult mixDesc = AmountContextScorer.extractAndScore(
+        'Beli kamar 4 size 38 total 250rb',
+      );
+      expect(mixDesc.rankedCandidates.length, 3);
+      expect(mixDesc.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.descriptorPrefixCue));
+      expect(mixDesc.rankedCandidates[1].contextRelevance,
+          contains(ContextFeatureFlag.descriptorPrefixCue));
+      expect(mixDesc.rankedCandidates[2].contextRelevance,
+          contains(ContextFeatureFlag.explicitTotalCue));
+      expect(mixDesc.rankedCandidates[2].contextRelevance,
+          contains(ContextFeatureFlag.explicitCurrencyOrScale));
+
+      // Unit price vs explicit total.
+      final ContextScoringResult unitVsTotal =
+          AmountContextScorer.extractAndScore(
+        '2 barang masing-masing 10rb total 20rb',
+      );
+      expect(unitVsTotal.selectedCandidate, isNull);
+      expect(unitVsTotal.rankedCandidates.length, 3);
+      expect(unitVsTotal.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.quantityNounOrOperatorCue));
+      expect(unitVsTotal.rankedCandidates[1].contextRelevance,
+          contains(ContextFeatureFlag.unitPriceOperatorCue));
+      expect(unitVsTotal.rankedCandidates[2].contextRelevance,
+          contains(ContextFeatureFlag.explicitTotalCue));
+    });
+
+    test(
+        'A2-FEAT-02: Discount keyword vs binary minus, alternative connector, and explicit stated result',
+        () {
+      // Explicit discount.
+      final ContextScoringResult discRes = AmountContextScorer.extractAndScore(
+        'Harga 200rb diskon 50rb',
+      );
+      expect(discRes.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.explicitDiscountCue));
+      expect(discRes.rankedCandidates[1].contextRelevance,
+          contains(ContextFeatureFlag.explicitDiscountCue));
+      expect(
+        discRes.rankedCandidates[0].contextRelevance,
+        isNot(contains(ContextFeatureFlag.binaryMinusCue)),
+      );
+
+      // Bare binary minus & range & 'kurang'.
+      for (final String expr in const [
+        '200rb - 50rb',
+        '300-350rb',
+        '200rb kurang 50rb',
+      ]) {
+        final ContextScoringResult res =
+            AmountContextScorer.extractAndScore(expr);
+        expect(res.rankedCandidates.length, 2, reason: expr);
+        for (final s in res.rankedCandidates) {
+          expect(
+              s.contextRelevance, contains(ContextFeatureFlag.binaryMinusCue),
+              reason: expr);
+          expect(s.contextRelevance,
+              isNot(contains(ContextFeatureFlag.explicitDiscountCue)),
+              reason: expr);
+        }
+      }
+
+      // Binary minus with explicit stated result ('200rb - 50rb jadi 150rb').
+      final ContextScoringResult statedRes =
+          AmountContextScorer.extractAndScore(
+        '200rb - 50rb jadi 150rb',
+      );
+      expect(statedRes.selectedCandidate, isNull);
+      expect(statedRes.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.binaryMinusCue));
+      expect(statedRes.rankedCandidates[1].contextRelevance,
+          contains(ContextFeatureFlag.binaryMinusCue));
+      expect(statedRes.rankedCandidates[2].contextRelevance,
+          contains(ContextFeatureFlag.explicitTotalCue));
+      expect(
+        statedRes.rankedCandidates[2].contextRelevance,
+        isNot(contains(ContextFeatureFlag.binaryMinusCue)),
+      );
+
+      // Alternative connectors across languages.
+      for (final String alt in const [
+        'Harga sekitar 200rb atau 250rb',
+        'kurang lebih 200rb',
+        '20 USD or 30 USD',
+        '200円 または 300円',
+        '200元 或者 300元',
+        '٢٠ ريال أو ٣٠ ريال',
+      ]) {
+        final ContextScoringResult altRes =
+            AmountContextScorer.extractAndScore(alt);
+        expect(
+          altRes.rankedCandidates.any(
+            (s) => s.contextRelevance
+                .contains(ContextFeatureFlag.alternativeConnectorCue),
+          ),
+          isTrue,
+          reason: alt,
+        );
+      }
+    });
+
+    test(
+        'A2-FEAT-03: Quantity 1..1000 vs >1000, multi-quantity shared price, and ASCII x vs X100 / x / @',
+        () {
+      // Valid quantity 1..1000 vs > 1000.
+      final ContextScoringResult qtyOk =
+          AmountContextScorer.extractAndScore('Beli 2 botol @5000');
+      expect(qtyOk.selectedCandidate, isNull);
+      expect(qtyOk.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.quantityNounOrOperatorCue));
+      expect(
+        qtyOk.rankedCandidates[0].contextRelevance,
+        isNot(contains(ContextFeatureFlag.quantityMultiplierAboveLimit)),
+      );
+      expect(qtyOk.rankedCandidates[1].contextRelevance,
+          contains(ContextFeatureFlag.unitPriceOperatorCue));
+
+      final ContextScoringResult qtyOver =
+          AmountContextScorer.extractAndScore('Beli 1001 stiker @ 500');
+      expect(qtyOver.selectedCandidate, isNull);
+      expect(qtyOver.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.quantityMultiplierAboveLimit));
+      expect(
+        qtyOver.rankedCandidates[0].contextRelevance,
+        isNot(contains(ContextFeatureFlag.quantityNounOrOperatorCue)),
+      );
+      expect(qtyOver.rankedCandidates[1].contextRelevance,
+          contains(ContextFeatureFlag.unitPriceOperatorCue));
+
+      // Multi-quantity shared price.
+      final ContextScoringResult multiQty = AmountContextScorer.extractAndScore(
+        'Beli 2 roti dan 3 susu 10000',
+      );
+      expect(multiQty.selectedCandidate, isNull);
+      expect(multiQty.segmentFeatureFlags,
+          contains(ContextFeatureFlag.multiQuantityPattern));
+      expect(multiQty.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.quantityNounOrOperatorCue));
+      expect(multiQty.rankedCandidates[1].contextRelevance,
+          contains(ContextFeatureFlag.quantityNounOrOperatorCue));
+      expect(multiQty.rankedCandidates[2].contextRelevance,
+          contains(ContextFeatureFlag.multiQuantityPattern));
+
+      // ASCII 'x' framed numerically ('3 x 5000', '3x5000'), Unicode '×', and '@'.
+      for (final String unitExpr in const [
+        '3 x 5000',
+        '3x5000',
+        '3 × 5000',
+        '3 botol @5000',
+      ]) {
+        final ContextScoringResult uRes =
+            AmountContextScorer.extractAndScore(unitExpr);
+        expect(uRes.selectedCandidate, isNull, reason: unitExpr);
+        expect(uRes.rankedCandidates.length, 2, reason: unitExpr);
+        expect(uRes.rankedCandidates[0].contextRelevance,
+            contains(ContextFeatureFlag.quantityNounOrOperatorCue),
+            reason: unitExpr);
+        expect(uRes.rankedCandidates[1].contextRelevance,
+            contains(ContextFeatureFlag.unitPriceOperatorCue),
+            reason: unitExpr);
+        // Numeric candidate values never multiplied.
+        expect(uRes.rankedCandidates[1].candidate.normalizedValue, 5000.0,
+            reason: unitExpr);
+      }
+
+      // Alphanumeric product code 'X100' must NOT be treated as operator 'x'.
+      for (final String codeExpr in const [
+        'X100',
+        'model X100 total 50000',
+      ]) {
+        final ContextScoringResult codeRes =
+            AmountContextScorer.extractAndScore(codeExpr);
+        expect(
+          codeRes.rankedCandidates[0].contextRelevance,
+          isNot(contains(ContextFeatureFlag.unitPriceOperatorCue)),
+          reason: codeExpr,
+        );
+      }
+    });
+
+    test(
+        'A2-FEAT-04: Explicit currency/scale, cross-currency, invalid monetary slot, and strict A1 invariants',
+        () {
+      // Explicit currency/scale vs CJK neutral '3亿元'.
+      final ContextScoringResult currRes =
+          AmountContextScorer.extractAndScore('Bayar S\$15');
+      expect(currRes.rankedCandidates.single.contextRelevance,
+          contains(ContextFeatureFlag.explicitCurrencyOrScale));
+
+      final ContextScoringResult neutralCjk =
+          AmountContextScorer.extractAndScore('3亿元');
+      expect(neutralCjk.rankedCandidates.single.candidate.currencyCode, isNull);
+      expect(neutralCjk.rankedCandidates.single.contextRelevance,
+          contains(ContextFeatureFlag.explicitCurrencyOrScale));
+
+      // Cross-currency conflicts.
+      for (final String cc in const [
+        'US\$20 atau S\$15',
+        'USD 20 atau 300rb'
+      ]) {
+        final ContextScoringResult ccRes =
+            AmountContextScorer.extractAndScore(cc);
+        expect(ccRes.segmentFeatureFlags,
+            contains(ContextFeatureFlag.crossCurrencyConflictCue),
+            reason: cc);
+        expect(
+          ccRes.rankedCandidates.every(
+            (s) => s.contextRelevance
+                .contains(ContextFeatureFlag.crossCurrencyConflictCue),
+          ),
+          isTrue,
+          reason: cc,
+        );
+      }
+
+      // Single foreign currency with quantity must NOT trigger false cross-currency.
+      final ContextScoringResult qtyForeign =
+          AmountContextScorer.extractAndScore('Beli 2 botol \$5');
+      expect(
+        qtyForeign.segmentFeatureFlags,
+        isNot(contains(ContextFeatureFlag.crossCurrencyConflictCue)),
+      );
+
+      // Invalid candidate in monetary slot vs isolated non-monetary invalid.
+      final ContextScoringResult invSlot =
+          AmountContextScorer.extractAndScore('Harga 20rb atau 12..50');
+      expect(invSlot.selectedCandidate, isNull);
+      expect(invSlot.rankedCandidates[1].isValid, isFalse);
+      expect(invSlot.rankedCandidates[1].eligibleForSelection, isFalse);
+      expect(invSlot.rankedCandidates[1].contextRelevance,
+          contains(ContextFeatureFlag.invalidInMonetarySlot));
+      expect(invSlot.segmentFeatureFlags,
+          contains(ContextFeatureFlag.invalidInMonetarySlot));
+
+      final ContextScoringResult invIsolated =
+          AmountContextScorer.extractAndScore('catatan error 12..50');
+      expect(invIsolated.rankedCandidates.single.isValid, isFalse);
+      expect(invIsolated.rankedCandidates.single.eligibleForSelection, isFalse);
+      expect(
+        invIsolated.rankedCandidates.single.contextRelevance,
+        isNot(contains(ContextFeatureFlag.invalidInMonetarySlot)),
+      );
+
+      // A1 foundation invariants remain intact across all rich feature inputs.
+      final ContextScoringResult complex = AmountContextScorer.extractAndScore(
+        'Beli 2 barang total 20rb',
+      );
+      expect(complex.selectedCandidate, isNull);
+      expect(complex.confidence, 0.0);
+      expect(complex.rankedCandidates[0].role, CandidateRole.unclassified);
+      expect(complex.rankedCandidates[1].role, CandidateRole.unclassified);
+      expect(complex.rankedCandidates[0].priorityTier, 0);
+      expect(complex.rankedCandidates[1].priorityTier, 0);
+      expect(complex.recommendedNextAction,
+          ScoringNextAction.awaitContextRuleEvaluation);
+      expect(
+        () => complex.segmentFeatureFlags
+            .add(ContextFeatureFlag.explicitTotalCue),
+        throwsUnsupportedError,
+      );
+    });
+
+    test(
+        'F-98-01: No false-positive quantity on alternatives, binary minus operands, or free-form multi-amount text',
+        () {
+      // Arabic alternative must not leak quantity cue onto left operand.
+      final ContextScoringResult arAlt =
+          AmountContextScorer.extractAndScore('دفعت ٢٠ أو ٣٠ ريال');
+      expect(arAlt.selectedCandidate, isNull);
+      expect(arAlt.confidence, 0.0);
+      expect(arAlt.rankedCandidates.length, 2);
+      expect(arAlt.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.transactionVerbCue));
+      expect(arAlt.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.alternativeConnectorCue));
+      for (final s in arAlt.rankedCandidates) {
+        expect(s.role, CandidateRole.unclassified);
+        expect(s.contextRelevance,
+            isNot(contains(ContextFeatureFlag.quantityNounOrOperatorCue)));
+        expect(s.contextRelevance,
+            isNot(contains(ContextFeatureFlag.quantityMultiplierAboveLimit)));
+      }
+
+      // Binary minus with stated result must not tag subtrahend as quantity.
+      final ContextScoringResult idMinus =
+          AmountContextScorer.extractAndScore('200 - 50 jadi 150');
+      expect(idMinus.selectedCandidate, isNull);
+      expect(idMinus.rankedCandidates.length, 3);
+      expect(idMinus.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.binaryMinusCue));
+      expect(idMinus.rankedCandidates[1].contextRelevance,
+          contains(ContextFeatureFlag.binaryMinusCue));
+      expect(idMinus.rankedCandidates[1].contextRelevance,
+          isNot(contains(ContextFeatureFlag.quantityNounOrOperatorCue)));
+      expect(idMinus.rankedCandidates[2].contextRelevance,
+          contains(ContextFeatureFlag.explicitTotalCue));
+
+      final ContextScoringResult arMinus =
+          AmountContextScorer.extractAndScore('٢٠٠ - ٥٠ المجموع ١٥٠ ريال');
+      expect(arMinus.selectedCandidate, isNull);
+      expect(arMinus.rankedCandidates.length, 3);
+      expect(arMinus.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.binaryMinusCue));
+      expect(arMinus.rankedCandidates[1].contextRelevance,
+          contains(ContextFeatureFlag.binaryMinusCue));
+      expect(arMinus.rankedCandidates[1].contextRelevance,
+          isNot(contains(ContextFeatureFlag.quantityNounOrOperatorCue)));
+      expect(arMinus.rankedCandidates[2].contextRelevance,
+          contains(ContextFeatureFlag.explicitTotalCue));
+
+      // Chinese alternative must not tag first candidate as quantity via '元'.
+      final ContextScoringResult zhAlt =
+          AmountContextScorer.extractAndScore('200元 或者 300元');
+      expect(zhAlt.selectedCandidate, isNull);
+      expect(zhAlt.rankedCandidates.length, 2);
+      for (final s in zhAlt.rankedCandidates) {
+        expect(s.contextRelevance,
+            contains(ContextFeatureFlag.alternativeConnectorCue));
+        expect(s.contextRelevance,
+            isNot(contains(ContextFeatureFlag.quantityNounOrOperatorCue)));
+      }
+
+      // Multi-expense unprefixed text must not infer quantity or multiplier limit.
+      final ContextScoringResult multiExp =
+          AmountContextScorer.extractAndScore('Uang makan 15000 parkir 2000');
+      expect(multiExp.selectedCandidate, isNull);
+      expect(multiExp.rankedCandidates.length, 2);
+      for (final s in multiExp.rankedCandidates) {
+        expect(s.role, CandidateRole.unclassified);
+        expect(s.contextRelevance,
+            isNot(contains(ContextFeatureFlag.quantityNounOrOperatorCue)));
+        expect(s.contextRelevance,
+            isNot(contains(ContextFeatureFlag.quantityMultiplierAboveLimit)));
+      }
+
+      // Genuine supported quantity constructions remain preserved.
+      for (final String legitimate in const [
+        '3 botol',
+        '3 x 5000',
+        '3x5000',
+        'Beli 2 barang masing-masing 10rb',
+      ]) {
+        final ContextScoringResult okRes =
+            AmountContextScorer.extractAndScore(legitimate);
+        expect(okRes.selectedCandidate, isNull, reason: legitimate);
+        expect(
+          okRes.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.quantityNounOrOperatorCue),
+          reason: legitimate,
+        );
+      }
+    });
+
+    test(
+        'F-98-02: Arabic Unicode token boundaries with emojis, punctuation, harakat, and Eastern Arabic-Indic digits',
+        () {
+      const String emojiAr = '😀أَنْفَقْتُ ٢٠ ريالًا😀';
+      final ContextScoringResult emojiRes =
+          AmountContextScorer.extractAndScore(emojiAr);
+      expect(emojiRes.selectedCandidate, isNull);
+      expect(emojiRes.confidence, 0.0);
+      expect(emojiRes.rankedCandidates.single.role, CandidateRole.unclassified);
+      expect(
+        emojiRes.rankedCandidates.single.contextRelevance,
+        contains(ContextFeatureFlag.transactionVerbCue),
+      );
+      expect(
+        emojiRes.rankedCandidates.single.contextWindow!
+            .boundedLeftNormalizedContext,
+        '😀أنفقت ',
+      );
+      expect(
+        emojiRes.rankedCandidates.single.contextWindow!
+            .boundedRightNormalizedContext,
+        ' ريالا😀',
+      );
+
+      // Punctuation & Eastern Arabic-Indic digits + harakat.
+      final ContextScoringResult eaColon =
+          AmountContextScorer.extractAndScore('المجموع:۲۵۰۰۰ ريال');
+      expect(
+        eaColon.rankedCandidates.single.contextRelevance,
+        contains(ContextFeatureFlag.explicitTotalCue),
+      );
+
+      final ContextScoringResult arSlash =
+          AmountContextScorer.extractAndScore('!أَنْفَقْتُ/٥٠ ريال');
+      expect(
+        arSlash.rankedCandidates.single.contextRelevance,
+        contains(ContextFeatureFlag.transactionVerbCue),
+      );
+
+      final ContextScoringResult arHarDesc =
+          AmountContextScorer.extractAndScore('خَصْم:٢٠٠');
+      expect(
+        arHarDesc.rankedCandidates.single.contextRelevance,
+        contains(ContextFeatureFlag.explicitDiscountCue),
+      );
+    });
+
+    test(
+        'F-98-03: Discount false-positive precision and JA/ZH/AR multilingual extensions',
+        () {
+      // Negative controls for 'potong' and bare left 'off'.
+      final ContextScoringResult potongHair =
+          AmountContextScorer.extractAndScore('Potong rambut 30rb');
+      expect(potongHair.selectedCandidate, isNull);
+      expect(
+          potongHair.rankedCandidates.single.role, CandidateRole.unclassified);
+      expect(
+        potongHair.rankedCandidates.single.contextRelevance,
+        isNot(contains(ContextFeatureFlag.explicitDiscountCue)),
+      );
+
+      final ContextScoringResult dayOff =
+          AmountContextScorer.extractAndScore('Day off 50 USD');
+      expect(dayOff.selectedCandidate, isNull);
+      expect(dayOff.rankedCandidates.single.role, CandidateRole.unclassified);
+      expect(
+        dayOff.rankedCandidates.single.contextRelevance,
+        isNot(contains(ContextFeatureFlag.explicitDiscountCue)),
+      );
+
+      // Genuine discount forms remain active.
+      for (final String realDisc in const [
+        'Potongan harga 10rb',
+        'Potong harga 5rb',
+        '50 USD off',
+        '20% off',
+      ]) {
+        final ContextScoringResult dRes =
+            AmountContextScorer.extractAndScore(realDisc);
+        expect(
+          dRes.rankedCandidates.single.contextRelevance,
+          contains(ContextFeatureFlag.explicitDiscountCue),
+          reason: realDisc,
+        );
+      }
+
+      // Japanese total with topic particle 'は'.
+      final ContextScoringResult jaParticle =
+          AmountContextScorer.extractAndScore('合計は1000円');
+      expect(
+        jaParticle.rankedCandidates.single.contextRelevance,
+        contains(ContextFeatureFlag.explicitTotalCue),
+      );
+
+      // Chinese '一共' total and '10元/个' unit price.
+      final ContextScoringResult zhYiGong =
+          AmountContextScorer.extractAndScore('一共 500元');
+      expect(
+        zhYiGong.rankedCandidates.single.contextRelevance,
+        contains(ContextFeatureFlag.explicitTotalCue),
+      );
+
+      final ContextScoringResult zhUnit =
+          AmountContextScorer.extractAndScore('10元/个');
+      expect(
+        zhUnit.rankedCandidates.single.contextRelevance,
+        contains(ContextFeatureFlag.unitPriceOperatorCue),
+      );
+
+      // Arabic 'لكل واحدة ٥٠ ريال'.
+      final ContextScoringResult arEach = AmountContextScorer.extractAndScore(
+          'شراء ٣ تذاكر لكل واحدة ٥٠ ريال المجموع ١٥٠ ريال');
+      expect(arEach.selectedCandidate, isNull);
+      expect(arEach.rankedCandidates.length, 3);
+      expect(arEach.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.transactionVerbCue));
+      expect(arEach.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.quantityNounOrOperatorCue));
+      expect(arEach.rankedCandidates[1].contextRelevance,
+          contains(ContextFeatureFlag.unitPriceOperatorCue));
+      expect(arEach.rankedCandidates[2].contextRelevance,
+          contains(ContextFeatureFlag.explicitTotalCue));
+    });
+
+    test(
+        'F-98-04: ASCII x negative boundaries, reversed span order, and cross-currency negative parity',
+        () {
+      // Mandatory ASCII x negative cases.
+      for (final String negX in const [
+        'productX100',
+        '3xProduct',
+        '3xProduct 5000',
+        '50% x 5000',
+        '12..5 x 5000',
+      ]) {
+        final ContextScoringResult r =
+            AmountContextScorer.extractAndScore(negX);
+        expect(r.selectedCandidate, isNull, reason: negX);
+        expect(r.confidence, 0.0, reason: negX);
+        expect(
+          r.rankedCandidates.every((s) => !s.contextRelevance
+              .contains(ContextFeatureFlag.unitPriceOperatorCue)),
+          isTrue,
+          reason: negX,
+        );
+      }
+
+      // Reversed candidate span order fed to score() stays identical.
+      const String revInput = 'Beli 2 roti total 50000 diskon 10000';
+      final List<ExtractedAmountCandidate> forwardCandidates =
+          AmountCandidateExtractor.extract(revInput);
+      final ContextScoringResult forwardRes = AmountContextScorer.score(
+        sourceText: revInput,
+        candidates: forwardCandidates,
+      );
+      final ContextScoringResult reversedRes = AmountContextScorer.score(
+        sourceText: revInput,
+        candidates: forwardCandidates.reversed.toList(),
+      );
+      expect(reversedRes, equals(forwardRes));
+      expect(reversedRes.rankedCandidates.map((s) => s.candidate.rawText),
+          ['2', '50000', '10000']);
+
+      // Same-currency IDR vs foreign mismatch.
+      final ContextScoringResult sameIdr =
+          AmountContextScorer.extractAndScore('Rp 20000 atau 50rb');
+      expect(
+        sameIdr.segmentFeatureFlags,
+        isNot(contains(ContextFeatureFlag.crossCurrencyConflictCue)),
+      );
+    });
+  });
 }
