@@ -1557,14 +1557,14 @@ void main() {
         isNot(contains(ContextFeatureFlag.invalidInMonetarySlot)),
       );
 
-      // A1 foundation invariants remain intact across all rich feature inputs.
+      // A1 foundation invariants (tier/rank/selection) stay intact while A3-A assigns roles.
       final ContextScoringResult complex = AmountContextScorer.extractAndScore(
         'Beli 2 barang total 20rb',
       );
       expect(complex.selectedCandidate, isNull);
       expect(complex.confidence, 0.0);
-      expect(complex.rankedCandidates[0].role, CandidateRole.unclassified);
-      expect(complex.rankedCandidates[1].role, CandidateRole.unclassified);
+      expect(complex.rankedCandidates[0].role, CandidateRole.quantity);
+      expect(complex.rankedCandidates[1].role, CandidateRole.explicitTotal);
       expect(complex.rankedCandidates[0].priorityTier, 0);
       expect(complex.rankedCandidates[1].priorityTier, 0);
       expect(complex.recommendedNextAction,
@@ -1590,7 +1590,7 @@ void main() {
       expect(arAlt.rankedCandidates[0].contextRelevance,
           contains(ContextFeatureFlag.alternativeConnectorCue));
       for (final s in arAlt.rankedCandidates) {
-        expect(s.role, CandidateRole.unclassified);
+        expect(s.role, CandidateRole.alternativeCandidate);
         expect(s.contextRelevance,
             isNot(contains(ContextFeatureFlag.quantityNounOrOperatorCue)));
         expect(s.contextRelevance,
@@ -1642,7 +1642,7 @@ void main() {
       expect(multiExp.selectedCandidate, isNull);
       expect(multiExp.rankedCandidates.length, 2);
       for (final s in multiExp.rankedCandidates) {
-        expect(s.role, CandidateRole.unclassified);
+        expect(s.role, CandidateRole.primaryAmount);
         expect(s.contextRelevance,
             isNot(contains(ContextFeatureFlag.quantityNounOrOperatorCue)));
         expect(s.contextRelevance,
@@ -1675,7 +1675,8 @@ void main() {
           AmountContextScorer.extractAndScore(emojiAr);
       expect(emojiRes.selectedCandidate, isNull);
       expect(emojiRes.confidence, 0.0);
-      expect(emojiRes.rankedCandidates.single.role, CandidateRole.unclassified);
+      expect(
+          emojiRes.rankedCandidates.single.role, CandidateRole.primaryAmount);
       expect(
         emojiRes.rankedCandidates.single.contextRelevance,
         contains(ContextFeatureFlag.transactionVerbCue),
@@ -1722,7 +1723,7 @@ void main() {
           AmountContextScorer.extractAndScore('Potong rambut 30rb');
       expect(potongHair.selectedCandidate, isNull);
       expect(
-          potongHair.rankedCandidates.single.role, CandidateRole.unclassified);
+          potongHair.rankedCandidates.single.role, CandidateRole.primaryAmount);
       expect(
         potongHair.rankedCandidates.single.contextRelevance,
         isNot(contains(ContextFeatureFlag.explicitDiscountCue)),
@@ -1731,7 +1732,7 @@ void main() {
       final ContextScoringResult dayOff =
           AmountContextScorer.extractAndScore('Day off 50 USD');
       expect(dayOff.selectedCandidate, isNull);
-      expect(dayOff.rankedCandidates.single.role, CandidateRole.unclassified);
+      expect(dayOff.rankedCandidates.single.role, CandidateRole.primaryAmount);
       expect(
         dayOff.rankedCandidates.single.contextRelevance,
         isNot(contains(ContextFeatureFlag.explicitDiscountCue)),
@@ -1837,6 +1838,347 @@ void main() {
         sameIdr.segmentFeatureFlags,
         isNot(contains(ContextFeatureFlag.crossCurrencyConflictCue)),
       );
+    });
+  });
+
+  group(
+      'Group F — Candidate Role Classification & Relation Metadata (Phase 2.3-A3-A)',
+      () {
+    test(
+        'A3A-ROLE-01: Primary, quantity, unitPrice, explicitTotal, and descriptor roles',
+        () {
+      // Single primary monetary amount across scripts.
+      final ContextScoringResult idPrimary =
+          AmountContextScorer.extractAndScore('Bayar kopi 25rb');
+      expect(
+          idPrimary.rankedCandidates.single.role, CandidateRole.primaryAmount);
+      expect(
+        idPrimary.rankedCandidates.single.reasonCodes,
+        containsAll(const [
+          ScoringReasonCode.a1FoundationInputValidated,
+          ScoringReasonCode.normalizedContextMapped,
+          ScoringReasonCode.classifiedAsPrimaryAmount,
+        ]),
+      );
+      expect(idPrimary.candidateRelations, isEmpty);
+      expect(idPrimary.selectedCandidate, isNull);
+      expect(idPrimary.recommendedNextAction,
+          ScoringNextAction.awaitContextRuleEvaluation);
+
+      final ContextScoringResult arPrimary =
+          AmountContextScorer.extractAndScore('دفعت ٢٠ ريال');
+      expect(
+          arPrimary.rankedCandidates.single.role, CandidateRole.primaryAmount);
+      expect(arPrimary.selectedCandidate, isNull);
+
+      // Quantity, unitPrice, and explicitTotal coexistence (without arithmetic).
+      final ContextScoringResult combo =
+          AmountContextScorer.extractAndScore('2 botol @5000 total 10000');
+      expect(combo.rankedCandidates.length, 3);
+      expect(combo.rankedCandidates[0].role, CandidateRole.quantity);
+      expect(combo.rankedCandidates[1].role, CandidateRole.unitPrice);
+      expect(combo.rankedCandidates[2].role, CandidateRole.explicitTotal);
+      expect(
+        combo.rankedCandidates.map((s) => s.candidate.normalizedValue).toList(),
+        [2.0, 5000.0, 10000.0],
+      );
+      expect(
+        combo.rankedCandidates[0].reasonCodes,
+        contains(ScoringReasonCode.classifiedAsQuantity),
+      );
+      expect(
+        combo.rankedCandidates[1].reasonCodes,
+        contains(ScoringReasonCode.classifiedAsUnitPrice),
+      );
+      expect(
+        combo.rankedCandidates[2].reasonCodes,
+        contains(ScoringReasonCode.classifiedAsExplicitTotal),
+      );
+      expect(combo.candidateRelations.length, 1);
+      expect(
+        combo.candidateRelations.single,
+        CandidateRelationLink(
+          kind: CandidateRelationKind.unitPriceQuantity,
+          primaryCandidateId: combo.rankedCandidates[1].candidateId,
+          secondaryCandidateId: combo.rankedCandidates[0].candidateId,
+          reasonCode: ScoringReasonCode.relationUnitPriceQuantity,
+        ),
+      );
+      expect(
+        combo.reasonCodes,
+        contains(ScoringReasonCode.relationUnitPriceQuantity),
+      );
+      expect(combo.selectedCandidate, isNull);
+      expect(combo.recommendedNextAction,
+          ScoringNextAction.awaitContextRuleEvaluation);
+
+      // Descriptor stays separate from primary amount.
+      final ContextScoringResult roomPaid =
+          AmountContextScorer.extractAndScore('kamar 12 bayar 120rb');
+      expect(roomPaid.rankedCandidates[0].role, CandidateRole.descriptor);
+      expect(roomPaid.rankedCandidates[1].role, CandidateRole.primaryAmount);
+      expect(
+        roomPaid.rankedCandidates[0].reasonCodes,
+        contains(ScoringReasonCode.classifiedAsDescriptor),
+      );
+      expect(roomPaid.selectedCandidate, isNull);
+    });
+
+    test(
+        'A3A-REL-01: unitPriceQuantity relation across operators without multiplication',
+        () {
+      for (final String expr in const [
+        '3 botol @5000',
+        '3 x 5000',
+        '3x5000',
+        'Beli 3 barang masing-masing 5000',
+      ]) {
+        final ContextScoringResult res =
+            AmountContextScorer.extractAndScore(expr);
+        expect(res.rankedCandidates.length, 2, reason: expr);
+        expect(res.rankedCandidates[0].role, CandidateRole.quantity,
+            reason: expr);
+        expect(res.rankedCandidates[1].role, CandidateRole.unitPrice,
+            reason: expr);
+        expect(res.candidateRelations.length, 1, reason: expr);
+        expect(res.candidateRelations.single.kind,
+            CandidateRelationKind.unitPriceQuantity,
+            reason: expr);
+        expect(res.candidateRelations.single.primaryCandidateId,
+            res.rankedCandidates[1].candidateId,
+            reason: expr);
+        expect(res.candidateRelations.single.secondaryCandidateId,
+            res.rankedCandidates[0].candidateId,
+            reason: expr);
+        // No 3 * 5000 = 15000 arithmetic performed in A3-A.
+        expect(
+          res.rankedCandidates
+              .every((s) => s.candidate.normalizedValue != 15000.0),
+          isTrue,
+          reason: expr,
+        );
+        expect(res.selectedCandidate, isNull, reason: expr);
+        expect(res.recommendedNextAction,
+            ScoringNextAction.awaitContextRuleEvaluation,
+            reason: expr);
+      }
+
+      // Over-limit quantity (> 1000) still classifies as quantity + unitPrice without calculating.
+      final ContextScoringResult overLimit =
+          AmountContextScorer.extractAndScore('1500 x 5000');
+      expect(overLimit.rankedCandidates[0].role, CandidateRole.quantity);
+      expect(overLimit.rankedCandidates[1].role, CandidateRole.unitPrice);
+      expect(overLimit.candidateRelations.single.kind,
+          CandidateRelationKind.unitPriceQuantity);
+      expect(overLimit.selectedCandidate, isNull);
+    });
+
+    test(
+        'A3A-DISC-01: D1, D2, and D4 discount roles, relations, and no discount calculation',
+        () {
+      // D1: Harga 200rb diskon 50rb -> discountBase + discountAmount + discountBaseAmount.
+      final ContextScoringResult d1 =
+          AmountContextScorer.extractAndScore('Harga 200rb diskon 50rb');
+      expect(d1.rankedCandidates.length, 2);
+      expect(d1.rankedCandidates[0].role, CandidateRole.discountBase);
+      expect(d1.rankedCandidates[0].eligibleForSelection, isTrue);
+      expect(d1.rankedCandidates[1].role, CandidateRole.discountAmount);
+      expect(
+        d1.rankedCandidates.map((s) => s.candidate.normalizedValue).toList(),
+        [200000.0, 50000.0],
+      );
+      expect(d1.candidateRelations.length, 1);
+      expect(
+        d1.candidateRelations.single,
+        CandidateRelationLink(
+          kind: CandidateRelationKind.discountBaseAmount,
+          primaryCandidateId: d1.rankedCandidates[0].candidateId,
+          secondaryCandidateId: d1.rankedCandidates[1].candidateId,
+          reasonCode: ScoringReasonCode.relationDiscountBaseAmount,
+        ),
+      );
+      expect(
+        d1.reasonCodes,
+        containsAll(const [
+          ScoringReasonCode.classifiedAsDiscountBase,
+          ScoringReasonCode.classifiedAsDiscountAmount,
+          ScoringReasonCode.relationDiscountBaseAmount,
+        ]),
+      );
+      expect(d1.selectedCandidate, isNull);
+      expect(d1.recommendedNextAction,
+          ScoringNextAction.awaitContextRuleEvaluation);
+
+      // D2: Diskon 50rb dari 200rb -> discountAmount + discountBase + discountBaseAmount.
+      final ContextScoringResult d2 =
+          AmountContextScorer.extractAndScore('Diskon 50rb dari 200rb');
+      expect(d2.rankedCandidates.length, 2);
+      expect(d2.rankedCandidates[0].role, CandidateRole.discountAmount);
+      expect(d2.rankedCandidates[1].role, CandidateRole.discountBase);
+      expect(d2.rankedCandidates[1].eligibleForSelection, isTrue);
+      expect(d2.candidateRelations.length, 1);
+      expect(
+        d2.candidateRelations.single,
+        CandidateRelationLink(
+          kind: CandidateRelationKind.discountBaseAmount,
+          primaryCandidateId: d2.rankedCandidates[1].candidateId,
+          secondaryCandidateId: d2.rankedCandidates[0].candidateId,
+          reasonCode: ScoringReasonCode.relationDiscountBaseAmount,
+        ),
+      );
+      expect(d2.selectedCandidate, isNull);
+
+      // D4: Beli baju 200rb diskon 20% -> discountBase + percentageDiscount + discountBasePercentage.
+      final ContextScoringResult d4 =
+          AmountContextScorer.extractAndScore('Beli baju 200rb diskon 20%');
+      expect(d4.rankedCandidates.length, 2);
+      expect(d4.rankedCandidates[0].role, CandidateRole.discountBase);
+      expect(d4.rankedCandidates[0].eligibleForSelection, isTrue);
+      expect(d4.rankedCandidates[1].role, CandidateRole.percentageDiscount);
+      expect(d4.rankedCandidates[1].eligibleForSelection, isFalse);
+      expect(d4.rankedCandidates[1].role, isNot(CandidateRole.discountAmount));
+      expect(d4.candidateRelations.length, 1);
+      expect(
+        d4.candidateRelations.single,
+        CandidateRelationLink(
+          kind: CandidateRelationKind.discountBasePercentage,
+          primaryCandidateId: d4.rankedCandidates[0].candidateId,
+          secondaryCandidateId: d4.rankedCandidates[1].candidateId,
+          reasonCode: ScoringReasonCode.relationDiscountBasePercentage,
+        ),
+      );
+      expect(
+        d4.reasonCodes,
+        containsAll(const [
+          ScoringReasonCode.classifiedAsDiscountBase,
+          ScoringReasonCode.classifiedAsPercentageDiscount,
+          ScoringReasonCode.relationDiscountBasePercentage,
+        ]),
+      );
+      // Zero discount calculation (no 40000 or 160000 synthesized).
+      expect(
+        d4.rankedCandidates.map((s) => s.candidate.normalizedValue).toList(),
+        [200000.0, 20.0],
+      );
+      expect(d4.selectedCandidate, isNull);
+      expect(d4.recommendedNextAction,
+          ScoringNextAction.awaitContextRuleEvaluation);
+
+      // Percentage D2 ordering: Diskon 20% dari 200rb.
+      final ContextScoringResult d4Rev =
+          AmountContextScorer.extractAndScore('Diskon 20% dari 200rb');
+      expect(d4Rev.rankedCandidates[0].role, CandidateRole.percentageDiscount);
+      expect(d4Rev.rankedCandidates[1].role, CandidateRole.discountBase);
+      expect(
+        d4Rev.candidateRelations.single,
+        CandidateRelationLink(
+          kind: CandidateRelationKind.discountBasePercentage,
+          primaryCandidateId: d4Rev.rankedCandidates[1].candidateId,
+          secondaryCandidateId: d4Rev.rankedCandidates[0].candidateId,
+          reasonCode: ScoringReasonCode.relationDiscountBasePercentage,
+        ),
+      );
+    });
+
+    test(
+        'A3A-MINUS-01: Binary minus explicit stated result classifies as primaryAmount with explicitStatedResult without arithmetic',
+        () {
+      const String src = '200rb - 50rb jadi 150rb';
+      final ContextScoringResult res = AmountContextScorer.extractAndScore(src);
+      expect(res.rankedCandidates.length, 3);
+      expect(res.rankedCandidates[0].role, CandidateRole.primaryAmount);
+      expect(res.rankedCandidates[1].role, CandidateRole.primaryAmount);
+      expect(res.rankedCandidates[2].role, CandidateRole.primaryAmount);
+      expect(
+        res.rankedCandidates[0].reasonCodes,
+        isNot(contains(ScoringReasonCode.explicitStatedResult)),
+      );
+      expect(
+        res.rankedCandidates[1].reasonCodes,
+        isNot(contains(ScoringReasonCode.explicitStatedResult)),
+      );
+      expect(
+        res.rankedCandidates[2].reasonCodes,
+        containsAll(const [
+          ScoringReasonCode.classifiedAsPrimaryAmount,
+          ScoringReasonCode.explicitStatedResult,
+        ]),
+      );
+      expect(
+        res.reasonCodes,
+        contains(ScoringReasonCode.explicitStatedResult),
+      );
+      // Ranking/selection stay unactivated in A3-A.
+      expect(res.rankedCandidates[2].priorityTier, 0);
+      expect(res.selectedCandidate, isNull);
+      expect(res.recommendedNextAction,
+          ScoringNextAction.awaitContextRuleEvaluation);
+
+      // Arabic stated result case preserves the same classification without arithmetic.
+      final ContextScoringResult arSub =
+          AmountContextScorer.extractAndScore('٢٠٠ - ٥٠ الباقي ١٥٠');
+      expect(arSub.rankedCandidates.length, 3);
+      expect(arSub.rankedCandidates[2].role, CandidateRole.primaryAmount);
+      expect(
+        arSub.rankedCandidates[2].reasonCodes,
+        contains(ScoringReasonCode.explicitStatedResult),
+      );
+      expect(arSub.selectedCandidate, isNull);
+    });
+
+    test(
+        'A3A-CONTRACT-01: ContextScoringResult backward compatibility, immutability, and pre-A3-B boundary preservation',
+        () {
+      // Constructing ContextScoringResult without candidateRelations keeps compiling and defaults empty.
+      final ContextScoringResult legacyCall = ContextScoringResult(
+        sourceText: 'Bayar 10000',
+        normalizedSourceText: 'Bayar 10000',
+        languageHint: QuickCaptureLanguage.id,
+        clauseContext: const ClauseContextMetadata(),
+        rankedCandidates: const <ScoredAmountCandidate>[],
+        selectableMonetaryCandidates: const <ScoredAmountCandidate>[],
+        selectedCandidate: null,
+        isAmbiguous: false,
+        confidence: 0.0,
+        hasConflict: false,
+        conflictKind: ScoringConflictKind.none,
+        reasonCodes: const <ScoringReasonCode>[
+          ScoringReasonCode.a1FoundationInputValidated,
+        ],
+        recommendedNextAction: ScoringNextAction.awaitContextRuleEvaluation,
+      );
+      expect(legacyCall.candidateRelations, isEmpty);
+      expect(
+        () => legacyCall.candidateRelations.add(
+          const CandidateRelationLink(
+            kind: CandidateRelationKind.unitPriceQuantity,
+            primaryCandidateId: 'a',
+            secondaryCandidateId: 'b',
+            reasonCode: ScoringReasonCode.relationUnitPriceQuantity,
+          ),
+        ),
+        throwsUnsupportedError,
+      );
+
+      // Extractor result candidateRelations list is also unmodifiable.
+      final ContextScoringResult pairRes =
+          AmountContextScorer.extractAndScore('2 botol @5000');
+      expect(
+        () => pairRes.candidateRelations.clear(),
+        throwsUnsupportedError,
+      );
+
+      // A3-A preserves span-order rank and placeholder priorityTier until A3-B.
+      final ContextScoringResult deferRank =
+          AmountContextScorer.extractAndScore('3 botol total 15000');
+      expect(deferRank.rankedCandidates[0].role, CandidateRole.quantity);
+      expect(deferRank.rankedCandidates[1].role, CandidateRole.explicitTotal);
+      expect(deferRank.rankedCandidates[0].priorityTier, 0);
+      expect(deferRank.rankedCandidates[1].priorityTier, 0);
+      expect(deferRank.rankedCandidates.map((s) => s.rank).toList(), [1, 2]);
+      expect(deferRank.selectedCandidate, isNull);
+      expect(deferRank.recommendedNextAction,
+          ScoringNextAction.awaitContextRuleEvaluation);
     });
   });
 }

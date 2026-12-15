@@ -84,6 +84,63 @@ enum ScoringReasonCode {
   normalizedContextMapped,
   invalidCandidateExcluded,
   overlappingCandidateSpans,
+  classifiedAsPrimaryAmount,
+  classifiedAsExplicitTotal,
+  classifiedAsUnitPrice,
+  classifiedAsQuantity,
+  classifiedAsDescriptor,
+  classifiedAsDiscountBase,
+  classifiedAsDiscountAmount,
+  classifiedAsPercentageDiscount,
+  classifiedAsAlternative,
+  explicitStatedResult,
+  relationUnitPriceQuantity,
+  relationDiscountBaseAmount,
+  relationDiscountBasePercentage,
+}
+
+/// Structural non-arithmetic link kind between two classified candidates.
+enum CandidateRelationKind {
+  unitPriceQuantity,
+  discountBaseAmount,
+  discountBasePercentage,
+}
+
+/// Immutable structural metadata linking two classified candidates by ID.
+class CandidateRelationLink {
+  final CandidateRelationKind kind;
+  final String primaryCandidateId;
+  final String secondaryCandidateId;
+  final ScoringReasonCode reasonCode;
+
+  const CandidateRelationLink({
+    required this.kind,
+    required this.primaryCandidateId,
+    required this.secondaryCandidateId,
+    required this.reasonCode,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CandidateRelationLink &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          primaryCandidateId == other.primaryCandidateId &&
+          secondaryCandidateId == other.secondaryCandidateId &&
+          reasonCode == other.reasonCode;
+
+  @override
+  int get hashCode => Object.hash(
+        kind,
+        primaryCandidateId,
+        secondaryCandidateId,
+        reasonCode,
+      );
+
+  @override
+  String toString() =>
+      'CandidateRelationLink(kind: $kind, primaryCandidateId: $primaryCandidateId, secondaryCandidateId: $secondaryCandidateId, reasonCode: $reasonCode)';
 }
 
 /// Failure category when projecting a source `[start, end)` span onto
@@ -669,8 +726,8 @@ class ScoredAmountCandidate {
 /// Separates four independent concepts: validity (`isValid` per candidate),
 /// context relevance (`priorityTier` and `contextRelevance`), `confidence`, and
 /// `isAmbiguous`. [selectedCandidate] represents only the scorer's identified
-/// candidate (never automatically final/DB-saveable) and remains `null` in A1/A2
-/// while rule ranking (A3-A4) is not yet implemented.
+/// candidate (never automatically final/DB-saveable) and remains `null` until
+/// conflict/ambiguity resolution (Substep 2.3-A4) is implemented.
 class ContextScoringResult {
   final String sourceText;
   final String normalizedSourceText;
@@ -686,6 +743,7 @@ class ContextScoringResult {
   final List<ScoringReasonCode> reasonCodes;
   final ScoringNextAction recommendedNextAction;
   final List<ContextFeatureFlag> segmentFeatureFlags;
+  final List<CandidateRelationLink> candidateRelations;
 
   ContextScoringResult({
     required this.sourceText,
@@ -702,6 +760,8 @@ class ContextScoringResult {
     required List<ScoringReasonCode> reasonCodes,
     required this.recommendedNextAction,
     List<ContextFeatureFlag> segmentFeatureFlags = const <ContextFeatureFlag>[],
+    List<CandidateRelationLink> candidateRelations =
+        const <CandidateRelationLink>[],
   })  : assert(
           confidence >= 0.0 && confidence <= 1.0,
           'confidence must be within [0.0, 1.0]',
@@ -717,7 +777,9 @@ class ContextScoringResult {
         ),
         reasonCodes = List<ScoringReasonCode>.unmodifiable(reasonCodes),
         segmentFeatureFlags =
-            List<ContextFeatureFlag>.unmodifiable(segmentFeatureFlags);
+            List<ContextFeatureFlag>.unmodifiable(segmentFeatureFlags),
+        candidateRelations =
+            List<CandidateRelationLink>.unmodifiable(candidateRelations);
 
   @override
   bool operator ==(Object other) =>
@@ -740,7 +802,8 @@ class ContextScoringResult {
           conflictKind == other.conflictKind &&
           _listEquals(reasonCodes, other.reasonCodes) &&
           recommendedNextAction == other.recommendedNextAction &&
-          _listEquals(segmentFeatureFlags, other.segmentFeatureFlags);
+          _listEquals(segmentFeatureFlags, other.segmentFeatureFlags) &&
+          _listEquals(candidateRelations, other.candidateRelations);
 
   @override
   int get hashCode => Object.hash(
@@ -758,11 +821,12 @@ class ContextScoringResult {
         Object.hashAll(reasonCodes),
         recommendedNextAction,
         Object.hashAll(segmentFeatureFlags),
+        Object.hashAll(candidateRelations),
       );
 
   @override
   String toString() =>
-      'ContextScoringResult(candidates: ${rankedCandidates.length}, selectable: ${selectableMonetaryCandidates.length}, selectedCandidate: $selectedCandidate, isAmbiguous: $isAmbiguous, confidence: $confidence, conflictKind: $conflictKind, recommendedNextAction: $recommendedNextAction)';
+      'ContextScoringResult(candidates: ${rankedCandidates.length}, selectable: ${selectableMonetaryCandidates.length}, selectedCandidate: $selectedCandidate, isAmbiguous: $isAmbiguous, confidence: $confidence, conflictKind: $conflictKind, recommendedNextAction: $recommendedNextAction, relations: ${candidateRelations.length})';
 }
 
 class _ContextFeatureExtractor {
@@ -1028,6 +1092,375 @@ class _ContextFeatureExtractor {
     final int idx = text.indexOf(RegExp(r'[+;؛\n]'));
     if (idx < 0) return text;
     return text.substring(0, idx);
+  }
+}
+
+class _ClassificationOutput {
+  final List<String> candidateIds;
+  final List<CandidateRole> roles;
+  final List<Set<ScoringReasonCode>> candidateReasons;
+  final List<CandidateRelationLink> relations;
+
+  const _ClassificationOutput({
+    required this.candidateIds,
+    required this.roles,
+    required this.candidateReasons,
+    required this.relations,
+  });
+}
+
+/// Deterministic, non-arithmetic candidate role classifier and structural
+/// relation builder (Substep 2.3-A3-A).
+class _CandidateClassifier {
+  _CandidateClassifier._();
+
+  static final RegExp _hardClauseSeparator = RegExp(r'[+;؛\n]');
+
+  static final RegExp _statedResultLeftTailLatin = RegExp(
+    r'(?:^|[^a-z0-9_])(?:jadi|jadinya|sisa|sisanya|tinggal|hasil|hasilnya|total|totalnya|jumlah|jumlahnya|sehingga|sama\s+dengan|equals|result|remaining|left|balance)[\s:=]*$|(?:=[\s]*)$',
+  );
+  static final RegExp _statedResultLeftTailCjk = RegExp(
+    r'(?:残り|残高|合計|総計|小計|结果|剩余|等于|一共)[\s:：=]*$',
+  );
+  static final RegExp _statedResultLeftTailAr = RegExp(
+    '(?:^|${_ContextFeatureExtractor._arNotWord})(?:و|ف|ل|ب|ك)?(?:ال)?(?:باقي|ناتج|مجموع|اجمالي|يساوي)[\\s:：=]*\$',
+  );
+
+  static final RegExp _discountBasePrepositionGapLatin = RegExp(
+    r'(?:^|[^a-z0-9_])(?:dari\s+harga|dari|from|of|untuk|buat|off)(?=$|[^a-z0-9_])',
+  );
+  static final RegExp _discountBasePrepositionGapAr = RegExp(
+    '(?:^|${_ContextFeatureExtractor._arNotWord})(?:من|عن|على)(?=\$|${_ContextFeatureExtractor._arNotWord})',
+  );
+  static final RegExp _discountBasePrepositionGapCjk = RegExp(r'(?:から|の|原价)');
+
+  static bool _hasLeftDiscountIntro(String leftKw) {
+    final String clause =
+        _ContextFeatureExtractor._sliceAfterLastClauseSeparator(leftKw);
+    return _ContextFeatureExtractor._matchesDiscount(clause) ||
+        _ContextFeatureExtractor._discountOffLeftPercent.hasMatch(clause);
+  }
+
+  static bool _hasRightDiscountSuffix(String rightKw) {
+    final String clause =
+        _ContextFeatureExtractor._sliceBeforeFirstClauseSeparator(rightKw);
+    return _ContextFeatureExtractor._discountOffRightHead.hasMatch(clause);
+  }
+
+  static bool _hasBasePreposition(String gapKw) {
+    if (_hardClauseSeparator.hasMatch(gapKw)) return false;
+    return _discountBasePrepositionGapLatin.hasMatch(gapKw) ||
+        _discountBasePrepositionGapAr.hasMatch(gapKw) ||
+        _discountBasePrepositionGapCjk.hasMatch(gapKw);
+  }
+
+  static bool _hasStatedResultConnector(String leftKw) {
+    if (_hardClauseSeparator.hasMatch(leftKw)) return false;
+    return _statedResultLeftTailLatin.hasMatch(leftKw) ||
+        _statedResultLeftTailCjk.hasMatch(leftKw) ||
+        _statedResultLeftTailAr.hasMatch(leftKw);
+  }
+
+  static bool _hasLeftExplicitTotalIntro(String leftKw) {
+    return _ContextFeatureExtractor._explicitTotalLeftTailLatin
+            .hasMatch(leftKw) ||
+        _ContextFeatureExtractor._explicitTotalLeftTailCjk.hasMatch(leftKw) ||
+        _ContextFeatureExtractor._explicitTotalLeftTailAr.hasMatch(leftKw);
+  }
+
+  static bool _isEffectiveExplicitTotal({
+    required int pos,
+    required List<CandidateContextWindow?> windows,
+    required List<Set<ContextFeatureFlag>> featureSets,
+    required List<int?> rightNeighborPos,
+    required List<bool> validFlags,
+    required List<bool> pctFlags,
+  }) {
+    if (!featureSets[pos].contains(ContextFeatureFlag.explicitTotalCue)) {
+      return false;
+    }
+    final String leftKw = windows[pos]?.boundedLeftKeywordWindow ?? '';
+    if (_hasLeftExplicitTotalIntro(leftKw)) {
+      return true;
+    }
+    // `explicitTotalCue` came only from right-hand window (e.g. `5000 total 10000`).
+    // If a valid right neighbor in the same clause owns that total prefix on its
+    // left window (`total 10000`), do not steal the role for the left candidate.
+    final int? rightPos = rightNeighborPos[pos];
+    if (rightPos != null && validFlags[rightPos] && !pctFlags[rightPos]) {
+      final String rightRawGap =
+          windows[pos]?.boundedRightNormalizedContext ?? '';
+      final String rightLeftKw =
+          windows[rightPos]?.boundedLeftKeywordWindow ?? '';
+      if (!_hardClauseSeparator.hasMatch(rightRawGap) &&
+          _hasLeftExplicitTotalIntro(rightLeftKw)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static _ClassificationOutput classify({
+    required List<ExtractedAmountCandidate> candidates,
+    required List<int> indexedOrder,
+    required List<CandidateContextWindow?> windows,
+    required List<Set<ContextFeatureFlag>> featureSets,
+    required List<bool> validFlags,
+    required List<bool> pctFlags,
+    required List<int?> leftNeighborPos,
+    required List<int?> rightNeighborPos,
+  }) {
+    final int n = indexedOrder.length;
+    final List<String> candidateIds = List<String>.generate(n, (int pos) {
+      final ExtractedAmountCandidate c = candidates[indexedOrder[pos]];
+      return 'cand_${c.start}_${c.end}_${c.kind.name}';
+    }, growable: false);
+
+    final List<CandidateRole> roles =
+        List<CandidateRole>.filled(n, CandidateRole.unclassified);
+    final List<Set<ScoringReasonCode>> candidateReasons =
+        List<Set<ScoringReasonCode>>.generate(
+      n,
+      (_) => <ScoringReasonCode>{},
+      growable: false,
+    );
+    final Set<int> statedResultPositions = <int>{};
+    final List<CandidateRelationLink> relations = <CandidateRelationLink>[];
+    final Set<int> pairedDiscountPositions = <int>{};
+    final Set<int> pairedQuantityPositions = <int>{};
+
+    // Step 1: Invalid, percentage, descriptor, and quantity roles.
+    for (int pos = 0; pos < n; pos++) {
+      final Set<ContextFeatureFlag> flags = featureSets[pos];
+      if (!validFlags[pos]) {
+        roles[pos] = CandidateRole.invalidDiagnostic;
+      } else if (pctFlags[pos]) {
+        roles[pos] = CandidateRole.percentageDiscount;
+      } else if (flags.contains(ContextFeatureFlag.descriptorPrefixCue)) {
+        roles[pos] = CandidateRole.descriptor;
+      } else if (flags.contains(ContextFeatureFlag.quantityNounOrOperatorCue) ||
+          flags.contains(ContextFeatureFlag.quantityMultiplierAboveLimit)) {
+        roles[pos] = CandidateRole.quantity;
+      }
+    }
+
+    // Step 2: Stated result after binary minus operands (OQ-A3-2).
+    for (int pos = 0; pos < n; pos++) {
+      if (roles[pos] != CandidateRole.unclassified) continue;
+      final int? leftPos = leftNeighborPos[pos];
+      final int? left2Pos = leftPos == null ? null : leftNeighborPos[leftPos];
+      if (leftPos == null || left2Pos == null) continue;
+      if (!validFlags[leftPos] ||
+          pctFlags[leftPos] ||
+          !validFlags[left2Pos] ||
+          pctFlags[left2Pos]) {
+        continue;
+      }
+      if (!featureSets[leftPos].contains(ContextFeatureFlag.binaryMinusCue) ||
+          !featureSets[left2Pos].contains(ContextFeatureFlag.binaryMinusCue)) {
+        continue;
+      }
+      final String gapKw = windows[pos]?.boundedLeftKeywordWindow ?? '';
+      if (_hasStatedResultConnector(gapKw)) {
+        roles[pos] = CandidateRole.primaryAmount;
+        statedResultPositions.add(pos);
+      }
+    }
+
+    // Step 3a: Direct discount amount classification (D1 / D2).
+    for (int pos = 0; pos < n; pos++) {
+      if (roles[pos] != CandidateRole.unclassified) continue;
+      final String leftKw = windows[pos]?.boundedLeftKeywordWindow ?? '';
+      final String rightKw = windows[pos]?.boundedRightKeywordWindow ?? '';
+      if (_hasLeftDiscountIntro(leftKw) || _hasRightDiscountSuffix(rightKw)) {
+        roles[pos] = CandidateRole.discountAmount;
+      }
+    }
+
+    // Step 3b: Pair discountAmount / percentageDiscount with discountBase (D1, D2, D4).
+    for (int pos = 0; pos < n; pos++) {
+      final CandidateRole role = roles[pos];
+      if (role != CandidateRole.discountAmount &&
+          role != CandidateRole.percentageDiscount) {
+        continue;
+      }
+      final CandidateRelationKind relKind = role == CandidateRole.discountAmount
+          ? CandidateRelationKind.discountBaseAmount
+          : CandidateRelationKind.discountBasePercentage;
+      final ScoringReasonCode relReason = role == CandidateRole.discountAmount
+          ? ScoringReasonCode.relationDiscountBaseAmount
+          : ScoringReasonCode.relationDiscountBasePercentage;
+
+      // Case D1 / D4: <base> <discountCue> <discount>
+      final int? leftPos = leftNeighborPos[pos];
+      final String leftRawGap =
+          windows[pos]?.boundedLeftNormalizedContext ?? '';
+      final String leftKwGap = windows[pos]?.boundedLeftKeywordWindow ?? '';
+      if (leftPos != null &&
+          !_hardClauseSeparator.hasMatch(leftRawGap) &&
+          _hasLeftDiscountIntro(leftKwGap) &&
+          roles[leftPos] == CandidateRole.unclassified &&
+          !featureSets[leftPos].contains(ContextFeatureFlag.explicitTotalCue) &&
+          !featureSets[leftPos]
+              .contains(ContextFeatureFlag.alternativeConnectorCue) &&
+          !pairedDiscountPositions.contains(leftPos)) {
+        roles[leftPos] = CandidateRole.discountBase;
+        pairedDiscountPositions.add(leftPos);
+        pairedDiscountPositions.add(pos);
+        relations.add(
+          CandidateRelationLink(
+            kind: relKind,
+            primaryCandidateId: candidateIds[leftPos],
+            secondaryCandidateId: candidateIds[pos],
+            reasonCode: relReason,
+          ),
+        );
+        candidateReasons[leftPos].add(relReason);
+        candidateReasons[pos].add(relReason);
+        continue;
+      }
+
+      // Case D2: <discount> dari/from <base>
+      final int? rightPos = rightNeighborPos[pos];
+      if (rightPos != null &&
+          roles[rightPos] == CandidateRole.unclassified &&
+          !featureSets[rightPos]
+              .contains(ContextFeatureFlag.explicitTotalCue) &&
+          !featureSets[rightPos]
+              .contains(ContextFeatureFlag.alternativeConnectorCue) &&
+          !pairedDiscountPositions.contains(rightPos)) {
+        final String rightRawGap =
+            windows[rightPos]?.boundedLeftNormalizedContext ?? '';
+        final String rightKwGap =
+            windows[rightPos]?.boundedLeftKeywordWindow ?? '';
+        if (!_hardClauseSeparator.hasMatch(rightRawGap) &&
+            _hasBasePreposition(rightKwGap)) {
+          roles[rightPos] = CandidateRole.discountBase;
+          pairedDiscountPositions.add(rightPos);
+          pairedDiscountPositions.add(pos);
+          relations.add(
+            CandidateRelationLink(
+              kind: relKind,
+              primaryCandidateId: candidateIds[rightPos],
+              secondaryCandidateId: candidateIds[pos],
+              reasonCode: relReason,
+            ),
+          );
+          candidateReasons[rightPos].add(relReason);
+          candidateReasons[pos].add(relReason);
+        }
+      }
+    }
+
+    // Step 4: Explicit total, unit price, alternative, and primary monetary roles.
+    for (int pos = 0; pos < n; pos++) {
+      if (roles[pos] != CandidateRole.unclassified) continue;
+      final Set<ContextFeatureFlag> flags = featureSets[pos];
+      if (_isEffectiveExplicitTotal(
+        pos: pos,
+        windows: windows,
+        featureSets: featureSets,
+        rightNeighborPos: rightNeighborPos,
+        validFlags: validFlags,
+        pctFlags: pctFlags,
+      )) {
+        roles[pos] = CandidateRole.explicitTotal;
+      } else if (flags.contains(ContextFeatureFlag.unitPriceOperatorCue)) {
+        roles[pos] = CandidateRole.unitPrice;
+      } else if (flags.contains(ContextFeatureFlag.alternativeConnectorCue)) {
+        roles[pos] = CandidateRole.alternativeCandidate;
+      } else {
+        roles[pos] = CandidateRole.primaryAmount;
+      }
+    }
+
+    // Step 5: Link unitPrice <-> quantity relations without multiplication.
+    for (int pos = 0; pos < n; pos++) {
+      if (roles[pos] != CandidateRole.unitPrice) continue;
+      final int? leftPos = leftNeighborPos[pos];
+      final String leftRawGap =
+          windows[pos]?.boundedLeftNormalizedContext ?? '';
+      if (leftPos != null &&
+          roles[leftPos] == CandidateRole.quantity &&
+          !_hardClauseSeparator.hasMatch(leftRawGap) &&
+          !pairedQuantityPositions.contains(leftPos)) {
+        pairedQuantityPositions.add(leftPos);
+        relations.add(
+          CandidateRelationLink(
+            kind: CandidateRelationKind.unitPriceQuantity,
+            primaryCandidateId: candidateIds[pos],
+            secondaryCandidateId: candidateIds[leftPos],
+            reasonCode: ScoringReasonCode.relationUnitPriceQuantity,
+          ),
+        );
+        candidateReasons[pos].add(ScoringReasonCode.relationUnitPriceQuantity);
+        candidateReasons[leftPos]
+            .add(ScoringReasonCode.relationUnitPriceQuantity);
+        continue;
+      }
+
+      final int? rightPos = rightNeighborPos[pos];
+      final String rightRawGap =
+          windows[pos]?.boundedRightNormalizedContext ?? '';
+      if (rightPos != null &&
+          roles[rightPos] == CandidateRole.quantity &&
+          !_hardClauseSeparator.hasMatch(rightRawGap) &&
+          !pairedQuantityPositions.contains(rightPos)) {
+        final int? afterRight = rightNeighborPos[rightPos];
+        final bool rightBelongsToNextUnit =
+            afterRight != null && roles[afterRight] == CandidateRole.unitPrice;
+        if (!rightBelongsToNextUnit) {
+          pairedQuantityPositions.add(rightPos);
+          relations.add(
+            CandidateRelationLink(
+              kind: CandidateRelationKind.unitPriceQuantity,
+              primaryCandidateId: candidateIds[pos],
+              secondaryCandidateId: candidateIds[rightPos],
+              reasonCode: ScoringReasonCode.relationUnitPriceQuantity,
+            ),
+          );
+          candidateReasons[pos]
+              .add(ScoringReasonCode.relationUnitPriceQuantity);
+          candidateReasons[rightPos]
+              .add(ScoringReasonCode.relationUnitPriceQuantity);
+        }
+      }
+    }
+
+    // Step 6: Attach additive classification reason codes per candidate.
+    for (int pos = 0; pos < n; pos++) {
+      final ScoringReasonCode? roleReason = switch (roles[pos]) {
+        CandidateRole.primaryAmount =>
+          ScoringReasonCode.classifiedAsPrimaryAmount,
+        CandidateRole.explicitTotal =>
+          ScoringReasonCode.classifiedAsExplicitTotal,
+        CandidateRole.unitPrice => ScoringReasonCode.classifiedAsUnitPrice,
+        CandidateRole.quantity => ScoringReasonCode.classifiedAsQuantity,
+        CandidateRole.descriptor => ScoringReasonCode.classifiedAsDescriptor,
+        CandidateRole.discountBase =>
+          ScoringReasonCode.classifiedAsDiscountBase,
+        CandidateRole.discountAmount =>
+          ScoringReasonCode.classifiedAsDiscountAmount,
+        CandidateRole.percentageDiscount =>
+          ScoringReasonCode.classifiedAsPercentageDiscount,
+        CandidateRole.alternativeCandidate =>
+          ScoringReasonCode.classifiedAsAlternative,
+        CandidateRole.invalidDiagnostic || CandidateRole.unclassified => null,
+      };
+      if (roleReason != null) {
+        candidateReasons[pos].add(roleReason);
+      }
+      if (statedResultPositions.contains(pos)) {
+        candidateReasons[pos].add(ScoringReasonCode.explicitStatedResult);
+      }
+    }
+
+    return _ClassificationOutput(
+      candidateIds: candidateIds,
+      roles: roles,
+      candidateReasons: candidateReasons,
+      relations: relations,
+    );
   }
 }
 
@@ -1416,12 +1849,26 @@ class AmountContextScorer {
       }
     }
 
-    // Pass 4 (A1 foundation output assembly — roles/selection unchanged until A3/A4).
+    // Pass 3d (A3-A semantic classification & non-arithmetic relation metadata).
+    final _ClassificationOutput classified = _CandidateClassifier.classify(
+      candidates: candidates,
+      indexedOrder: indexedOrder,
+      windows: windows,
+      featureSets: featureSets,
+      validFlags: validFlags,
+      pctFlags: pctFlags,
+      leftNeighborPos: leftNeighborPos,
+      rightNeighborPos: rightNeighborPos,
+    );
+
+    // Pass 4 (A1/A2 eligibility, priorityTier, rank & selection placeholders stay intact until A3-B/A4).
     final List<ScoredAmountCandidate> scoredCandidates =
         <ScoredAmountCandidate>[];
     final List<ScoredAmountCandidate> selectable = <ScoredAmountCandidate>[];
     bool anyValidCandidate = false;
     bool anyInvalidCandidate = false;
+    final Set<ScoringReasonCode> aggregatedSegmentA3Reasons =
+        <ScoringReasonCode>{};
 
     for (int pos = 0; pos < n; pos++) {
       final int originalIndex = indexedOrder[pos];
@@ -1437,19 +1884,16 @@ class AmountContextScorer {
         anyValidCandidate = true;
       }
 
-      final CandidateRole initialRole;
+      final CandidateRole assignedRole = classified.roles[pos];
       final bool eligible;
       final int tier;
       if (!candidateValid) {
-        initialRole = CandidateRole.invalidDiagnostic;
         eligible = false;
         tier = 4;
       } else if (isPercentage) {
-        initialRole = CandidateRole.percentageDiscount;
         eligible = false;
         tier = 3;
       } else {
-        initialRole = CandidateRole.unclassified;
         eligible = true;
         tier = 0;
       }
@@ -1458,18 +1902,24 @@ class AmountContextScorer {
           .where((ContextFeatureFlag f) => featureSets[pos].contains(f))
           .toList(growable: false);
 
-      final List<ScoringReasonCode> candReasons = <ScoringReasonCode>[
+      final Set<ScoringReasonCode> candReasonSet = <ScoringReasonCode>{
         ScoringReasonCode.a1FoundationInputValidated,
         if (spanMapping.isValid) ScoringReasonCode.normalizedContextMapped,
         if (!candidateValid) ScoringReasonCode.invalidCandidateExcluded,
         if (overlappingIndices.contains(originalIndex))
           ScoringReasonCode.overlappingCandidateSpans,
-      ];
+        ...classified.candidateReasons[pos],
+      };
+      aggregatedSegmentA3Reasons.addAll(classified.candidateReasons[pos]);
+
+      final List<ScoringReasonCode> candReasons = ScoringReasonCode.values
+          .where((ScoringReasonCode r) => candReasonSet.contains(r))
+          .toList(growable: false);
 
       final ScoredAmountCandidate scored = ScoredAmountCandidate(
         candidate: c,
-        candidateId: 'cand_${c.start}_${c.end}_${c.kind.name}',
-        role: initialRole,
+        candidateId: classified.candidateIds[pos],
+        role: assignedRole,
         isValid: candidateValid,
         eligibleForSelection: eligible,
         priorityTier: tier,
@@ -1515,13 +1965,17 @@ class AmountContextScorer {
       nextAction = ScoringNextAction.awaitContextRuleEvaluation;
     }
 
-    final List<ScoringReasonCode> resultReasons = <ScoringReasonCode>[
+    final Set<ScoringReasonCode> resultReasonSet = <ScoringReasonCode>{
       ScoringReasonCode.a1FoundationInputValidated,
       if (scoredCandidates.any((s) => s.contextWindow != null))
         ScoringReasonCode.normalizedContextMapped,
       if (anyInvalidCandidate) ScoringReasonCode.invalidCandidateExcluded,
       if (hasOverlap) ScoringReasonCode.overlappingCandidateSpans,
-    ];
+      ...aggregatedSegmentA3Reasons,
+    };
+    final List<ScoringReasonCode> resultReasons = ScoringReasonCode.values
+        .where((ScoringReasonCode r) => resultReasonSet.contains(r))
+        .toList(growable: false);
 
     final List<ContextFeatureFlag> orderedSegmentFlags = ContextFeatureFlag
         .values
@@ -1535,7 +1989,7 @@ class AmountContextScorer {
       clauseContext: effectiveClause,
       rankedCandidates: scoredCandidates,
       selectableMonetaryCandidates: selectable,
-      // A1/A2 do not implement rule-priority selection; never pre-select a final amount.
+      // A3-A classifies roles and relations only; selection/ranking stay deferred to A3-B/A4.
       selectedCandidate: null,
       isAmbiguous: isAmbiguous,
       confidence: 0.0,
@@ -1544,6 +1998,7 @@ class AmountContextScorer {
       reasonCodes: resultReasons,
       recommendedNextAction: nextAction,
       segmentFeatureFlags: orderedSegmentFlags,
+      candidateRelations: classified.relations,
     );
   }
 
