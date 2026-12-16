@@ -32,7 +32,10 @@ void main() {
       expect(resultNullHint.languageHint, isNull);
       expect(resultNullHint.clauseContext, const ClauseContextMetadata());
       expect(resultNullHint.rankedCandidates.length, 2);
-      expect(resultNullHint.selectableMonetaryCandidates.length, 2);
+      expect(resultNullHint.selectableMonetaryCandidates.length, 1);
+      expect(
+          resultNullHint.selectableMonetaryCandidates.single.candidate.rawText,
+          '10000');
       expect(resultNullHint.selectedCandidate, isNull);
       expect(resultNullHint.recommendedNextAction,
           ScoringNextAction.awaitContextRuleEvaluation);
@@ -42,29 +45,30 @@ void main() {
       expect(resultWithHint.clauseContext.totalSegments, 2);
       expect(resultWithHint.clauseContext.isFromMultiClauseSplit, isTrue);
 
-      // Candidate offsets remain anchored to original sourceText, never normalized.
-      expect(resultNullHint.rankedCandidates[0].candidate.start, 9);
-      expect(resultNullHint.rankedCandidates[0].candidate.end, 10);
-      expect(resultNullHint.rankedCandidates[0].candidate.rawText, '2');
+      // Candidate offsets remain anchored to original sourceText, never normalized,
+      // and A3-B ranks Tier 2 primaryAmount ('10000') ahead of Tier 4 quantity ('2').
+      expect(resultNullHint.rankedCandidates[0].candidate.start, 20);
+      expect(resultNullHint.rankedCandidates[0].candidate.end, 25);
+      expect(resultNullHint.rankedCandidates[0].candidate.rawText, '10000');
       expect(
         resultNullHint.rankedCandidates[0].contextWindow?.spanMapping.normStart,
-        5,
-      );
-      expect(
-        resultNullHint.rankedCandidates[0].contextWindow?.spanMapping.normEnd,
-        6,
-      );
-
-      expect(resultNullHint.rankedCandidates[1].candidate.start, 20);
-      expect(resultNullHint.rankedCandidates[1].candidate.end, 25);
-      expect(resultNullHint.rankedCandidates[1].candidate.rawText, '10000');
-      expect(
-        resultNullHint.rankedCandidates[1].contextWindow?.spanMapping.normStart,
         13,
       );
       expect(
-        resultNullHint.rankedCandidates[1].contextWindow?.spanMapping.normEnd,
+        resultNullHint.rankedCandidates[0].contextWindow?.spanMapping.normEnd,
         18,
+      );
+
+      expect(resultNullHint.rankedCandidates[1].candidate.start, 9);
+      expect(resultNullHint.rankedCandidates[1].candidate.end, 10);
+      expect(resultNullHint.rankedCandidates[1].candidate.rawText, '2');
+      expect(
+        resultNullHint.rankedCandidates[1].contextWindow?.spanMapping.normStart,
+        5,
+      );
+      expect(
+        resultNullHint.rankedCandidates[1].contextWindow?.spanMapping.normEnd,
+        6,
       );
     });
 
@@ -130,11 +134,11 @@ void main() {
 
       expect(result.rankedCandidates.length, 3);
       expect(result.rankedCandidates.map((s) => s.candidate.rawText).toList(),
-          ['2', '5000', '10000']);
+          ['5000', '10000', '2']);
       expect(result.rankedCandidates.map((s) => s.candidateId).toList(), [
-        'cand_5_6_integer',
         'cand_12_16_integer',
         'cand_26_31_integer',
+        'cand_5_6_integer',
       ]);
       expect(result.rankedCandidates.map((s) => s.rank).toList(), [1, 2, 3]);
     });
@@ -975,7 +979,7 @@ void main() {
           CandidateRole.invalidDiagnostic);
       expect(invalidOnly.rankedCandidates.single.isValid, isFalse);
       expect(invalidOnly.rankedCandidates.single.eligibleForSelection, isFalse);
-      expect(invalidOnly.rankedCandidates.single.priorityTier, 4);
+      expect(invalidOnly.rankedCandidates.single.priorityTier, 5);
       expect(invalidOnly.selectableMonetaryCandidates, isEmpty);
       expect(invalidOnly.selectedCandidate, isNull);
       expect(invalidOnly.isAmbiguous, isTrue);
@@ -991,12 +995,12 @@ void main() {
       expect(pct.selectableMonetaryCandidates, isEmpty);
       expect(pct.selectedCandidate, isNull);
 
-      // Unit-price pattern in A1 must not multiply 3 * 5000 or pre-select final amount.
+      // Unit-price pattern must not multiply 3 * 5000 or pre-select final amount.
       final ContextScoringResult unit =
           AmountContextScorer.extractAndScore('3 botol @5000');
       expect(unit.selectedCandidate, isNull);
       expect(unit.rankedCandidates.map((c) => c.candidate.normalizedValue),
-          [3.0, 5000.0]);
+          [5000.0, 3.0]);
       expect(unit.recommendedNextAction,
           ScoringNextAction.awaitContextRuleEvaluation);
 
@@ -1037,9 +1041,9 @@ void main() {
           AmountContextScorer.extractAndScore(spaced);
       expect(spacedRes.selectedCandidate, isNull);
       expect(spacedRes.rankedCandidates.length, 3);
-      final s0 = spacedRes.rankedCandidates[0]; // 2
-      final s1 = spacedRes.rankedCandidates[1]; // 50000
-      final s2 = spacedRes.rankedCandidates[2]; // 10000
+      final s1 = spacedRes.rankedCandidates[0]; // 50000 (Tier 1 explicitTotal)
+      final s0 = spacedRes.rankedCandidates[1]; // 2 (Tier 4 quantity)
+      final s2 = spacedRes.rankedCandidates[2]; // 10000 (Tier 4 discountAmount)
       expect(s0.contextWindow!.boundedLeftNormalizedContext, 'Beli ');
       expect(s0.contextWindow!.boundedRightNormalizedContext, ' roti total ');
       expect(s1.contextWindow!.boundedLeftNormalizedContext, ' roti total ');
@@ -1312,21 +1316,21 @@ void main() {
         isNot(contains(ContextFeatureFlag.explicitTotalCue)),
       );
 
-      // Multi-candidate descriptor + explicit total.
+      // Multi-candidate descriptor + explicit total (Tier 1 total ranked first).
       final ContextScoringResult mixDesc = AmountContextScorer.extractAndScore(
         'Beli kamar 4 size 38 total 250rb',
       );
       expect(mixDesc.rankedCandidates.length, 3);
       expect(mixDesc.rankedCandidates[0].contextRelevance,
-          contains(ContextFeatureFlag.descriptorPrefixCue));
+          contains(ContextFeatureFlag.explicitTotalCue));
+      expect(mixDesc.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.explicitCurrencyOrScale));
       expect(mixDesc.rankedCandidates[1].contextRelevance,
           contains(ContextFeatureFlag.descriptorPrefixCue));
       expect(mixDesc.rankedCandidates[2].contextRelevance,
-          contains(ContextFeatureFlag.explicitTotalCue));
-      expect(mixDesc.rankedCandidates[2].contextRelevance,
-          contains(ContextFeatureFlag.explicitCurrencyOrScale));
+          contains(ContextFeatureFlag.descriptorPrefixCue));
 
-      // Unit price vs explicit total.
+      // Unit price vs explicit total (Tier 1 total -> Tier 2 unitPrice -> Tier 4 quantity).
       final ContextScoringResult unitVsTotal =
           AmountContextScorer.extractAndScore(
         '2 barang masing-masing 10rb total 20rb',
@@ -1334,11 +1338,11 @@ void main() {
       expect(unitVsTotal.selectedCandidate, isNull);
       expect(unitVsTotal.rankedCandidates.length, 3);
       expect(unitVsTotal.rankedCandidates[0].contextRelevance,
-          contains(ContextFeatureFlag.quantityNounOrOperatorCue));
+          contains(ContextFeatureFlag.explicitTotalCue));
       expect(unitVsTotal.rankedCandidates[1].contextRelevance,
           contains(ContextFeatureFlag.unitPriceOperatorCue));
       expect(unitVsTotal.rankedCandidates[2].contextRelevance,
-          contains(ContextFeatureFlag.explicitTotalCue));
+          contains(ContextFeatureFlag.quantityNounOrOperatorCue));
     });
 
     test(
@@ -1418,32 +1422,32 @@ void main() {
     test(
         'A2-FEAT-03: Quantity 1..1000 vs >1000, multi-quantity shared price, and ASCII x vs X100 / x / @',
         () {
-      // Valid quantity 1..1000 vs > 1000.
+      // Valid quantity 1..1000 vs > 1000 (Tier 2 unitPrice ranked ahead of Tier 4 quantity).
       final ContextScoringResult qtyOk =
           AmountContextScorer.extractAndScore('Beli 2 botol @5000');
       expect(qtyOk.selectedCandidate, isNull);
       expect(qtyOk.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.unitPriceOperatorCue));
+      expect(qtyOk.rankedCandidates[1].contextRelevance,
           contains(ContextFeatureFlag.quantityNounOrOperatorCue));
       expect(
-        qtyOk.rankedCandidates[0].contextRelevance,
+        qtyOk.rankedCandidates[1].contextRelevance,
         isNot(contains(ContextFeatureFlag.quantityMultiplierAboveLimit)),
       );
-      expect(qtyOk.rankedCandidates[1].contextRelevance,
-          contains(ContextFeatureFlag.unitPriceOperatorCue));
 
       final ContextScoringResult qtyOver =
           AmountContextScorer.extractAndScore('Beli 1001 stiker @ 500');
       expect(qtyOver.selectedCandidate, isNull);
       expect(qtyOver.rankedCandidates[0].contextRelevance,
+          contains(ContextFeatureFlag.unitPriceOperatorCue));
+      expect(qtyOver.rankedCandidates[1].contextRelevance,
           contains(ContextFeatureFlag.quantityMultiplierAboveLimit));
       expect(
-        qtyOver.rankedCandidates[0].contextRelevance,
+        qtyOver.rankedCandidates[1].contextRelevance,
         isNot(contains(ContextFeatureFlag.quantityNounOrOperatorCue)),
       );
-      expect(qtyOver.rankedCandidates[1].contextRelevance,
-          contains(ContextFeatureFlag.unitPriceOperatorCue));
 
-      // Multi-quantity shared price.
+      // Multi-quantity shared price (Tier 2 primaryAmount -> Tier 4 quantities).
       final ContextScoringResult multiQty = AmountContextScorer.extractAndScore(
         'Beli 2 roti dan 3 susu 10000',
       );
@@ -1451,11 +1455,11 @@ void main() {
       expect(multiQty.segmentFeatureFlags,
           contains(ContextFeatureFlag.multiQuantityPattern));
       expect(multiQty.rankedCandidates[0].contextRelevance,
-          contains(ContextFeatureFlag.quantityNounOrOperatorCue));
+          contains(ContextFeatureFlag.multiQuantityPattern));
       expect(multiQty.rankedCandidates[1].contextRelevance,
           contains(ContextFeatureFlag.quantityNounOrOperatorCue));
       expect(multiQty.rankedCandidates[2].contextRelevance,
-          contains(ContextFeatureFlag.multiQuantityPattern));
+          contains(ContextFeatureFlag.quantityNounOrOperatorCue));
 
       // ASCII 'x' framed numerically ('3 x 5000', '3x5000'), Unicode '×', and '@'.
       for (final String unitExpr in const [
@@ -1469,13 +1473,13 @@ void main() {
         expect(uRes.selectedCandidate, isNull, reason: unitExpr);
         expect(uRes.rankedCandidates.length, 2, reason: unitExpr);
         expect(uRes.rankedCandidates[0].contextRelevance,
-            contains(ContextFeatureFlag.quantityNounOrOperatorCue),
-            reason: unitExpr);
-        expect(uRes.rankedCandidates[1].contextRelevance,
             contains(ContextFeatureFlag.unitPriceOperatorCue),
             reason: unitExpr);
+        expect(uRes.rankedCandidates[1].contextRelevance,
+            contains(ContextFeatureFlag.quantityNounOrOperatorCue),
+            reason: unitExpr);
         // Numeric candidate values never multiplied.
-        expect(uRes.rankedCandidates[1].candidate.normalizedValue, 5000.0,
+        expect(uRes.rankedCandidates[0].candidate.normalizedValue, 5000.0,
             reason: unitExpr);
       }
 
@@ -1557,16 +1561,18 @@ void main() {
         isNot(contains(ContextFeatureFlag.invalidInMonetarySlot)),
       );
 
-      // A1 foundation invariants (tier/rank/selection) stay intact while A3-A assigns roles.
+      // A3-B activates eligibility & Tier 1-5 ranking while A4 selection remains locked.
       final ContextScoringResult complex = AmountContextScorer.extractAndScore(
         'Beli 2 barang total 20rb',
       );
       expect(complex.selectedCandidate, isNull);
       expect(complex.confidence, 0.0);
-      expect(complex.rankedCandidates[0].role, CandidateRole.quantity);
-      expect(complex.rankedCandidates[1].role, CandidateRole.explicitTotal);
-      expect(complex.rankedCandidates[0].priorityTier, 0);
-      expect(complex.rankedCandidates[1].priorityTier, 0);
+      expect(complex.rankedCandidates[0].role, CandidateRole.explicitTotal);
+      expect(complex.rankedCandidates[1].role, CandidateRole.quantity);
+      expect(complex.rankedCandidates[0].priorityTier, 1);
+      expect(complex.rankedCandidates[1].priorityTier, 4);
+      expect(complex.rankedCandidates[0].eligibleForSelection, isTrue);
+      expect(complex.rankedCandidates[1].eligibleForSelection, isFalse);
       expect(complex.recommendedNextAction,
           ScoringNextAction.awaitContextRuleEvaluation);
       expect(
@@ -1659,8 +1665,10 @@ void main() {
         final ContextScoringResult okRes =
             AmountContextScorer.extractAndScore(legitimate);
         expect(okRes.selectedCandidate, isNull, reason: legitimate);
+        final ScoredAmountCandidate qtyCand = okRes.rankedCandidates
+            .firstWhere((s) => s.role == CandidateRole.quantity);
         expect(
-          okRes.rankedCandidates[0].contextRelevance,
+          qtyCand.contextRelevance,
           contains(ContextFeatureFlag.quantityNounOrOperatorCue),
           reason: legitimate,
         );
@@ -1777,19 +1785,19 @@ void main() {
         contains(ContextFeatureFlag.unitPriceOperatorCue),
       );
 
-      // Arabic 'لكل واحدة ٥٠ ريال'.
+      // Arabic 'لكل واحدة ٥٠ ريال' (Tier 1 total -> Tier 2 unitPrice -> Tier 4 quantity).
       final ContextScoringResult arEach = AmountContextScorer.extractAndScore(
           'شراء ٣ تذاكر لكل واحدة ٥٠ ريال المجموع ١٥٠ ريال');
       expect(arEach.selectedCandidate, isNull);
       expect(arEach.rankedCandidates.length, 3);
       expect(arEach.rankedCandidates[0].contextRelevance,
-          contains(ContextFeatureFlag.transactionVerbCue));
-      expect(arEach.rankedCandidates[0].contextRelevance,
-          contains(ContextFeatureFlag.quantityNounOrOperatorCue));
+          contains(ContextFeatureFlag.explicitTotalCue));
       expect(arEach.rankedCandidates[1].contextRelevance,
           contains(ContextFeatureFlag.unitPriceOperatorCue));
       expect(arEach.rankedCandidates[2].contextRelevance,
-          contains(ContextFeatureFlag.explicitTotalCue));
+          contains(ContextFeatureFlag.transactionVerbCue));
+      expect(arEach.rankedCandidates[2].contextRelevance,
+          contains(ContextFeatureFlag.quantityNounOrOperatorCue));
     });
 
     test(
@@ -1829,7 +1837,7 @@ void main() {
       );
       expect(reversedRes, equals(forwardRes));
       expect(reversedRes.rankedCandidates.map((s) => s.candidate.rawText),
-          ['2', '50000', '10000']);
+          ['50000', '2', '10000']);
 
       // Same-currency IDR vs foreign mismatch.
       final ContextScoringResult sameIdr =
@@ -1871,20 +1879,20 @@ void main() {
           arPrimary.rankedCandidates.single.role, CandidateRole.primaryAmount);
       expect(arPrimary.selectedCandidate, isNull);
 
-      // Quantity, unitPrice, and explicitTotal coexistence (without arithmetic).
+      // Quantity, unitPrice, and explicitTotal coexistence (ranked Tier 1 -> Tier 2 -> Tier 4, without arithmetic).
       final ContextScoringResult combo =
           AmountContextScorer.extractAndScore('2 botol @5000 total 10000');
       expect(combo.rankedCandidates.length, 3);
-      expect(combo.rankedCandidates[0].role, CandidateRole.quantity);
+      expect(combo.rankedCandidates[0].role, CandidateRole.explicitTotal);
       expect(combo.rankedCandidates[1].role, CandidateRole.unitPrice);
-      expect(combo.rankedCandidates[2].role, CandidateRole.explicitTotal);
+      expect(combo.rankedCandidates[2].role, CandidateRole.quantity);
       expect(
         combo.rankedCandidates.map((s) => s.candidate.normalizedValue).toList(),
-        [2.0, 5000.0, 10000.0],
+        [10000.0, 5000.0, 2.0],
       );
       expect(
         combo.rankedCandidates[0].reasonCodes,
-        contains(ScoringReasonCode.classifiedAsQuantity),
+        contains(ScoringReasonCode.classifiedAsExplicitTotal),
       );
       expect(
         combo.rankedCandidates[1].reasonCodes,
@@ -1892,7 +1900,7 @@ void main() {
       );
       expect(
         combo.rankedCandidates[2].reasonCodes,
-        contains(ScoringReasonCode.classifiedAsExplicitTotal),
+        contains(ScoringReasonCode.classifiedAsQuantity),
       );
       expect(combo.candidateRelations.length, 1);
       expect(
@@ -1900,7 +1908,7 @@ void main() {
         CandidateRelationLink(
           kind: CandidateRelationKind.unitPriceQuantity,
           primaryCandidateId: combo.rankedCandidates[1].candidateId,
-          secondaryCandidateId: combo.rankedCandidates[0].candidateId,
+          secondaryCandidateId: combo.rankedCandidates[2].candidateId,
           reasonCode: ScoringReasonCode.relationUnitPriceQuantity,
         ),
       );
@@ -1912,13 +1920,13 @@ void main() {
       expect(combo.recommendedNextAction,
           ScoringNextAction.awaitContextRuleEvaluation);
 
-      // Descriptor stays separate from primary amount.
+      // Descriptor (Tier 4) stays separate from primary amount (Tier 2).
       final ContextScoringResult roomPaid =
           AmountContextScorer.extractAndScore('kamar 12 bayar 120rb');
-      expect(roomPaid.rankedCandidates[0].role, CandidateRole.descriptor);
-      expect(roomPaid.rankedCandidates[1].role, CandidateRole.primaryAmount);
+      expect(roomPaid.rankedCandidates[0].role, CandidateRole.primaryAmount);
+      expect(roomPaid.rankedCandidates[1].role, CandidateRole.descriptor);
       expect(
-        roomPaid.rankedCandidates[0].reasonCodes,
+        roomPaid.rankedCandidates[1].reasonCodes,
         contains(ScoringReasonCode.classifiedAsDescriptor),
       );
       expect(roomPaid.selectedCandidate, isNull);
@@ -1936,21 +1944,21 @@ void main() {
         final ContextScoringResult res =
             AmountContextScorer.extractAndScore(expr);
         expect(res.rankedCandidates.length, 2, reason: expr);
-        expect(res.rankedCandidates[0].role, CandidateRole.quantity,
+        expect(res.rankedCandidates[0].role, CandidateRole.unitPrice,
             reason: expr);
-        expect(res.rankedCandidates[1].role, CandidateRole.unitPrice,
+        expect(res.rankedCandidates[1].role, CandidateRole.quantity,
             reason: expr);
         expect(res.candidateRelations.length, 1, reason: expr);
         expect(res.candidateRelations.single.kind,
             CandidateRelationKind.unitPriceQuantity,
             reason: expr);
         expect(res.candidateRelations.single.primaryCandidateId,
-            res.rankedCandidates[1].candidateId,
-            reason: expr);
-        expect(res.candidateRelations.single.secondaryCandidateId,
             res.rankedCandidates[0].candidateId,
             reason: expr);
-        // No 3 * 5000 = 15000 arithmetic performed in A3-A.
+        expect(res.candidateRelations.single.secondaryCandidateId,
+            res.rankedCandidates[1].candidateId,
+            reason: expr);
+        // No 3 * 5000 = 15000 arithmetic performed.
         expect(
           res.rankedCandidates
               .every((s) => s.candidate.normalizedValue != 15000.0),
@@ -1966,8 +1974,8 @@ void main() {
       // Over-limit quantity (> 1000) still classifies as quantity + unitPrice without calculating.
       final ContextScoringResult overLimit =
           AmountContextScorer.extractAndScore('1500 x 5000');
-      expect(overLimit.rankedCandidates[0].role, CandidateRole.quantity);
-      expect(overLimit.rankedCandidates[1].role, CandidateRole.unitPrice);
+      expect(overLimit.rankedCandidates[0].role, CandidateRole.unitPrice);
+      expect(overLimit.rankedCandidates[1].role, CandidateRole.quantity);
       expect(overLimit.candidateRelations.single.kind,
           CandidateRelationKind.unitPriceQuantity);
       expect(overLimit.selectedCandidate, isNull);
@@ -2009,20 +2017,21 @@ void main() {
       expect(d1.recommendedNextAction,
           ScoringNextAction.awaitContextRuleEvaluation);
 
-      // D2: Diskon 50rb dari 200rb -> discountAmount + discountBase + discountBaseAmount.
+      // D2: Diskon 50rb dari 200rb -> discountBase (Tier 2) ranked ahead of discountAmount (Tier 4).
       final ContextScoringResult d2 =
           AmountContextScorer.extractAndScore('Diskon 50rb dari 200rb');
       expect(d2.rankedCandidates.length, 2);
-      expect(d2.rankedCandidates[0].role, CandidateRole.discountAmount);
-      expect(d2.rankedCandidates[1].role, CandidateRole.discountBase);
-      expect(d2.rankedCandidates[1].eligibleForSelection, isTrue);
+      expect(d2.rankedCandidates[0].role, CandidateRole.discountBase);
+      expect(d2.rankedCandidates[0].eligibleForSelection, isTrue);
+      expect(d2.rankedCandidates[1].role, CandidateRole.discountAmount);
+      expect(d2.rankedCandidates[1].eligibleForSelection, isFalse);
       expect(d2.candidateRelations.length, 1);
       expect(
         d2.candidateRelations.single,
         CandidateRelationLink(
           kind: CandidateRelationKind.discountBaseAmount,
-          primaryCandidateId: d2.rankedCandidates[1].candidateId,
-          secondaryCandidateId: d2.rankedCandidates[0].candidateId,
+          primaryCandidateId: d2.rankedCandidates[0].candidateId,
+          secondaryCandidateId: d2.rankedCandidates[1].candidateId,
           reasonCode: ScoringReasonCode.relationDiscountBaseAmount,
         ),
       );
@@ -2064,17 +2073,17 @@ void main() {
       expect(d4.recommendedNextAction,
           ScoringNextAction.awaitContextRuleEvaluation);
 
-      // Percentage D2 ordering: Diskon 20% dari 200rb.
+      // Percentage D2 ordering: Diskon 20% dari 200rb (Tier 2 discountBase before Tier 4 percentageDiscount).
       final ContextScoringResult d4Rev =
           AmountContextScorer.extractAndScore('Diskon 20% dari 200rb');
-      expect(d4Rev.rankedCandidates[0].role, CandidateRole.percentageDiscount);
-      expect(d4Rev.rankedCandidates[1].role, CandidateRole.discountBase);
+      expect(d4Rev.rankedCandidates[0].role, CandidateRole.discountBase);
+      expect(d4Rev.rankedCandidates[1].role, CandidateRole.percentageDiscount);
       expect(
         d4Rev.candidateRelations.single,
         CandidateRelationLink(
           kind: CandidateRelationKind.discountBasePercentage,
-          primaryCandidateId: d4Rev.rankedCandidates[1].candidateId,
-          secondaryCandidateId: d4Rev.rankedCandidates[0].candidateId,
+          primaryCandidateId: d4Rev.rankedCandidates[0].candidateId,
+          secondaryCandidateId: d4Rev.rankedCandidates[1].candidateId,
           reasonCode: ScoringReasonCode.relationDiscountBasePercentage,
         ),
       );
@@ -2108,8 +2117,8 @@ void main() {
         res.reasonCodes,
         contains(ScoringReasonCode.explicitStatedResult),
       );
-      // Ranking/selection stay unactivated in A3-A.
-      expect(res.rankedCandidates[2].priorityTier, 0);
+      // Tier 2 primaryAmount assigned in A3-B while selection stays locked until A4.
+      expect(res.rankedCandidates[2].priorityTier, 2);
       expect(res.selectedCandidate, isNull);
       expect(res.recommendedNextAction,
           ScoringNextAction.awaitContextRuleEvaluation);
@@ -2168,16 +2177,554 @@ void main() {
         throwsUnsupportedError,
       );
 
-      // A3-A preserves span-order rank and placeholder priorityTier until A3-B.
-      final ContextScoringResult deferRank =
+      // A3-B ranks explicitTotal (Tier 1) before quantity (Tier 4) while keeping A4 locked.
+      final ContextScoringResult rankedRes =
           AmountContextScorer.extractAndScore('3 botol total 15000');
-      expect(deferRank.rankedCandidates[0].role, CandidateRole.quantity);
-      expect(deferRank.rankedCandidates[1].role, CandidateRole.explicitTotal);
-      expect(deferRank.rankedCandidates[0].priorityTier, 0);
-      expect(deferRank.rankedCandidates[1].priorityTier, 0);
-      expect(deferRank.rankedCandidates.map((s) => s.rank).toList(), [1, 2]);
-      expect(deferRank.selectedCandidate, isNull);
-      expect(deferRank.recommendedNextAction,
+      expect(rankedRes.rankedCandidates[0].role, CandidateRole.explicitTotal);
+      expect(rankedRes.rankedCandidates[1].role, CandidateRole.quantity);
+      expect(rankedRes.rankedCandidates[0].priorityTier, 1);
+      expect(rankedRes.rankedCandidates[1].priorityTier, 4);
+      expect(rankedRes.rankedCandidates[0].eligibleForSelection, isTrue);
+      expect(rankedRes.rankedCandidates[1].eligibleForSelection, isFalse);
+      expect(rankedRes.rankedCandidates.map((s) => s.rank).toList(), [1, 2]);
+      expect(rankedRes.selectedCandidate, isNull);
+      expect(rankedRes.recommendedNextAction,
+          ScoringNextAction.awaitContextRuleEvaluation);
+    });
+  });
+
+  group(
+      'Group G — Candidate Eligibility & Pure Rule-Priority Ranking (Phase 2.3-A3-B)',
+      () {
+    test(
+        'A3B-ELIG-01: Eligibility mapping across all CandidateRoles and selectableMonetaryCandidates filtering',
+        () {
+      // Eligible roles (true): explicitTotal, unitPrice, discountBase, primaryAmount.
+      final ContextScoringResult totalUnitQty =
+          AmountContextScorer.extractAndScore('2 botol @5000 total 10000');
+      expect(
+        totalUnitQty.selectableMonetaryCandidates.map((s) => s.role).toList(),
+        [CandidateRole.explicitTotal, CandidateRole.unitPrice],
+      );
+      expect(
+        totalUnitQty.selectableMonetaryCandidates
+            .every((s) => s.eligibleForSelection),
+        isTrue,
+      );
+      expect(totalUnitQty.rankedCandidates[2].role, CandidateRole.quantity);
+      expect(totalUnitQty.rankedCandidates[2].eligibleForSelection, isFalse);
+
+      // discountBase is eligible (true) while discountAmount & percentageDiscount are false.
+      final ContextScoringResult d1 =
+          AmountContextScorer.extractAndScore('Harga 200rb diskon 50rb');
+      expect(
+        d1.selectableMonetaryCandidates.map((s) => s.role).toList(),
+        [CandidateRole.discountBase],
+      );
+      expect(d1.rankedCandidates[1].role, CandidateRole.discountAmount);
+      expect(d1.rankedCandidates[1].eligibleForSelection, isFalse);
+
+      final ContextScoringResult d4 =
+          AmountContextScorer.extractAndScore('Beli baju 200rb diskon 20%');
+      expect(
+        d4.selectableMonetaryCandidates.map((s) => s.role).toList(),
+        [CandidateRole.discountBase],
+      );
+      expect(d4.rankedCandidates[1].role, CandidateRole.percentageDiscount);
+      expect(d4.rankedCandidates[1].eligibleForSelection, isFalse);
+
+      // Non-eligible roles (false): alternativeCandidate, descriptor, invalidDiagnostic.
+      final ContextScoringResult altOnly =
+          AmountContextScorer.extractAndScore('20rb atau 30rb');
+      expect(altOnly.rankedCandidates.length, 2);
+      expect(
+        altOnly.rankedCandidates.every(
+          (s) =>
+              s.role == CandidateRole.alternativeCandidate &&
+              !s.eligibleForSelection,
+        ),
+        isTrue,
+      );
+      expect(altOnly.selectableMonetaryCandidates, isEmpty);
+
+      // Invalid candidate must never enter selectableMonetaryCandidates even alongside valid amounts.
+      final ContextScoringResult mixedInvalid =
+          AmountContextScorer.extractAndScore('Total 50000 dan -10000');
+      expect(mixedInvalid.rankedCandidates.length, 2);
+      expect(
+          mixedInvalid.rankedCandidates[0].role, CandidateRole.explicitTotal);
+      expect(mixedInvalid.rankedCandidates[0].eligibleForSelection, isTrue);
+      expect(mixedInvalid.rankedCandidates[1].role,
+          CandidateRole.invalidDiagnostic);
+      expect(mixedInvalid.rankedCandidates[1].isValid, isFalse);
+      expect(mixedInvalid.rankedCandidates[1].eligibleForSelection, isFalse);
+      expect(
+        mixedInvalid.selectableMonetaryCandidates
+            .map((s) => s.candidate.rawText)
+            .toList(),
+        ['50000'],
+      );
+
+      // Descriptor role must explicitly report eligibleForSelection == false (F-118-03).
+      final ContextScoringResult descCheck =
+          AmountContextScorer.extractAndScore('kamar 4 total 250rb');
+      expect(descCheck.rankedCandidates.length, 2);
+      expect(descCheck.rankedCandidates[0].role, CandidateRole.explicitTotal);
+      expect(descCheck.rankedCandidates[0].eligibleForSelection, isTrue);
+      expect(descCheck.rankedCandidates[1].role, CandidateRole.descriptor);
+      expect(descCheck.rankedCandidates[1].eligibleForSelection, isFalse);
+      expect(
+        descCheck.selectableMonetaryCandidates
+            .map((s) => s.candidate.rawText)
+            .toList(),
+        ['250rb'],
+      );
+    });
+
+    test(
+        'A3B-TIER-01: Pure rule-priority Tiers 1-5 ascending ordering and rank 1..n consistency',
+        () {
+      // Multi-tier segment spanning Tier 1 (explicitTotal), Tier 2 (primaryAmount),
+      // Tier 4 (quantity & descriptor), and Tier 5 (invalidDiagnostic).
+      const String src = 'kamar 4 beli 2 barang 50000 total 75000 error -999';
+      final ContextScoringResult res = AmountContextScorer.extractAndScore(src);
+      expect(res.rankedCandidates.length, 5);
+      expect(
+        res.rankedCandidates.map((s) => s.candidate.rawText).toList(),
+        ['75000', '50000', '4', '2', '-999'],
+      );
+      expect(
+        res.rankedCandidates.map((s) => s.role).toList(),
+        [
+          CandidateRole.explicitTotal,
+          CandidateRole.primaryAmount,
+          CandidateRole.descriptor,
+          CandidateRole.quantity,
+          CandidateRole.invalidDiagnostic,
+        ],
+      );
+      expect(
+        res.rankedCandidates.map((s) => s.priorityTier).toList(),
+        [1, 2, 4, 4, 5],
+      );
+      expect(res.rankedCandidates.map((s) => s.rank).toList(), [1, 2, 3, 4, 5]);
+      expect(
+        res.selectableMonetaryCandidates
+            .map((s) => s.candidate.rawText)
+            .toList(),
+        ['75000', '50000'],
+      );
+
+      // Tier 3 alternativeCandidate ranks strictly between Tier 2 and Tier 4/5.
+      final ContextScoringResult withAlt = AmountContextScorer.extractAndScore(
+          '20rb atau 30rb kamar 5 error -10');
+      expect(
+        withAlt.rankedCandidates.map((s) => s.role).toList(),
+        [
+          CandidateRole.alternativeCandidate,
+          CandidateRole.alternativeCandidate,
+          CandidateRole.descriptor,
+          CandidateRole.invalidDiagnostic,
+        ],
+      );
+      expect(
+        withAlt.rankedCandidates.map((s) => s.priorityTier).toList(),
+        [3, 3, 4, 5],
+      );
+      expect(
+          withAlt.rankedCandidates.map((s) => s.rank).toList(), [1, 2, 3, 4]);
+    });
+
+    test(
+        'A3B-TIE-01: Deterministic tie-breaking by UTF-16 span.start, span.end, identical spans, and shuffled input',
+        () {
+      // Same-tier (Tier 2) tie-break uses UTF-16 span.start ascending (not value size or right bias).
+      final ContextScoringResult tieLargeSmall =
+          AmountContextScorer.extractAndScore('☕ 25000 100000 5000');
+      expect(
+        tieLargeSmall.rankedCandidates.every((s) => s.priorityTier == 2),
+        isTrue,
+      );
+      expect(
+        tieLargeSmall.rankedCandidates.map((s) => s.candidate.rawText).toList(),
+        ['25000', '100000', '5000'],
+      );
+      expect(tieLargeSmall.rankedCandidates.map((s) => s.rank).toList(),
+          [1, 2, 3]);
+
+      // Shuffling input candidate order produces byte-for-byte equal result & rank.
+      const String mixSrc = 'kamar 4 beli 2 barang total 25000 100000';
+      final List<ExtractedAmountCandidate> extracted =
+          AmountCandidateExtractor.extract(mixSrc);
+      final ContextScoringResult forward = AmountContextScorer.score(
+        sourceText: mixSrc,
+        candidates: extracted,
+      );
+      final ContextScoringResult shuffled = AmountContextScorer.score(
+        sourceText: mixSrc,
+        candidates: [extracted[3], extracted[1], extracted[2], extracted[0]],
+      );
+      expect(shuffled, equals(forward));
+      expect(
+        forward.rankedCandidates.map((s) => s.candidate.rawText).toList(),
+        ['25000', '100000', '4', '2'],
+      );
+      expect(forward.rankedCandidates.map((s) => s.priorityTier).toList(),
+          [1, 2, 4, 4]);
+
+      // Same priorityTier + same span.start -> deterministic tie-break by span.end ascending.
+      const String sameStartSrc = '12345';
+      final cLong = ExtractedAmountCandidate.create(
+        sourceText: sameStartSrc,
+        start: 0,
+        end: 5,
+        rawText: '12345',
+        parsedValue: 12345.0,
+        normalizedValue: 12345.0,
+        kind: CandidateTokenKind.integer,
+      );
+      final cShort = ExtractedAmountCandidate.create(
+        sourceText: sameStartSrc,
+        start: 0,
+        end: 2,
+        rawText: '12',
+        parsedValue: 12.0,
+        normalizedValue: 12.0,
+        kind: CandidateTokenKind.integer,
+      );
+      final ContextScoringResult endOrderFwd = AmountContextScorer.score(
+        sourceText: sameStartSrc,
+        candidates: [cShort, cLong],
+      );
+      final ContextScoringResult endOrderRev = AmountContextScorer.score(
+        sourceText: sameStartSrc,
+        candidates: [cLong, cShort],
+      );
+      expect(endOrderRev, equals(endOrderFwd));
+      expect(
+        endOrderRev.rankedCandidates.map((s) => s.candidate.rawText).toList(),
+        ['12', '12345'],
+      );
+      expect(endOrderRev.rankedCandidates.map((s) => s.rank).toList(), [1, 2]);
+
+      // Identical spans [1,4), [1,4) remain deterministic regardless of input ordering.
+      const String dupSrc = '123456';
+      final dupInt = ExtractedAmountCandidate.create(
+        sourceText: dupSrc,
+        start: 1,
+        end: 4,
+        rawText: '234',
+        parsedValue: 234.0,
+        normalizedValue: 234.0,
+        kind: CandidateTokenKind.integer,
+      );
+      final dupScaled = ExtractedAmountCandidate.create(
+        sourceText: dupSrc,
+        start: 1,
+        end: 4,
+        rawText: '234',
+        parsedValue: 234.0,
+        normalizedValue: 234.0,
+        kind: CandidateTokenKind.scaledNumber,
+      );
+      final ContextScoringResult idFwd = AmountContextScorer.score(
+        sourceText: dupSrc,
+        candidates: [dupInt, dupScaled],
+      );
+      final ContextScoringResult idRev = AmountContextScorer.score(
+        sourceText: dupSrc,
+        candidates: [dupScaled, dupInt],
+      );
+      expect(idRev, equals(idFwd));
+      expect(
+        idFwd.rankedCandidates.map((s) => s.candidate.kind).toList(),
+        [CandidateTokenKind.integer, CandidateTokenKind.scaledNumber],
+      );
+      expect(idFwd.rankedCandidates.map((s) => s.rank).toList(), [1, 2]);
+    });
+
+    test(
+        'A3B-TIE-02: Canonical determinism across remaining intrinsic fields, null vs 0.0, distinct IDs, and neighbor permutation invariance (F-118-01)',
+        () {
+      // Note: AmountCandidateExtractor.extract() deduplicates/resolves overlaps, so
+      // same-span multi-candidate cases test direct AmountContextScorer.score() inputs.
+
+      // 1. Identical in the original 6 fields, differing only in currencySource.
+      const String currSrc = '10000';
+      final currExplicit = ExtractedAmountCandidate.create(
+        sourceText: currSrc,
+        start: 0,
+        end: 5,
+        rawText: '10000',
+        parsedValue: 10000.0,
+        normalizedValue: 10000.0,
+        kind: CandidateTokenKind.integer,
+        currencyCode: 'IDR',
+        currencySource: ExtractedCurrencySource.explicit,
+      );
+      final currContextual = ExtractedAmountCandidate.create(
+        sourceText: currSrc,
+        start: 0,
+        end: 5,
+        rawText: '10000',
+        parsedValue: 10000.0,
+        normalizedValue: 10000.0,
+        kind: CandidateTokenKind.integer,
+        currencyCode: 'IDR',
+        currencySource: ExtractedCurrencySource.contextualId,
+      );
+      final ContextScoringResult currFwd = AmountContextScorer.score(
+        sourceText: currSrc,
+        candidates: [currExplicit, currContextual],
+      );
+      final ContextScoringResult currRev = AmountContextScorer.score(
+        sourceText: currSrc,
+        candidates: [currContextual, currExplicit],
+      );
+      expect(currRev, equals(currFwd));
+      expect(
+        currFwd.rankedCandidates
+            .map((s) => s.candidate.currencySource)
+            .toList(),
+        [
+          ExtractedCurrencySource.explicit,
+          ExtractedCurrencySource.contextualId,
+        ],
+      );
+      expect(
+        currFwd.rankedCandidates.map((s) => s.candidateId).toList(),
+        ['cand_0_5_integer#1', 'cand_0_5_integer#2'],
+      );
+      expect(currFwd.rankedCandidates.map((s) => s.rank).toList(), [1, 2]);
+
+      // 2. Identical in the original 6 fields, differing in scale and parsedValue.
+      const String scaleSrc = '10000';
+      final scaleNone = ExtractedAmountCandidate.create(
+        sourceText: scaleSrc,
+        start: 0,
+        end: 5,
+        rawText: '10000',
+        parsedValue: 10000.0,
+        normalizedValue: 10000.0,
+        kind: CandidateTokenKind.scaledNumber,
+        scale: CandidateScale.none,
+      );
+      final scaleRibu = ExtractedAmountCandidate.create(
+        sourceText: scaleSrc,
+        start: 0,
+        end: 5,
+        rawText: '10000',
+        parsedValue: 10.0,
+        normalizedValue: 10000.0,
+        kind: CandidateTokenKind.scaledNumber,
+        scale: const CandidateScale(
+          kind: CandidateScaleKind.ribu,
+          multiplier: 1000.0,
+          rawScaleText: 'rb',
+        ),
+      );
+      final ContextScoringResult scaleFwd = AmountContextScorer.score(
+        sourceText: scaleSrc,
+        candidates: [scaleNone, scaleRibu],
+      );
+      final ContextScoringResult scaleRev = AmountContextScorer.score(
+        sourceText: scaleSrc,
+        candidates: [scaleRibu, scaleNone],
+      );
+      expect(scaleRev, equals(scaleFwd));
+      expect(
+        scaleFwd.rankedCandidates.map((s) => s.candidate.scale.kind).toList(),
+        [CandidateScaleKind.ribu, CandidateScaleKind.none],
+      );
+      expect(
+        scaleFwd.rankedCandidates.map((s) => s.candidateId).toList(),
+        ['cand_0_5_scaledNumber#1', 'cand_0_5_scaledNumber#2'],
+      );
+      expect(scaleFwd.rankedCandidates.map((s) => s.rank).toList(), [1, 2]);
+
+      // 3. Same-span invalid diagnostic candidates differing in diagnostic/validity fields.
+      const String invSrc = '1..2';
+      final invA = ExtractedAmountCandidate.create(
+        sourceText: invSrc,
+        start: 0,
+        end: 4,
+        rawText: '1..2',
+        kind: CandidateTokenKind.unsupportedNumericToken,
+        isValid: false,
+        isNegative: false,
+        groupingStyle: NumericGroupingStyle.malformed,
+        invalidReason: 'Alpha malformed separator',
+      );
+      final invB = ExtractedAmountCandidate.create(
+        sourceText: invSrc,
+        start: 0,
+        end: 4,
+        rawText: '1..2',
+        kind: CandidateTokenKind.unsupportedNumericToken,
+        isValid: false,
+        isNegative: true,
+        groupingStyle: NumericGroupingStyle.none,
+        invalidReason: 'Beta negative malformed',
+      );
+      final ContextScoringResult invFwd = AmountContextScorer.score(
+        sourceText: invSrc,
+        candidates: [invA, invB],
+      );
+      final ContextScoringResult invRev = AmountContextScorer.score(
+        sourceText: invSrc,
+        candidates: [invB, invA],
+      );
+      expect(invRev, equals(invFwd));
+      expect(
+        invFwd.rankedCandidates.map((s) => s.candidate.invalidReason).toList(),
+        ['Alpha malformed separator', 'Beta negative malformed'],
+      );
+      expect(
+          invFwd.rankedCandidates.map((s) => s.priorityTier).toList(), [5, 5]);
+      expect(invFwd.rankedCandidates.map((s) => s.rank).toList(), [1, 2]);
+
+      // 4. normalizedValue == null vs 0.0 and neighbor classification invariance across permutations.
+      const String neighborNullSrc = '000 @5000';
+      final ExtractedAmountCandidate rightUnit =
+          AmountCandidateExtractor.extract(neighborNullSrc).last;
+      final zeroValid = ExtractedAmountCandidate.create(
+        sourceText: neighborNullSrc,
+        start: 0,
+        end: 3,
+        rawText: '000',
+        parsedValue: 0.0,
+        normalizedValue: 0.0,
+        kind: CandidateTokenKind.integer,
+        isValid: true,
+      );
+      final nullInvalid = ExtractedAmountCandidate.create(
+        sourceText: neighborNullSrc,
+        start: 0,
+        end: 3,
+        rawText: '000',
+        parsedValue: null,
+        normalizedValue: null,
+        kind: CandidateTokenKind.integer,
+        isValid: false,
+        invalidReason: 'Zero rejected',
+      );
+      final List<List<ExtractedAmountCandidate>> permutations = [
+        [zeroValid, nullInvalid, rightUnit],
+        [nullInvalid, zeroValid, rightUnit],
+        [rightUnit, zeroValid, nullInvalid],
+        [rightUnit, nullInvalid, zeroValid],
+      ];
+      final ContextScoringResult neighborCanonical = AmountContextScorer.score(
+        sourceText: neighborNullSrc,
+        candidates: permutations.first,
+      );
+      for (final List<ExtractedAmountCandidate> perm in permutations.skip(1)) {
+        final ContextScoringResult permRes = AmountContextScorer.score(
+          sourceText: neighborNullSrc,
+          candidates: perm,
+        );
+        expect(permRes, equals(neighborCanonical));
+      }
+      expect(
+        neighborCanonical.rankedCandidates
+            .map((s) => s.candidate.normalizedValue)
+            .toList(),
+        [0.0, 5000.0, null],
+      );
+      expect(
+        neighborCanonical.rankedCandidates.map((s) => s.role).toList(),
+        [
+          CandidateRole.primaryAmount,
+          CandidateRole.unitPrice,
+          CandidateRole.invalidDiagnostic,
+        ],
+      );
+      expect(
+        neighborCanonical.rankedCandidates.map((s) => s.candidateId).toList(),
+        ['cand_0_3_integer#2', 'cand_5_9_integer', 'cand_0_3_integer#1'],
+      );
+      expect(
+        neighborCanonical.rankedCandidates.map((s) => s.rank).toList(),
+        [1, 2, 3],
+      );
+    });
+
+    test(
+        'A3B-A4LOCK-01: A4 selection, conflict/ambiguity resolution, arithmetic, and source spans remain locked',
+        () {
+      for (final String src in const [
+        'Bayar kopi 25rb',
+        'Beli 2 barang total 20rb',
+        '3 botol @5000',
+        'Bayar 50rb 100rb',
+        'Total 20rb total 30rb',
+        'Harga 200rb diskon 50rb',
+        '200rb - 50rb jadi 150rb',
+      ]) {
+        final ContextScoringResult res =
+            AmountContextScorer.extractAndScore(src);
+        expect(res.sourceText, src, reason: src);
+        expect(res.selectedCandidate, isNull, reason: src);
+        expect(res.confidence, 0.0, reason: src);
+        expect(
+          res.recommendedNextAction,
+          ScoringNextAction.awaitContextRuleEvaluation,
+          reason: src,
+        );
+        for (final ScoredAmountCandidate s in res.rankedCandidates) {
+          expect(
+            src.substring(s.candidate.start, s.candidate.end),
+            s.candidate.rawText,
+            reason: '$src :: ${s.candidateId}',
+          );
+        }
+      }
+    });
+
+    test(
+        'A3B-HARDEN-F111-02: Cross-semicolon discount isolation and bare quantity-amount isolation without fabricated relations',
+        () {
+      // Cross-semicolon: 'Makan 200rb; diskon 50rb' -> no discountBaseAmount relation fabricated.
+      const String semiSrc = 'Makan 200rb; diskon 50rb';
+      final ContextScoringResult semiRes =
+          AmountContextScorer.extractAndScore(semiSrc);
+      expect(semiRes.rankedCandidates.length, 2);
+      expect(semiRes.rankedCandidates[0].role, CandidateRole.primaryAmount);
+      expect(semiRes.rankedCandidates[0].priorityTier, 2);
+      expect(semiRes.rankedCandidates[0].eligibleForSelection, isTrue);
+      expect(semiRes.rankedCandidates[0].rank, 1);
+      expect(semiRes.rankedCandidates[1].role, CandidateRole.discountAmount);
+      expect(semiRes.rankedCandidates[1].priorityTier, 4);
+      expect(semiRes.rankedCandidates[1].eligibleForSelection, isFalse);
+      expect(semiRes.rankedCandidates[1].rank, 2);
+      expect(semiRes.selectableMonetaryCandidates.length, 1);
+      expect(semiRes.candidateRelations, isEmpty);
+      expect(semiRes.selectedCandidate, isNull);
+      expect(semiRes.recommendedNextAction,
+          ScoringNextAction.awaitContextRuleEvaluation);
+
+      // Bare quantity + monetary amount without unitPrice cue: 'Beli 2 roti 10000' -> no relation.
+      const String bareQtySrc = 'Beli 2 roti 10000';
+      final ContextScoringResult bareRes =
+          AmountContextScorer.extractAndScore(bareQtySrc);
+      expect(bareRes.rankedCandidates.length, 2);
+      expect(bareRes.rankedCandidates[0].role, CandidateRole.primaryAmount);
+      expect(bareRes.rankedCandidates[0].priorityTier, 2);
+      expect(bareRes.rankedCandidates[0].eligibleForSelection, isTrue);
+      expect(bareRes.rankedCandidates[0].rank, 1);
+      expect(bareRes.rankedCandidates[1].role, CandidateRole.quantity);
+      expect(bareRes.rankedCandidates[1].priorityTier, 4);
+      expect(bareRes.rankedCandidates[1].eligibleForSelection, isFalse);
+      expect(bareRes.rankedCandidates[1].rank, 2);
+      expect(
+        bareRes.selectableMonetaryCandidates
+            .map((s) => s.candidate.rawText)
+            .toList(),
+        ['10000'],
+      );
+      expect(bareRes.candidateRelations, isEmpty);
+      expect(bareRes.selectedCandidate, isNull);
+      expect(bareRes.recommendedNextAction,
           ScoringNextAction.awaitContextRuleEvaluation);
     });
   });

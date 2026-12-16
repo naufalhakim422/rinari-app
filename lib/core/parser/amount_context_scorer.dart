@@ -1211,9 +1211,23 @@ class _CandidateClassifier {
     required List<int?> rightNeighborPos,
   }) {
     final int n = indexedOrder.length;
-    final List<String> candidateIds = List<String>.generate(n, (int pos) {
+    final Map<String, int> baseIdCounts = <String, int>{};
+    final List<String> baseIds = List<String>.generate(n, (int pos) {
       final ExtractedAmountCandidate c = candidates[indexedOrder[pos]];
-      return 'cand_${c.start}_${c.end}_${c.kind.name}';
+      final String baseId = 'cand_${c.start}_${c.end}_${c.kind.name}';
+      baseIdCounts[baseId] = (baseIdCounts[baseId] ?? 0) + 1;
+      return baseId;
+    }, growable: false);
+
+    final Map<String, int> baseIdSeen = <String, int>{};
+    final List<String> candidateIds = List<String>.generate(n, (int pos) {
+      final String baseId = baseIds[pos];
+      if ((baseIdCounts[baseId] ?? 0) <= 1) {
+        return baseId;
+      }
+      final int occ = (baseIdSeen[baseId] ?? 0) + 1;
+      baseIdSeen[baseId] = occ;
+      return '$baseId#$occ';
     }, growable: false);
 
     final List<CandidateRole> roles =
@@ -1471,8 +1485,146 @@ class _CandidateClassifier {
 /// isolation, and foundation output structure.
 /// Substep 2.3-A2 adds bounded inter-candidate windowing and non-weighted
 /// multilingual context feature signal extraction across ID, MS, EN, JA, ZH, AR.
+/// Substep 2.3-A3-A adds semantic [CandidateRole] classification and
+/// non-arithmetic [CandidateRelationLink] metadata.
+/// Substep 2.3-A3-B activates role-based selection eligibility, pure
+/// rule-priority Tier 1-5 assignment, and deterministic ranking while keeping
+/// all A4 conflict/ambiguity/selection gates locked (`selectedCandidate == null`).
 class AmountContextScorer {
   AmountContextScorer._();
+
+  static bool _isEligibleRole(CandidateRole role) {
+    return switch (role) {
+      CandidateRole.explicitTotal ||
+      CandidateRole.unitPrice ||
+      CandidateRole.discountBase ||
+      CandidateRole.primaryAmount =>
+        true,
+      CandidateRole.alternativeCandidate ||
+      CandidateRole.discountAmount ||
+      CandidateRole.percentageDiscount ||
+      CandidateRole.quantity ||
+      CandidateRole.descriptor ||
+      CandidateRole.invalidDiagnostic ||
+      CandidateRole.unclassified =>
+        false,
+    };
+  }
+
+  static int _priorityTierForRole(CandidateRole role) {
+    return switch (role) {
+      CandidateRole.explicitTotal => 1,
+      CandidateRole.unitPrice ||
+      CandidateRole.discountBase ||
+      CandidateRole.primaryAmount =>
+        2,
+      CandidateRole.alternativeCandidate => 3,
+      CandidateRole.discountAmount ||
+      CandidateRole.percentageDiscount ||
+      CandidateRole.quantity ||
+      CandidateRole.descriptor =>
+        4,
+      CandidateRole.invalidDiagnostic || CandidateRole.unclassified => 5,
+    };
+  }
+
+  static int _compareBool(bool a, bool b) => a == b ? 0 : (a ? 1 : -1);
+
+  static int _compareNullable<T>(
+    T? a,
+    T? b,
+    int Function(T a, T b) compareNonNull,
+  ) {
+    if (a == null && b == null) return 0;
+    if (a == null) return -1;
+    if (b == null) return 1;
+    return compareNonNull(a, b);
+  }
+
+  /// Total IEEE-754 double comparison distinguishing signed zero and ordering
+  /// NaN deterministically without lossy string conversion.
+  static int _compareDouble(double a, double b) {
+    if (a.isNaN) return b.isNaN ? 0 : 1;
+    if (b.isNaN) return -1;
+    if (a < b) return -1;
+    if (a > b) return 1;
+    if (a == 0.0 && a.isNegative != b.isNegative) {
+      return a.isNegative ? -1 : 1;
+    }
+    return 0;
+  }
+
+  /// Canonical intrinsic token comparator covering every field of
+  /// [ExtractedAmountCandidate]. Never relies on input array position, object
+  /// identity, or hash codes.
+  static int _compareIntrinsicTokens(
+    ExtractedAmountCandidate a,
+    ExtractedAmountCandidate b,
+  ) {
+    final int byStart = a.start.compareTo(b.start);
+    if (byStart != 0) return byStart;
+    final int byEnd = a.end.compareTo(b.end);
+    if (byEnd != 0) return byEnd;
+    final int byKind = a.kind.index.compareTo(b.kind.index);
+    if (byKind != 0) return byKind;
+    final int byRaw = a.rawText.compareTo(b.rawText);
+    if (byRaw != 0) return byRaw;
+    final int byCurrency = _compareNullable<String>(
+      a.currencyCode,
+      b.currencyCode,
+      (String x, String y) => x.compareTo(y),
+    );
+    if (byCurrency != 0) return byCurrency;
+    final int byCurrencySource =
+        a.currencySource.index.compareTo(b.currencySource.index);
+    if (byCurrencySource != 0) return byCurrencySource;
+    final int byNormalized = _compareNullable<double>(
+      a.normalizedValue,
+      b.normalizedValue,
+      _compareDouble,
+    );
+    if (byNormalized != 0) return byNormalized;
+    final int byParsed = _compareNullable<double>(
+      a.parsedValue,
+      b.parsedValue,
+      _compareDouble,
+    );
+    if (byParsed != 0) return byParsed;
+    final int byScaleKind = a.scale.kind.index.compareTo(b.scale.kind.index);
+    if (byScaleKind != 0) return byScaleKind;
+    final int byScaleMult =
+        _compareDouble(a.scale.multiplier, b.scale.multiplier);
+    if (byScaleMult != 0) return byScaleMult;
+    final int byScaleText = _compareNullable<String>(
+      a.scale.rawScaleText,
+      b.scale.rawScaleText,
+      (String x, String y) => x.compareTo(y),
+    );
+    if (byScaleText != 0) return byScaleText;
+    final int byValid = _compareBool(a.isValid, b.isValid);
+    if (byValid != 0) return byValid;
+    final int byNegative = _compareBool(a.isNegative, b.isNegative);
+    if (byNegative != 0) return byNegative;
+    final int byPercentage = _compareBool(a.isPercentage, b.isPercentage);
+    if (byPercentage != 0) return byPercentage;
+    final int byGrouping =
+        a.groupingStyle.index.compareTo(b.groupingStyle.index);
+    if (byGrouping != 0) return byGrouping;
+    final int byUnsupportedFrac =
+        _compareBool(a.hasUnsupportedFraction, b.hasUnsupportedFraction);
+    if (byUnsupportedFrac != 0) return byUnsupportedFrac;
+    final int byFracPart = _compareNullable<String>(
+      a.fractionalPart,
+      b.fractionalPart,
+      (String x, String y) => x.compareTo(y),
+    );
+    if (byFracPart != 0) return byFracPart;
+    return _compareNullable<String>(
+      a.invalidReason,
+      b.invalidReason,
+      (String x, String y) => x.compareTo(y),
+    );
+  }
 
   /// Evaluates [candidates] against the exact original [sourceText] from which
   /// they were extracted.
@@ -1552,12 +1704,10 @@ class AmountContextScorer {
     // unaffected and preserving all original candidate spans untouched.
     final List<int> indexedOrder =
         List<int>.generate(candidates.length, (i) => i)
-          ..sort((int a, int b) {
-            final int byStart =
-                candidates[a].start.compareTo(candidates[b].start);
-            if (byStart != 0) return byStart;
-            return candidates[a].end.compareTo(candidates[b].end);
-          });
+          ..sort((int a, int b) => _compareIntrinsicTokens(
+                candidates[a],
+                candidates[b],
+              ));
 
     final Set<int> overlappingIndices = <int>{};
     int maxEndIdx = indexedOrder[0];
@@ -1861,10 +2011,20 @@ class AmountContextScorer {
       rightNeighborPos: rightNeighborPos,
     );
 
-    // Pass 4 (A1/A2 eligibility, priorityTier, rank & selection placeholders stay intact until A3-B/A4).
-    final List<ScoredAmountCandidate> scoredCandidates =
-        <ScoredAmountCandidate>[];
-    final List<ScoredAmountCandidate> selectable = <ScoredAmountCandidate>[];
+    // Pass 4 (A3-B eligibility, pure rule-priority Tier 1-5 & deterministic ordering;
+    // A4 selection/conflict/ambiguity resolution gates remain locked).
+    final List<bool> eligibleList = List<bool>.filled(n, false);
+    final List<int> tierList = List<int>.filled(n, 5);
+    final List<List<ContextFeatureFlag>> relevanceList =
+        List<List<ContextFeatureFlag>>.filled(
+      n,
+      const <ContextFeatureFlag>[],
+    );
+    final List<List<ScoringReasonCode>> candReasonsList =
+        List<List<ScoringReasonCode>>.filled(
+      n,
+      const <ScoringReasonCode>[],
+    );
     bool anyValidCandidate = false;
     bool anyInvalidCandidate = false;
     final Set<ScoringReasonCode> aggregatedSegmentA3Reasons =
@@ -1872,11 +2032,8 @@ class AmountContextScorer {
 
     for (int pos = 0; pos < n; pos++) {
       final int originalIndex = indexedOrder[pos];
-      final ExtractedAmountCandidate c = candidates[originalIndex];
       final NormalizedSpanMapping spanMapping = spanMappings[pos];
-      final CandidateContextWindow? window = windows[pos];
       final bool candidateValid = validFlags[pos];
-      final bool isPercentage = pctFlags[pos];
 
       if (!candidateValid) {
         anyInvalidCandidate = true;
@@ -1885,20 +2042,10 @@ class AmountContextScorer {
       }
 
       final CandidateRole assignedRole = classified.roles[pos];
-      final bool eligible;
-      final int tier;
-      if (!candidateValid) {
-        eligible = false;
-        tier = 4;
-      } else if (isPercentage) {
-        eligible = false;
-        tier = 3;
-      } else {
-        eligible = true;
-        tier = 0;
-      }
+      eligibleList[pos] = candidateValid && _isEligibleRole(assignedRole);
+      tierList[pos] = !candidateValid ? 5 : _priorityTierForRole(assignedRole);
 
-      final List<ContextFeatureFlag> relevance = ContextFeatureFlag.values
+      relevanceList[pos] = ContextFeatureFlag.values
           .where((ContextFeatureFlag f) => featureSets[pos].contains(f))
           .toList(growable: false);
 
@@ -1912,25 +2059,45 @@ class AmountContextScorer {
       };
       aggregatedSegmentA3Reasons.addAll(classified.candidateReasons[pos]);
 
-      final List<ScoringReasonCode> candReasons = ScoringReasonCode.values
+      candReasonsList[pos] = ScoringReasonCode.values
           .where((ScoringReasonCode r) => candReasonSet.contains(r))
           .toList(growable: false);
+    }
 
+    final List<int> rankedPositions = List<int>.generate(n, (i) => i)
+      ..sort((int a, int b) {
+        final int byTier = tierList[a].compareTo(tierList[b]);
+        if (byTier != 0) return byTier;
+        final int byToken = _compareIntrinsicTokens(
+          candidates[indexedOrder[a]],
+          candidates[indexedOrder[b]],
+        );
+        if (byToken != 0) return byToken;
+        return classified.candidateIds[a].compareTo(classified.candidateIds[b]);
+      });
+
+    final List<ScoredAmountCandidate> scoredCandidates =
+        <ScoredAmountCandidate>[];
+    final List<ScoredAmountCandidate> selectable = <ScoredAmountCandidate>[];
+
+    for (int rankIndex = 0; rankIndex < rankedPositions.length; rankIndex++) {
+      final int pos = rankedPositions[rankIndex];
+      final int originalIndex = indexedOrder[pos];
       final ScoredAmountCandidate scored = ScoredAmountCandidate(
-        candidate: c,
+        candidate: candidates[originalIndex],
         candidateId: classified.candidateIds[pos],
-        role: assignedRole,
-        isValid: candidateValid,
-        eligibleForSelection: eligible,
-        priorityTier: tier,
-        contextRelevance: relevance,
-        rank: pos + 1,
-        reasonCodes: candReasons,
-        contextWindow: window,
+        role: classified.roles[pos],
+        isValid: validFlags[pos],
+        eligibleForSelection: eligibleList[pos],
+        priorityTier: tierList[pos],
+        contextRelevance: relevanceList[pos],
+        rank: rankIndex + 1,
+        reasonCodes: candReasonsList[pos],
+        contextWindow: windows[pos],
       );
 
       scoredCandidates.add(scored);
-      if (eligible) {
+      if (eligibleList[pos]) {
         selectable.add(scored);
       }
     }
@@ -1989,7 +2156,7 @@ class AmountContextScorer {
       clauseContext: effectiveClause,
       rankedCandidates: scoredCandidates,
       selectableMonetaryCandidates: selectable,
-      // A3-A classifies roles and relations only; selection/ranking stay deferred to A3-B/A4.
+      // A3-B activates eligibility & deterministic Tier 1-5 ranking only; A4 selection remains locked.
       selectedCandidate: null,
       isAmbiguous: isAmbiguous,
       confidence: 0.0,
