@@ -97,6 +97,27 @@ enum ScoringReasonCode {
   relationUnitPriceQuantity,
   relationDiscountBaseAmount,
   relationDiscountBasePercentage,
+  conflictCrossCurrency,
+  conflictBinaryMinus,
+  conflictUnitMultiplierQtyExceeded,
+  conflictMultiQuantitySharedPrice,
+  conflictDiscountConfirmationRequired,
+  conflictPercentageDiscountWithoutBase,
+  ambiguousTopTierTie,
+  ambiguousAlternativeCandidates,
+  ambiguousUnclearTotalReference,
+  ambiguousMultiItemUnitPrices,
+  resolvedSingleMonetaryCandidate,
+  resolvedExplicitTotalOverUnitPrice,
+  resolvedUnitPriceTargetForMultiplication,
+  resolutionDeferredNoSelectableCandidate,
+  nextActionAwaitRuleEvaluation,
+  nextActionSelectSingleCandidate,
+  nextActionResolveUnitMultiplicationInPhase24,
+  nextActionResolveDiscountInPhase24,
+  nextActionRequestUserCandidateChoice,
+  nextActionRequestUserManualClarification,
+  nextActionTreatAsNonMonetaryNote,
 }
 
 /// Structural non-arithmetic link kind between two classified candidates.
@@ -1478,6 +1499,393 @@ class _CandidateClassifier {
   }
 }
 
+class _A4Resolution {
+  final ScoredAmountCandidate? selectedCandidate;
+  final bool isAmbiguous;
+  final double confidence;
+  final bool hasConflict;
+  final ScoringConflictKind conflictKind;
+  final ScoringNextAction recommendedNextAction;
+  final List<ScoringReasonCode> decisionReasons;
+
+  const _A4Resolution({
+    required this.selectedCandidate,
+    required this.isAmbiguous,
+    required this.confidence,
+    required this.hasConflict,
+    required this.conflictKind,
+    required this.recommendedNextAction,
+    required this.decisionReasons,
+  });
+}
+
+/// Deterministic post-ranking conflict detection, same-tier tie handling,
+/// ambiguity gating, candidate selection, and discrete confidence telemetry
+/// (Substep 2.3-A4-A). Zero arithmetic, zero DB/UI side effects.
+class _A4DecisionResolver {
+  _A4DecisionResolver._();
+
+  static const double _confidenceUnresolvedOrAmbiguous = 0.0;
+  static const double _confidenceDeferredUnitTarget = 0.60;
+  static const double _confidenceSinglePrimaryClear = 0.85;
+  static const double _confidenceExplicitTotalClear = 1.0;
+
+  static _A4Resolution _ambiguous({
+    required bool hasConflict,
+    required ScoringConflictKind conflictKind,
+    required ScoringNextAction nextAction,
+    required List<ScoringReasonCode> reasons,
+  }) {
+    return _A4Resolution(
+      selectedCandidate: null,
+      isAmbiguous: true,
+      confidence: _confidenceUnresolvedOrAmbiguous,
+      hasConflict: hasConflict,
+      conflictKind: conflictKind,
+      recommendedNextAction: nextAction,
+      decisionReasons: reasons,
+    );
+  }
+
+  static _A4Resolution resolve({
+    required bool hasOverlap,
+    required bool anyValidCandidate,
+    required bool anyInvalidCandidate,
+    required bool anyPercentage,
+    required Set<ContextFeatureFlag> segmentFlags,
+    required List<Set<ContextFeatureFlag>> featureSets,
+    required List<bool> validFlags,
+    required List<ScoredAmountCandidate> scoredCandidates,
+    required List<ScoredAmountCandidate> selectable,
+    required List<CandidateRelationLink> relations,
+  }) {
+    // Gate 1: Overlapping candidate spans require manual clarification.
+    if (hasOverlap) {
+      return _ambiguous(
+        hasConflict: true,
+        conflictKind: ScoringConflictKind.overlappingCandidateSpans,
+        nextAction: ScoringNextAction.requestUserManualClarification,
+        reasons: const <ScoringReasonCode>[
+          ScoringReasonCode.nextActionRequestUserManualClarification,
+        ],
+      );
+    }
+
+    // Gate 2: No valid candidates present.
+    if (!anyValidCandidate && anyInvalidCandidate) {
+      return _ambiguous(
+        hasConflict: true,
+        conflictKind: ScoringConflictKind.noValidCandidate,
+        nextAction: ScoringNextAction.requestUserManualClarification,
+        reasons: const <ScoringReasonCode>[
+          ScoringReasonCode.nextActionRequestUserManualClarification,
+        ],
+      );
+    }
+
+    // Gate 3: Invalid candidate positioned in a monetary/operator slot.
+    if (segmentFlags.contains(ContextFeatureFlag.invalidInMonetarySlot)) {
+      return _ambiguous(
+        hasConflict: true,
+        conflictKind: ScoringConflictKind.invalidCandidatePresent,
+        nextAction: ScoringNextAction.requestUserManualClarification,
+        reasons: const <ScoringReasonCode>[
+          ScoringReasonCode.nextActionRequestUserManualClarification,
+        ],
+      );
+    }
+
+    // Gate 4: Cross-currency conflict (zero FX conversion).
+    if (segmentFlags.contains(ContextFeatureFlag.crossCurrencyConflictCue)) {
+      return _ambiguous(
+        hasConflict: true,
+        conflictKind: ScoringConflictKind.crossCurrencyConflict,
+        nextAction: ScoringNextAction.requestUserCandidateChoice,
+        reasons: const <ScoringReasonCode>[
+          ScoringReasonCode.conflictCrossCurrency,
+          ScoringReasonCode.nextActionRequestUserCandidateChoice,
+        ],
+      );
+    }
+
+    // Gate 5: Discount confirmation and percentage guards (D1, D2, D4, standalone %).
+    final bool hasDiscountAmountRelation = relations.any(
+      (CandidateRelationLink l) =>
+          l.kind == CandidateRelationKind.discountBaseAmount,
+    );
+    final bool hasDiscountPercentRelation = relations.any(
+      (CandidateRelationLink l) =>
+          l.kind == CandidateRelationKind.discountBasePercentage,
+    );
+    if (hasDiscountAmountRelation) {
+      return _ambiguous(
+        hasConflict: true,
+        conflictKind: ScoringConflictKind.discountConfirmationRequired,
+        nextAction: ScoringNextAction.resolveDiscountInPhase24,
+        reasons: const <ScoringReasonCode>[
+          ScoringReasonCode.conflictDiscountConfirmationRequired,
+          ScoringReasonCode.nextActionResolveDiscountInPhase24,
+        ],
+      );
+    }
+    if (hasDiscountPercentRelation) {
+      return _ambiguous(
+        hasConflict: true,
+        conflictKind: ScoringConflictKind.discountConfirmationRequired,
+        nextAction: ScoringNextAction.requestUserManualClarification,
+        reasons: const <ScoringReasonCode>[
+          ScoringReasonCode.conflictDiscountConfirmationRequired,
+          ScoringReasonCode.nextActionRequestUserManualClarification,
+        ],
+      );
+    }
+    final bool hasUnpairedDiscountAmount = scoredCandidates.any(
+      (ScoredAmountCandidate s) =>
+          s.role == CandidateRole.discountAmount ||
+          s.role == CandidateRole.discountBase,
+    );
+    if (hasUnpairedDiscountAmount) {
+      return _ambiguous(
+        hasConflict: true,
+        conflictKind: ScoringConflictKind.discountConfirmationRequired,
+        nextAction: ScoringNextAction.requestUserManualClarification,
+        reasons: const <ScoringReasonCode>[
+          ScoringReasonCode.conflictDiscountConfirmationRequired,
+          ScoringReasonCode.nextActionRequestUserManualClarification,
+        ],
+      );
+    }
+    if (anyPercentage) {
+      return _ambiguous(
+        hasConflict: true,
+        conflictKind: ScoringConflictKind.percentageDiscountUnsupported,
+        nextAction: ScoringNextAction.requestUserManualClarification,
+        reasons: const <ScoringReasonCode>[
+          ScoringReasonCode.conflictPercentageDiscountWithoutBase,
+          ScoringReasonCode.nextActionRequestUserManualClarification,
+        ],
+      );
+    }
+
+    // Gate 6: Binary minus without discount cue (including explicit stated result).
+    bool hasBinaryMinusCue = false;
+    bool hasQtyAboveLimit = false;
+    for (int pos = 0; pos < featureSets.length; pos++) {
+      if (!validFlags[pos]) continue;
+      if (featureSets[pos].contains(ContextFeatureFlag.binaryMinusCue)) {
+        hasBinaryMinusCue = true;
+      }
+      if (featureSets[pos]
+          .contains(ContextFeatureFlag.quantityMultiplierAboveLimit)) {
+        hasQtyAboveLimit = true;
+      }
+    }
+    if (hasBinaryMinusCue) {
+      return _ambiguous(
+        hasConflict: true,
+        conflictKind: ScoringConflictKind.binaryMinusAmbiguous,
+        nextAction: ScoringNextAction.requestUserManualClarification,
+        reasons: const <ScoringReasonCode>[
+          ScoringReasonCode.conflictBinaryMinus,
+          ScoringReasonCode.nextActionRequestUserManualClarification,
+        ],
+      );
+    }
+
+    // Gate 7: Explicit alternative connector or alternative role.
+    final bool hasAlternative = scoredCandidates.any(
+      (ScoredAmountCandidate s) => s.role == CandidateRole.alternativeCandidate,
+    );
+    if (hasAlternative) {
+      return _ambiguous(
+        hasConflict: true,
+        conflictKind: ScoringConflictKind.multiNominalAlternative,
+        nextAction: ScoringNextAction.requestUserCandidateChoice,
+        reasons: const <ScoringReasonCode>[
+          ScoringReasonCode.ambiguousAlternativeCandidates,
+          ScoringReasonCode.nextActionRequestUserCandidateChoice,
+        ],
+      );
+    }
+
+    // Gate 8: Quantity multiplier above safe upper limit (> 1000).
+    if (hasQtyAboveLimit) {
+      return _ambiguous(
+        hasConflict: true,
+        conflictKind: ScoringConflictKind.unitMultiplierQtyExceeded,
+        nextAction: ScoringNextAction.requestUserManualClarification,
+        reasons: const <ScoringReasonCode>[
+          ScoringReasonCode.conflictUnitMultiplierQtyExceeded,
+          ScoringReasonCode.nextActionRequestUserManualClarification,
+        ],
+      );
+    }
+
+    // Gate 9: No selectable monetary candidate (only descriptor/quantity +/- isolated invalid).
+    if (selectable.isEmpty) {
+      return _ambiguous(
+        hasConflict: anyInvalidCandidate,
+        conflictKind: anyInvalidCandidate
+            ? ScoringConflictKind.invalidCandidatePresent
+            : ScoringConflictKind.none,
+        nextAction: ScoringNextAction.requestUserManualClarification,
+        reasons: const <ScoringReasonCode>[
+          ScoringReasonCode.resolutionDeferredNoSelectableCandidate,
+          ScoringReasonCode.nextActionRequestUserManualClarification,
+        ],
+      );
+    }
+
+    // Gate 10: Multi-quantity pattern (distinguish single Tier 1 explicitTotal,
+    // separate unitPrices, and OQ-1 shared price).
+    final List<ScoredAmountCandidate> tier1 = selectable
+        .where((ScoredAmountCandidate s) => s.priorityTier == 1)
+        .toList(growable: false);
+    final List<ScoredAmountCandidate> tier2 = selectable
+        .where((ScoredAmountCandidate s) => s.priorityTier == 2)
+        .toList(growable: false);
+    final List<ScoredAmountCandidate> unitPrices = tier2
+        .where((ScoredAmountCandidate s) => s.role == CandidateRole.unitPrice)
+        .toList(growable: false);
+
+    if (segmentFlags.contains(ContextFeatureFlag.multiQuantityPattern)) {
+      if (unitPrices.length >= 2 && tier1.isEmpty) {
+        return _ambiguous(
+          hasConflict: true,
+          conflictKind: ScoringConflictKind.multiNominalAlternative,
+          nextAction: ScoringNextAction.requestUserManualClarification,
+          reasons: const <ScoringReasonCode>[
+            ScoringReasonCode.ambiguousMultiItemUnitPrices,
+            ScoringReasonCode.nextActionRequestUserManualClarification,
+          ],
+        );
+      }
+      if (tier1.isEmpty) {
+        return _ambiguous(
+          hasConflict: true,
+          conflictKind: ScoringConflictKind.multiQuantitySharedPrice,
+          nextAction: ScoringNextAction.requestUserManualClarification,
+          reasons: const <ScoringReasonCode>[
+            ScoringReasonCode.conflictMultiQuantitySharedPrice,
+            ScoringReasonCode.nextActionRequestUserManualClarification,
+          ],
+        );
+      }
+    }
+
+    // Gate 11: Tier 1 explicitTotal tie vs clean single Tier 1 selection (including OQ-A4-1).
+    if (tier1.isNotEmpty) {
+      if (tier1.length >= 2) {
+        return _ambiguous(
+          hasConflict: true,
+          conflictKind: ScoringConflictKind.multiNominalAlternative,
+          nextAction: ScoringNextAction.requestUserCandidateChoice,
+          reasons: const <ScoringReasonCode>[
+            ScoringReasonCode.ambiguousTopTierTie,
+            ScoringReasonCode.nextActionRequestUserCandidateChoice,
+          ],
+        );
+      }
+      final ScoredAmountCandidate chosen = tier1.single;
+      final bool hasUnitRel = relations.any(
+        (CandidateRelationLink l) =>
+            l.kind == CandidateRelationKind.unitPriceQuantity,
+      );
+      return _A4Resolution(
+        selectedCandidate: chosen,
+        isAmbiguous: false,
+        confidence: _confidenceExplicitTotalClear,
+        hasConflict: anyInvalidCandidate,
+        conflictKind: anyInvalidCandidate
+            ? ScoringConflictKind.invalidCandidatePresent
+            : ScoringConflictKind.none,
+        recommendedNextAction: ScoringNextAction.selectSingleCandidate,
+        decisionReasons: <ScoringReasonCode>[
+          if (hasUnitRel || unitPrices.isNotEmpty)
+            ScoringReasonCode.resolvedExplicitTotalOverUnitPrice
+          else
+            ScoringReasonCode.resolvedSingleMonetaryCandidate,
+          ScoringReasonCode.nextActionSelectSingleCandidate,
+        ],
+      );
+    }
+
+    // Gate 12: Tier 2 same-tier tie vs single unitPrice / primaryAmount selection.
+    if (tier2.length >= 2) {
+      if (unitPrices.length >= 2) {
+        return _ambiguous(
+          hasConflict: true,
+          conflictKind: ScoringConflictKind.multiNominalAlternative,
+          nextAction: ScoringNextAction.requestUserManualClarification,
+          reasons: const <ScoringReasonCode>[
+            ScoringReasonCode.ambiguousMultiItemUnitPrices,
+            ScoringReasonCode.nextActionRequestUserManualClarification,
+          ],
+        );
+      }
+      return _ambiguous(
+        hasConflict: true,
+        conflictKind: ScoringConflictKind.multiNominalAlternative,
+        nextAction: ScoringNextAction.requestUserCandidateChoice,
+        reasons: const <ScoringReasonCode>[
+          ScoringReasonCode.ambiguousTopTierTie,
+          ScoringReasonCode.nextActionRequestUserCandidateChoice,
+        ],
+      );
+    }
+
+    final ScoredAmountCandidate winner = tier2.single;
+    if (winner.role == CandidateRole.unitPrice) {
+      final bool hasPairedQty = relations.any(
+        (CandidateRelationLink l) =>
+            l.kind == CandidateRelationKind.unitPriceQuantity &&
+            l.primaryCandidateId == winner.candidateId,
+      );
+      if (!hasPairedQty) {
+        return _ambiguous(
+          hasConflict: true,
+          conflictKind: ScoringConflictKind.unitMultiplierRequired,
+          nextAction: ScoringNextAction.requestUserManualClarification,
+          reasons: const <ScoringReasonCode>[
+            ScoringReasonCode.resolutionDeferredNoSelectableCandidate,
+            ScoringReasonCode.nextActionRequestUserManualClarification,
+          ],
+        );
+      }
+      return _A4Resolution(
+        selectedCandidate: winner,
+        isAmbiguous: false,
+        confidence: _confidenceDeferredUnitTarget,
+        hasConflict: true,
+        conflictKind: anyInvalidCandidate
+            ? ScoringConflictKind.invalidCandidatePresent
+            : ScoringConflictKind.unitMultiplierRequired,
+        recommendedNextAction:
+            ScoringNextAction.resolveUnitMultiplicationInPhase24,
+        decisionReasons: const <ScoringReasonCode>[
+          ScoringReasonCode.resolvedUnitPriceTargetForMultiplication,
+          ScoringReasonCode.nextActionResolveUnitMultiplicationInPhase24,
+        ],
+      );
+    }
+
+    return _A4Resolution(
+      selectedCandidate: winner,
+      isAmbiguous: false,
+      confidence: _confidenceSinglePrimaryClear,
+      hasConflict: anyInvalidCandidate,
+      conflictKind: anyInvalidCandidate
+          ? ScoringConflictKind.invalidCandidatePresent
+          : ScoringConflictKind.none,
+      recommendedNextAction: ScoringNextAction.selectSingleCandidate,
+      decisionReasons: const <ScoringReasonCode>[
+        ScoringReasonCode.resolvedSingleMonetaryCandidate,
+        ScoringReasonCode.nextActionSelectSingleCandidate,
+      ],
+    );
+  }
+}
+
 /// Deterministic, offline, stateless context scoring entry point (Phase 2.3).
 ///
 /// Substep 2.3-A1 implements the validated input contract, original-source
@@ -1488,8 +1896,10 @@ class _CandidateClassifier {
 /// Substep 2.3-A3-A adds semantic [CandidateRole] classification and
 /// non-arithmetic [CandidateRelationLink] metadata.
 /// Substep 2.3-A3-B activates role-based selection eligibility, pure
-/// rule-priority Tier 1-5 assignment, and deterministic ranking while keeping
-/// all A4 conflict/ambiguity/selection gates locked (`selectedCandidate == null`).
+/// rule-priority Tier 1-5 assignment, and deterministic ranking.
+/// Substep 2.3-A4-A activates conflict detection, same-tier tie handling,
+/// ambiguity gating, [selectedCandidate] decision, resolution reason codes,
+/// [recommendedNextAction], and discrete [confidence] telemetry (zero arithmetic).
 class AmountContextScorer {
   AmountContextScorer._();
 
@@ -2102,35 +2512,19 @@ class AmountContextScorer {
       }
     }
 
-    final bool noEligibleCandidates = selectable.isEmpty;
-    final ScoringConflictKind conflictKind;
-    final bool hasConflict;
-    final bool isAmbiguous;
-    final ScoringNextAction nextAction;
-
-    if (hasOverlap) {
-      conflictKind = ScoringConflictKind.overlappingCandidateSpans;
-      hasConflict = true;
-      isAmbiguous = true;
-      nextAction = ScoringNextAction.requestUserManualClarification;
-    } else if (!anyValidCandidate && anyInvalidCandidate) {
-      conflictKind = ScoringConflictKind.noValidCandidate;
-      hasConflict = true;
-      isAmbiguous = true;
-      nextAction = ScoringNextAction.requestUserManualClarification;
-    } else if (noEligibleCandidates) {
-      conflictKind = ScoringConflictKind.none;
-      hasConflict = false;
-      isAmbiguous = false;
-      nextAction = ScoringNextAction.awaitContextRuleEvaluation;
-    } else {
-      conflictKind = anyInvalidCandidate
-          ? ScoringConflictKind.invalidCandidatePresent
-          : ScoringConflictKind.none;
-      hasConflict = anyInvalidCandidate;
-      isAmbiguous = false;
-      nextAction = ScoringNextAction.awaitContextRuleEvaluation;
-    }
+    final bool anyPercentage = pctFlags.any((bool p) => p);
+    final _A4Resolution resolution = _A4DecisionResolver.resolve(
+      hasOverlap: hasOverlap,
+      anyValidCandidate: anyValidCandidate,
+      anyInvalidCandidate: anyInvalidCandidate,
+      anyPercentage: anyPercentage,
+      segmentFlags: segmentFlags,
+      featureSets: featureSets,
+      validFlags: validFlags,
+      scoredCandidates: scoredCandidates,
+      selectable: selectable,
+      relations: classified.relations,
+    );
 
     final Set<ScoringReasonCode> resultReasonSet = <ScoringReasonCode>{
       ScoringReasonCode.a1FoundationInputValidated,
@@ -2139,6 +2533,7 @@ class AmountContextScorer {
       if (anyInvalidCandidate) ScoringReasonCode.invalidCandidateExcluded,
       if (hasOverlap) ScoringReasonCode.overlappingCandidateSpans,
       ...aggregatedSegmentA3Reasons,
+      ...resolution.decisionReasons,
     };
     final List<ScoringReasonCode> resultReasons = ScoringReasonCode.values
         .where((ScoringReasonCode r) => resultReasonSet.contains(r))
@@ -2156,14 +2551,13 @@ class AmountContextScorer {
       clauseContext: effectiveClause,
       rankedCandidates: scoredCandidates,
       selectableMonetaryCandidates: selectable,
-      // A3-B activates eligibility & deterministic Tier 1-5 ranking only; A4 selection remains locked.
-      selectedCandidate: null,
-      isAmbiguous: isAmbiguous,
-      confidence: 0.0,
-      hasConflict: hasConflict,
-      conflictKind: conflictKind,
+      selectedCandidate: resolution.selectedCandidate,
+      isAmbiguous: resolution.isAmbiguous,
+      confidence: resolution.confidence,
+      hasConflict: resolution.hasConflict,
+      conflictKind: resolution.conflictKind,
       reasonCodes: resultReasons,
-      recommendedNextAction: nextAction,
+      recommendedNextAction: resolution.recommendedNextAction,
       segmentFeatureFlags: orderedSegmentFlags,
       candidateRelations: classified.relations,
     );

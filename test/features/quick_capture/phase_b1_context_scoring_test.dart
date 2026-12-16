@@ -36,9 +36,11 @@ void main() {
       expect(
           resultNullHint.selectableMonetaryCandidates.single.candidate.rawText,
           '10000');
-      expect(resultNullHint.selectedCandidate, isNull);
+      expect(resultNullHint.selectedCandidate?.candidate.rawText, '10000');
+      expect(resultNullHint.isAmbiguous, isFalse);
+      expect(resultNullHint.confidence, 0.85);
       expect(resultNullHint.recommendedNextAction,
-          ScoringNextAction.awaitContextRuleEvaluation);
+          ScoringNextAction.selectSingleCandidate);
 
       expect(resultWithHint.languageHint, QuickCaptureLanguage.id);
       expect(resultWithHint.clauseContext.segmentIndex, 1);
@@ -340,8 +342,16 @@ void main() {
       // 4. Two adjacent Unicode candidates without intervening spaces.
       const String adjacentJpy = '1000円2000円';
       final adjRes = AmountContextScorer.extractAndScore(adjacentJpy);
-      expect(adjRes.hasConflict, isFalse);
-      expect(adjRes.isAmbiguous, isFalse);
+      expect(adjRes.hasConflict, isTrue);
+      expect(adjRes.isAmbiguous, isTrue);
+      expect(adjRes.conflictKind, ScoringConflictKind.multiNominalAlternative);
+      expect(
+        adjRes.rankedCandidates.any(
+          (s) => s.contextRelevance
+              .contains(ContextFeatureFlag.overlappingCandidateSpan),
+        ),
+        isFalse,
+      );
       expect(adjRes.rankedCandidates.length, 2);
       expect(adjRes.rankedCandidates[0].candidate.start, 0);
       expect(adjRes.rankedCandidates[0].candidate.end, 5);
@@ -867,9 +877,10 @@ void main() {
         sourceText: deepSrc,
         candidates: [touchLeft, touchRight],
       );
-      expect(touchRes.hasConflict, isFalse);
-      expect(touchRes.isAmbiguous, isFalse);
-      expect(touchRes.conflictKind, ScoringConflictKind.none);
+      expect(touchRes.hasConflict, isTrue);
+      expect(touchRes.isAmbiguous, isTrue);
+      expect(
+          touchRes.conflictKind, ScoringConflictKind.multiNominalAlternative);
       expect(
         touchRes.rankedCandidates.any(
           (s) => s.contextRelevance
@@ -881,8 +892,10 @@ void main() {
       // 6. Disjoint non-overlapping spaced candidates [0,3) and [5,8).
       const String disjointSrc = '123  456';
       final disjointRes = AmountContextScorer.extractAndScore(disjointSrc);
-      expect(disjointRes.hasConflict, isFalse);
-      expect(disjointRes.isAmbiguous, isFalse);
+      expect(disjointRes.hasConflict, isTrue);
+      expect(disjointRes.isAmbiguous, isTrue);
+      expect(disjointRes.conflictKind,
+          ScoringConflictKind.multiNominalAlternative);
       expect(disjointRes.rankedCandidates.length, 2);
       expect(
         disjointRes.rankedCandidates.any(
@@ -995,14 +1008,18 @@ void main() {
       expect(pct.selectableMonetaryCandidates, isEmpty);
       expect(pct.selectedCandidate, isNull);
 
-      // Unit-price pattern must not multiply 3 * 5000 or pre-select final amount.
+      // Unit-price pattern selects unitPrice target without multiplying 3 * 5000.
       final ContextScoringResult unit =
           AmountContextScorer.extractAndScore('3 botol @5000');
-      expect(unit.selectedCandidate, isNull);
+      expect(unit.selectedCandidate?.role, CandidateRole.unitPrice);
+      expect(unit.selectedCandidate?.candidate.normalizedValue, 5000.0);
+      expect(unit.isAmbiguous, isFalse);
+      expect(unit.confidence, 0.60);
+      expect(unit.conflictKind, ScoringConflictKind.unitMultiplierRequired);
       expect(unit.rankedCandidates.map((c) => c.candidate.normalizedValue),
           [5000.0, 3.0]);
       expect(unit.recommendedNextAction,
-          ScoringNextAction.awaitContextRuleEvaluation);
+          ScoringNextAction.resolveUnitMultiplicationInPhase24);
 
       // Determinism across repeated calls.
       const String sample = '☕ \u200Fأنفقت   ٢٠   ريالًا  +  １，０００円';
@@ -1330,12 +1347,17 @@ void main() {
       expect(mixDesc.rankedCandidates[2].contextRelevance,
           contains(ContextFeatureFlag.descriptorPrefixCue));
 
-      // Unit price vs explicit total (Tier 1 total -> Tier 2 unitPrice -> Tier 4 quantity).
+      // Unit price vs explicit total (Tier 1 total -> Tier 2 unitPrice -> Tier 4 quantity; OQ-A4-1 selects explicitTotal).
       final ContextScoringResult unitVsTotal =
           AmountContextScorer.extractAndScore(
         '2 barang masing-masing 10rb total 20rb',
       );
-      expect(unitVsTotal.selectedCandidate, isNull);
+      expect(unitVsTotal.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(unitVsTotal.selectedCandidate?.candidate.normalizedValue, 20000.0);
+      expect(unitVsTotal.isAmbiguous, isFalse);
+      expect(unitVsTotal.confidence, 1.0);
+      expect(unitVsTotal.recommendedNextAction,
+          ScoringNextAction.selectSingleCandidate);
       expect(unitVsTotal.rankedCandidates.length, 3);
       expect(unitVsTotal.rankedCandidates[0].contextRelevance,
           contains(ContextFeatureFlag.explicitTotalCue));
@@ -1425,7 +1447,11 @@ void main() {
       // Valid quantity 1..1000 vs > 1000 (Tier 2 unitPrice ranked ahead of Tier 4 quantity).
       final ContextScoringResult qtyOk =
           AmountContextScorer.extractAndScore('Beli 2 botol @5000');
-      expect(qtyOk.selectedCandidate, isNull);
+      expect(qtyOk.selectedCandidate?.role, CandidateRole.unitPrice);
+      expect(qtyOk.selectedCandidate?.candidate.normalizedValue, 5000.0);
+      expect(qtyOk.confidence, 0.60);
+      expect(qtyOk.recommendedNextAction,
+          ScoringNextAction.resolveUnitMultiplicationInPhase24);
       expect(qtyOk.rankedCandidates[0].contextRelevance,
           contains(ContextFeatureFlag.unitPriceOperatorCue));
       expect(qtyOk.rankedCandidates[1].contextRelevance,
@@ -1438,6 +1464,10 @@ void main() {
       final ContextScoringResult qtyOver =
           AmountContextScorer.extractAndScore('Beli 1001 stiker @ 500');
       expect(qtyOver.selectedCandidate, isNull);
+      expect(qtyOver.isAmbiguous, isTrue);
+      expect(
+          qtyOver.conflictKind, ScoringConflictKind.unitMultiplierQtyExceeded);
+      expect(qtyOver.confidence, 0.0);
       expect(qtyOver.rankedCandidates[0].contextRelevance,
           contains(ContextFeatureFlag.unitPriceOperatorCue));
       expect(qtyOver.rankedCandidates[1].contextRelevance,
@@ -1447,11 +1477,15 @@ void main() {
         isNot(contains(ContextFeatureFlag.quantityNounOrOperatorCue)),
       );
 
-      // Multi-quantity shared price (Tier 2 primaryAmount -> Tier 4 quantities).
+      // Multi-quantity shared price (Tier 2 primaryAmount -> Tier 4 quantities; OQ-1 stays ambiguous).
       final ContextScoringResult multiQty = AmountContextScorer.extractAndScore(
         'Beli 2 roti dan 3 susu 10000',
       );
       expect(multiQty.selectedCandidate, isNull);
+      expect(multiQty.isAmbiguous, isTrue);
+      expect(
+          multiQty.conflictKind, ScoringConflictKind.multiQuantitySharedPrice);
+      expect(multiQty.confidence, 0.0);
       expect(multiQty.segmentFeatureFlags,
           contains(ContextFeatureFlag.multiQuantityPattern));
       expect(multiQty.rankedCandidates[0].contextRelevance,
@@ -1470,7 +1504,14 @@ void main() {
       ]) {
         final ContextScoringResult uRes =
             AmountContextScorer.extractAndScore(unitExpr);
-        expect(uRes.selectedCandidate, isNull, reason: unitExpr);
+        expect(uRes.selectedCandidate?.role, CandidateRole.unitPrice,
+            reason: unitExpr);
+        expect(uRes.selectedCandidate?.candidate.normalizedValue, 5000.0,
+            reason: unitExpr);
+        expect(uRes.confidence, 0.60, reason: unitExpr);
+        expect(uRes.recommendedNextAction,
+            ScoringNextAction.resolveUnitMultiplicationInPhase24,
+            reason: unitExpr);
         expect(uRes.rankedCandidates.length, 2, reason: unitExpr);
         expect(uRes.rankedCandidates[0].contextRelevance,
             contains(ContextFeatureFlag.unitPriceOperatorCue),
@@ -1561,12 +1602,14 @@ void main() {
         isNot(contains(ContextFeatureFlag.invalidInMonetarySlot)),
       );
 
-      // A3-B activates eligibility & Tier 1-5 ranking while A4 selection remains locked.
+      // A4 selects Tier 1 explicitTotal ('20rb') when clear and conflict-free.
       final ContextScoringResult complex = AmountContextScorer.extractAndScore(
         'Beli 2 barang total 20rb',
       );
-      expect(complex.selectedCandidate, isNull);
-      expect(complex.confidence, 0.0);
+      expect(complex.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(complex.selectedCandidate?.candidate.rawText, '20rb');
+      expect(complex.isAmbiguous, isFalse);
+      expect(complex.confidence, 1.0);
       expect(complex.rankedCandidates[0].role, CandidateRole.explicitTotal);
       expect(complex.rankedCandidates[1].role, CandidateRole.quantity);
       expect(complex.rankedCandidates[0].priorityTier, 1);
@@ -1574,7 +1617,7 @@ void main() {
       expect(complex.rankedCandidates[0].eligibleForSelection, isTrue);
       expect(complex.rankedCandidates[1].eligibleForSelection, isFalse);
       expect(complex.recommendedNextAction,
-          ScoringNextAction.awaitContextRuleEvaluation);
+          ScoringNextAction.selectSingleCandidate);
       expect(
         () => complex.segmentFeatureFlags
             .add(ContextFeatureFlag.explicitTotalCue),
@@ -1664,7 +1707,12 @@ void main() {
       ]) {
         final ContextScoringResult okRes =
             AmountContextScorer.extractAndScore(legitimate);
-        expect(okRes.selectedCandidate, isNull, reason: legitimate);
+        expect(
+          okRes.selectedCandidate?.candidate.normalizedValue != 15000.0 &&
+              okRes.selectedCandidate?.candidate.normalizedValue != 20000.0,
+          isTrue,
+          reason: legitimate,
+        );
         final ScoredAmountCandidate qtyCand = okRes.rankedCandidates
             .firstWhere((s) => s.role == CandidateRole.quantity);
         expect(
@@ -1681,8 +1729,9 @@ void main() {
       const String emojiAr = '😀أَنْفَقْتُ ٢٠ ريالًا😀';
       final ContextScoringResult emojiRes =
           AmountContextScorer.extractAndScore(emojiAr);
-      expect(emojiRes.selectedCandidate, isNull);
-      expect(emojiRes.confidence, 0.0);
+      expect(emojiRes.selectedCandidate?.candidate.normalizedValue, 20.0);
+      expect(emojiRes.isAmbiguous, isFalse);
+      expect(emojiRes.confidence, 0.85);
       expect(
           emojiRes.rankedCandidates.single.role, CandidateRole.primaryAmount);
       expect(
@@ -1729,7 +1778,9 @@ void main() {
       // Negative controls for 'potong' and bare left 'off'.
       final ContextScoringResult potongHair =
           AmountContextScorer.extractAndScore('Potong rambut 30rb');
-      expect(potongHair.selectedCandidate, isNull);
+      expect(potongHair.selectedCandidate?.candidate.normalizedValue, 30000.0);
+      expect(potongHair.isAmbiguous, isFalse);
+      expect(potongHair.confidence, 0.85);
       expect(
           potongHair.rankedCandidates.single.role, CandidateRole.primaryAmount);
       expect(
@@ -1739,7 +1790,9 @@ void main() {
 
       final ContextScoringResult dayOff =
           AmountContextScorer.extractAndScore('Day off 50 USD');
-      expect(dayOff.selectedCandidate, isNull);
+      expect(dayOff.selectedCandidate?.candidate.normalizedValue, 50.0);
+      expect(dayOff.isAmbiguous, isFalse);
+      expect(dayOff.confidence, 0.85);
       expect(dayOff.rankedCandidates.single.role, CandidateRole.primaryAmount);
       expect(
         dayOff.rankedCandidates.single.contextRelevance,
@@ -1785,10 +1838,12 @@ void main() {
         contains(ContextFeatureFlag.unitPriceOperatorCue),
       );
 
-      // Arabic 'لكل واحدة ٥٠ ريال' (Tier 1 total -> Tier 2 unitPrice -> Tier 4 quantity).
+      // Arabic 'لكل واحدة ٥٠ ريال' (Tier 1 total -> Tier 2 unitPrice -> Tier 4 quantity; OQ-A4-1 selects explicitTotal).
       final ContextScoringResult arEach = AmountContextScorer.extractAndScore(
           'شراء ٣ تذاكر لكل واحدة ٥٠ ريال المجموع ١٥٠ ريال');
-      expect(arEach.selectedCandidate, isNull);
+      expect(arEach.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(arEach.selectedCandidate?.candidate.normalizedValue, 150.0);
+      expect(arEach.confidence, 1.0);
       expect(arEach.rankedCandidates.length, 3);
       expect(arEach.rankedCandidates[0].contextRelevance,
           contains(ContextFeatureFlag.explicitTotalCue));
@@ -1813,8 +1868,11 @@ void main() {
       ]) {
         final ContextScoringResult r =
             AmountContextScorer.extractAndScore(negX);
-        expect(r.selectedCandidate, isNull, reason: negX);
-        expect(r.confidence, 0.0, reason: negX);
+        expect(
+          r.selectedCandidate?.role,
+          isNot(CandidateRole.unitPrice),
+          reason: negX,
+        );
         expect(
           r.rankedCandidates.every((s) => !s.contextRelevance
               .contains(ContextFeatureFlag.unitPriceOperatorCue)),
@@ -1869,15 +1927,18 @@ void main() {
         ]),
       );
       expect(idPrimary.candidateRelations, isEmpty);
-      expect(idPrimary.selectedCandidate, isNull);
+      expect(idPrimary.selectedCandidate?.role, CandidateRole.primaryAmount);
+      expect(idPrimary.selectedCandidate?.candidate.rawText, '25rb');
+      expect(idPrimary.confidence, 0.85);
       expect(idPrimary.recommendedNextAction,
-          ScoringNextAction.awaitContextRuleEvaluation);
+          ScoringNextAction.selectSingleCandidate);
 
       final ContextScoringResult arPrimary =
           AmountContextScorer.extractAndScore('دفعت ٢٠ ريال');
       expect(
           arPrimary.rankedCandidates.single.role, CandidateRole.primaryAmount);
-      expect(arPrimary.selectedCandidate, isNull);
+      expect(arPrimary.selectedCandidate?.candidate.normalizedValue, 20.0);
+      expect(arPrimary.confidence, 0.85);
 
       // Quantity, unitPrice, and explicitTotal coexistence (ranked Tier 1 -> Tier 2 -> Tier 4, without arithmetic).
       final ContextScoringResult combo =
@@ -1916,9 +1977,11 @@ void main() {
         combo.reasonCodes,
         contains(ScoringReasonCode.relationUnitPriceQuantity),
       );
-      expect(combo.selectedCandidate, isNull);
-      expect(combo.recommendedNextAction,
-          ScoringNextAction.awaitContextRuleEvaluation);
+      expect(combo.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(combo.selectedCandidate?.candidate.normalizedValue, 10000.0);
+      expect(combo.confidence, 1.0);
+      expect(
+          combo.recommendedNextAction, ScoringNextAction.selectSingleCandidate);
 
       // Descriptor (Tier 4) stays separate from primary amount (Tier 2).
       final ContextScoringResult roomPaid =
@@ -1929,7 +1992,8 @@ void main() {
         roomPaid.rankedCandidates[1].reasonCodes,
         contains(ScoringReasonCode.classifiedAsDescriptor),
       );
-      expect(roomPaid.selectedCandidate, isNull);
+      expect(roomPaid.selectedCandidate?.candidate.rawText, '120rb');
+      expect(roomPaid.confidence, 0.85);
     });
 
     test(
@@ -1965,9 +2029,13 @@ void main() {
           isTrue,
           reason: expr,
         );
-        expect(res.selectedCandidate, isNull, reason: expr);
+        expect(res.selectedCandidate?.role, CandidateRole.unitPrice,
+            reason: expr);
+        expect(res.selectedCandidate?.candidate.normalizedValue, 5000.0,
+            reason: expr);
+        expect(res.confidence, 0.60, reason: expr);
         expect(res.recommendedNextAction,
-            ScoringNextAction.awaitContextRuleEvaluation,
+            ScoringNextAction.resolveUnitMultiplicationInPhase24,
             reason: expr);
       }
 
@@ -2014,8 +2082,10 @@ void main() {
         ]),
       );
       expect(d1.selectedCandidate, isNull);
-      expect(d1.recommendedNextAction,
-          ScoringNextAction.awaitContextRuleEvaluation);
+      expect(d1.isAmbiguous, isTrue);
+      expect(d1.conflictKind, ScoringConflictKind.discountConfirmationRequired);
+      expect(
+          d1.recommendedNextAction, ScoringNextAction.resolveDiscountInPhase24);
 
       // D2: Diskon 50rb dari 200rb -> discountBase (Tier 2) ranked ahead of discountAmount (Tier 4).
       final ContextScoringResult d2 =
@@ -2070,8 +2140,10 @@ void main() {
         [200000.0, 20.0],
       );
       expect(d4.selectedCandidate, isNull);
+      expect(d4.isAmbiguous, isTrue);
+      expect(d4.conflictKind, ScoringConflictKind.discountConfirmationRequired);
       expect(d4.recommendedNextAction,
-          ScoringNextAction.awaitContextRuleEvaluation);
+          ScoringNextAction.requestUserManualClarification);
 
       // Percentage D2 ordering: Diskon 20% dari 200rb (Tier 2 discountBase before Tier 4 percentageDiscount).
       final ContextScoringResult d4Rev =
@@ -2117,11 +2189,13 @@ void main() {
         res.reasonCodes,
         contains(ScoringReasonCode.explicitStatedResult),
       );
-      // Tier 2 primaryAmount assigned in A3-B while selection stays locked until A4.
+      // Tier 2 primaryAmount assigned in A3-B; A4 holds binary minus ambiguous until Phase 2.4.
       expect(res.rankedCandidates[2].priorityTier, 2);
       expect(res.selectedCandidate, isNull);
+      expect(res.isAmbiguous, isTrue);
+      expect(res.conflictKind, ScoringConflictKind.binaryMinusAmbiguous);
       expect(res.recommendedNextAction,
-          ScoringNextAction.awaitContextRuleEvaluation);
+          ScoringNextAction.requestUserManualClarification);
 
       // Arabic stated result case preserves the same classification without arithmetic.
       final ContextScoringResult arSub =
@@ -2177,7 +2251,7 @@ void main() {
         throwsUnsupportedError,
       );
 
-      // A3-B ranks explicitTotal (Tier 1) before quantity (Tier 4) while keeping A4 locked.
+      // A3-B ranks explicitTotal (Tier 1) before quantity (Tier 4); A4 selects explicitTotal.
       final ContextScoringResult rankedRes =
           AmountContextScorer.extractAndScore('3 botol total 15000');
       expect(rankedRes.rankedCandidates[0].role, CandidateRole.explicitTotal);
@@ -2187,9 +2261,11 @@ void main() {
       expect(rankedRes.rankedCandidates[0].eligibleForSelection, isTrue);
       expect(rankedRes.rankedCandidates[1].eligibleForSelection, isFalse);
       expect(rankedRes.rankedCandidates.map((s) => s.rank).toList(), [1, 2]);
-      expect(rankedRes.selectedCandidate, isNull);
+      expect(rankedRes.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(rankedRes.selectedCandidate?.candidate.normalizedValue, 15000.0);
+      expect(rankedRes.confidence, 1.0);
       expect(rankedRes.recommendedNextAction,
-          ScoringNextAction.awaitContextRuleEvaluation);
+          ScoringNextAction.selectSingleCandidate);
     });
   });
 
@@ -2650,7 +2726,7 @@ void main() {
     });
 
     test(
-        'A3B-A4LOCK-01: A4 selection, conflict/ambiguity resolution, arithmetic, and source spans remain locked',
+        'A3B-A4LOCK-01: Constructor ambiguity/selection invariant, arithmetic zero, and source spans remain preserved',
         () {
       for (final String src in const [
         'Bayar kopi 25rb',
@@ -2664,11 +2740,11 @@ void main() {
         final ContextScoringResult res =
             AmountContextScorer.extractAndScore(src);
         expect(res.sourceText, src, reason: src);
-        expect(res.selectedCandidate, isNull, reason: src);
-        expect(res.confidence, 0.0, reason: src);
+        expect(!res.isAmbiguous || res.selectedCandidate == null, isTrue,
+            reason: src);
         expect(
-          res.recommendedNextAction,
-          ScoringNextAction.awaitContextRuleEvaluation,
+          const [0.0, 0.60, 0.85, 1.0].contains(res.confidence),
+          isTrue,
           reason: src,
         );
         for (final ScoredAmountCandidate s in res.rankedCandidates) {
@@ -2700,8 +2776,11 @@ void main() {
       expect(semiRes.selectableMonetaryCandidates.length, 1);
       expect(semiRes.candidateRelations, isEmpty);
       expect(semiRes.selectedCandidate, isNull);
+      expect(semiRes.isAmbiguous, isTrue);
+      expect(semiRes.conflictKind,
+          ScoringConflictKind.discountConfirmationRequired);
       expect(semiRes.recommendedNextAction,
-          ScoringNextAction.awaitContextRuleEvaluation);
+          ScoringNextAction.requestUserManualClarification);
 
       // Bare quantity + monetary amount without unitPrice cue: 'Beli 2 roti 10000' -> no relation.
       const String bareQtySrc = 'Beli 2 roti 10000';
@@ -2723,9 +2802,450 @@ void main() {
         ['10000'],
       );
       expect(bareRes.candidateRelations, isEmpty);
-      expect(bareRes.selectedCandidate, isNull);
+      expect(bareRes.selectedCandidate?.candidate.rawText, '10000');
+      expect(bareRes.confidence, 0.85);
       expect(bareRes.recommendedNextAction,
-          ScoringNextAction.awaitContextRuleEvaluation);
+          ScoringNextAction.selectSingleCandidate);
+    });
+  });
+
+  group(
+      'Group H — Conflict Detection, Ambiguity Gate, Selection & Discrete Confidence (Phase 2.3-A4-A)',
+      () {
+    test(
+        'A4A-SEL-01: Clear Tier 1 explicitTotal (1.0), Tier 2 primaryAmount (0.85), and OQ-A4-1 coexistence',
+        () {
+      // Clear single primaryAmount -> confidence 0.85.
+      final ContextScoringResult singlePrimary =
+          AmountContextScorer.extractAndScore('Bayar kopi 25rb');
+      expect(
+          singlePrimary.selectedCandidate?.role, CandidateRole.primaryAmount);
+      expect(singlePrimary.selectedCandidate?.candidate.normalizedValue, 25000);
+      expect(singlePrimary.isAmbiguous, isFalse);
+      expect(singlePrimary.hasConflict, isFalse);
+      expect(singlePrimary.conflictKind, ScoringConflictKind.none);
+      expect(singlePrimary.confidence, 0.85);
+      expect(singlePrimary.recommendedNextAction,
+          ScoringNextAction.selectSingleCandidate);
+      expect(
+        singlePrimary.reasonCodes,
+        containsAll(const [
+          ScoringReasonCode.resolvedSingleMonetaryCandidate,
+          ScoringReasonCode.nextActionSelectSingleCandidate,
+        ]),
+      );
+
+      // Clear single explicitTotal -> confidence 1.0.
+      final ContextScoringResult explicitTotal =
+          AmountContextScorer.extractAndScore('Beli 2 barang total 20rb');
+      expect(
+          explicitTotal.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(
+          explicitTotal.selectedCandidate?.candidate.normalizedValue, 20000.0);
+      expect(explicitTotal.isAmbiguous, isFalse);
+      expect(explicitTotal.hasConflict, isFalse);
+      expect(explicitTotal.confidence, 1.0);
+      expect(explicitTotal.recommendedNextAction,
+          ScoringNextAction.selectSingleCandidate);
+
+      // OQ-A4-1: 2 botol @5000 total 10000 selects 10000 via explicit cue while retaining unitPriceQuantity.
+      final ContextScoringResult oqA41 =
+          AmountContextScorer.extractAndScore('2 botol @5000 total 10000');
+      expect(oqA41.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(oqA41.selectedCandidate?.candidate.normalizedValue, 10000.0);
+      expect(oqA41.isAmbiguous, isFalse);
+      expect(oqA41.hasConflict, isFalse);
+      expect(oqA41.confidence, 1.0);
+      expect(
+          oqA41.recommendedNextAction, ScoringNextAction.selectSingleCandidate);
+      expect(oqA41.candidateRelations.single.kind,
+          CandidateRelationKind.unitPriceQuantity);
+      expect(
+        oqA41.reasonCodes,
+        containsAll(const [
+          ScoringReasonCode.resolvedExplicitTotalOverUnitPrice,
+          ScoringReasonCode.nextActionSelectSingleCandidate,
+        ]),
+      );
+    });
+
+    test(
+        'A4A-UNIT-01: Unit price target (0.60), qty > 1000 guard, and multi-item unit price ambiguity',
+        () {
+      // Single clean unitPrice + quantity <= 1000 -> unitPrice selected without multiplying.
+      final ContextScoringResult unitClean =
+          AmountContextScorer.extractAndScore('2 botol @5000');
+      expect(unitClean.selectedCandidate?.role, CandidateRole.unitPrice);
+      expect(unitClean.selectedCandidate?.candidate.normalizedValue, 5000.0);
+      expect(unitClean.isAmbiguous, isFalse);
+      expect(unitClean.hasConflict, isTrue);
+      expect(
+          unitClean.conflictKind, ScoringConflictKind.unitMultiplierRequired);
+      expect(unitClean.confidence, 0.60);
+      expect(unitClean.recommendedNextAction,
+          ScoringNextAction.resolveUnitMultiplicationInPhase24);
+      expect(
+        unitClean.reasonCodes,
+        containsAll(const [
+          ScoringReasonCode.resolvedUnitPriceTargetForMultiplication,
+          ScoringReasonCode.nextActionResolveUnitMultiplicationInPhase24,
+        ]),
+      );
+
+      // Quantity == 1000 boundary stays valid unitPrice (<= 1000).
+      final ContextScoringResult qtyBoundaryOk =
+          AmountContextScorer.extractAndScore('Beli 1000 stiker @ 500');
+      expect(qtyBoundaryOk.selectedCandidate?.role, CandidateRole.unitPrice);
+      expect(qtyBoundaryOk.selectedCandidate?.candidate.normalizedValue, 500.0);
+      expect(qtyBoundaryOk.isAmbiguous, isFalse);
+      expect(qtyBoundaryOk.conflictKind,
+          ScoringConflictKind.unitMultiplierRequired);
+      expect(qtyBoundaryOk.confidence, 0.60);
+      expect(qtyBoundaryOk.recommendedNextAction,
+          ScoringNextAction.resolveUnitMultiplicationInPhase24);
+
+      // Quantity > 1000 -> ambiguous, selectedCandidate = null, confidence = 0.0.
+      final ContextScoringResult qtyOver =
+          AmountContextScorer.extractAndScore('Beli 1001 stiker @ 500');
+      expect(qtyOver.selectedCandidate, isNull);
+      expect(qtyOver.isAmbiguous, isTrue);
+      expect(qtyOver.hasConflict, isTrue);
+      expect(
+          qtyOver.conflictKind, ScoringConflictKind.unitMultiplierQtyExceeded);
+      expect(qtyOver.confidence, 0.0);
+      expect(qtyOver.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
+      expect(qtyOver.reasonCodes,
+          contains(ScoringReasonCode.conflictUnitMultiplierQtyExceeded));
+
+      // Unpaired unitPrice without a quantity candidate requires manual clarification.
+      final ContextScoringResult unpairedUnit =
+          AmountContextScorer.extractAndScore('10元/个');
+      expect(
+          unpairedUnit.rankedCandidates.single.role, CandidateRole.unitPrice);
+      expect(unpairedUnit.candidateRelations, isEmpty);
+      expect(unpairedUnit.selectedCandidate, isNull);
+      expect(unpairedUnit.isAmbiguous, isTrue);
+      expect(unpairedUnit.hasConflict, isTrue);
+      expect(unpairedUnit.conflictKind,
+          ScoringConflictKind.unitMultiplierRequired);
+      expect(unpairedUnit.confidence, 0.0);
+      expect(unpairedUnit.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
+
+      // Two separate unitPrices -> ambiguous multi-item unit prices.
+      final ContextScoringResult multiUnit =
+          AmountContextScorer.extractAndScore('2 botol @5000 dan 3 roti @2000');
+      expect(multiUnit.selectedCandidate, isNull);
+      expect(multiUnit.isAmbiguous, isTrue);
+      expect(multiUnit.hasConflict, isTrue);
+      expect(
+          multiUnit.conflictKind, ScoringConflictKind.multiNominalAlternative);
+      expect(multiUnit.confidence, 0.0);
+      expect(multiUnit.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
+      expect(multiUnit.reasonCodes,
+          contains(ScoringReasonCode.ambiguousMultiItemUnitPrices));
+    });
+
+    test(
+        'A4A-DISC-01: D1, D2, D4 (OQ-A4-2), and standalone percentage remain null & ambiguous without arithmetic',
+        () {
+      // D1 & D2 -> discountConfirmationRequired + resolveDiscountInPhase24.
+      for (final String dExpr in const [
+        'Harga 200rb diskon 50rb',
+        'Diskon 50rb dari 200rb',
+      ]) {
+        final ContextScoringResult res =
+            AmountContextScorer.extractAndScore(dExpr);
+        expect(res.selectedCandidate, isNull, reason: dExpr);
+        expect(res.isAmbiguous, isTrue, reason: dExpr);
+        expect(res.hasConflict, isTrue, reason: dExpr);
+        expect(
+            res.conflictKind, ScoringConflictKind.discountConfirmationRequired,
+            reason: dExpr);
+        expect(res.confidence, 0.0, reason: dExpr);
+        expect(res.recommendedNextAction,
+            ScoringNextAction.resolveDiscountInPhase24,
+            reason: dExpr);
+        expect(
+          res.reasonCodes,
+          containsAll(const [
+            ScoringReasonCode.conflictDiscountConfirmationRequired,
+            ScoringReasonCode.nextActionResolveDiscountInPhase24,
+          ]),
+          reason: dExpr,
+        );
+      }
+
+      // D4 (OQ-A4-2) -> discountConfirmationRequired + requestUserManualClarification.
+      final ContextScoringResult d4 =
+          AmountContextScorer.extractAndScore('Beli baju 200rb diskon 20%');
+      expect(d4.selectedCandidate, isNull);
+      expect(d4.isAmbiguous, isTrue);
+      expect(d4.hasConflict, isTrue);
+      expect(d4.conflictKind, ScoringConflictKind.discountConfirmationRequired);
+      expect(d4.confidence, 0.0);
+      expect(d4.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
+      expect(
+        d4.reasonCodes,
+        containsAll(const [
+          ScoringReasonCode.conflictDiscountConfirmationRequired,
+          ScoringReasonCode.nextActionRequestUserManualClarification,
+        ]),
+      );
+
+      // Standalone discountAmount without base -> discountConfirmationRequired + manual clarification.
+      final ContextScoringResult discOnly =
+          AmountContextScorer.extractAndScore('Diskon 50rb');
+      expect(
+          discOnly.rankedCandidates.single.role, CandidateRole.discountAmount);
+      expect(discOnly.selectedCandidate, isNull);
+      expect(discOnly.isAmbiguous, isTrue);
+      expect(discOnly.hasConflict, isTrue);
+      expect(discOnly.conflictKind,
+          ScoringConflictKind.discountConfirmationRequired);
+      expect(discOnly.confidence, 0.0);
+      expect(discOnly.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
+
+      // Standalone percentage without monetary base -> percentageDiscountUnsupported.
+      final ContextScoringResult pctOnly =
+          AmountContextScorer.extractAndScore('Diskon 20%');
+      expect(pctOnly.selectedCandidate, isNull);
+      expect(pctOnly.isAmbiguous, isTrue);
+      expect(pctOnly.hasConflict, isTrue);
+      expect(pctOnly.conflictKind,
+          ScoringConflictKind.percentageDiscountUnsupported);
+      expect(pctOnly.confidence, 0.0);
+      expect(pctOnly.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
+      expect(pctOnly.reasonCodes,
+          contains(ScoringReasonCode.conflictPercentageDiscountWithoutBase));
+    });
+
+    test(
+        'A4A-CONF-01: Binary minus, same-tier ties, alternatives, OQ-1 vs B3, cross-currency, and invalid gates (incl. F-118-02)',
+        () {
+      // Binary minus & stated result (OQ-A3-2) -> binaryMinusAmbiguous without math.
+      for (final String minusSrc in const [
+        '200rb - 50rb jadi 150rb',
+        '200rb - 50rb',
+        '300-350rb',
+        '200rb kurang 50rb',
+        '٢٠٠ - ٥٠ الباقي ١٥٠',
+      ]) {
+        final ContextScoringResult r =
+            AmountContextScorer.extractAndScore(minusSrc);
+        expect(r.selectedCandidate, isNull, reason: minusSrc);
+        expect(r.isAmbiguous, isTrue, reason: minusSrc);
+        expect(r.hasConflict, isTrue, reason: minusSrc);
+        expect(r.conflictKind, ScoringConflictKind.binaryMinusAmbiguous,
+            reason: minusSrc);
+        expect(r.confidence, 0.0, reason: minusSrc);
+        expect(r.recommendedNextAction,
+            ScoringNextAction.requestUserManualClarification,
+            reason: minusSrc);
+        expect(r.reasonCodes, contains(ScoringReasonCode.conflictBinaryMinus),
+            reason: minusSrc);
+      }
+
+      // Same-tier ties (Tier 2 and Tier 1) -> never auto-pick largest or rightmost.
+      for (final String tieSrc in const [
+        'Bayar 50000 100000',
+        'Kopi 25000 dan bayar 50000',
+        'Total 20rb total 30rb',
+      ]) {
+        final ContextScoringResult r =
+            AmountContextScorer.extractAndScore(tieSrc);
+        expect(r.selectedCandidate, isNull, reason: tieSrc);
+        expect(r.isAmbiguous, isTrue, reason: tieSrc);
+        expect(r.hasConflict, isTrue, reason: tieSrc);
+        expect(r.conflictKind, ScoringConflictKind.multiNominalAlternative,
+            reason: tieSrc);
+        expect(r.confidence, 0.0, reason: tieSrc);
+        expect(r.recommendedNextAction,
+            ScoringNextAction.requestUserCandidateChoice,
+            reason: tieSrc);
+        expect(r.reasonCodes, contains(ScoringReasonCode.ambiguousTopTierTie),
+            reason: tieSrc);
+      }
+
+      // Alternative connector -> multiNominalAlternative + ambiguousAlternativeCandidates.
+      final ContextScoringResult alt =
+          AmountContextScorer.extractAndScore('Bayar 50rb atau 100rb');
+      expect(alt.selectedCandidate, isNull);
+      expect(alt.isAmbiguous, isTrue);
+      expect(alt.conflictKind, ScoringConflictKind.multiNominalAlternative);
+      expect(alt.confidence, 0.0);
+      expect(alt.recommendedNextAction,
+          ScoringNextAction.requestUserCandidateChoice);
+      expect(alt.reasonCodes,
+          contains(ScoringReasonCode.ambiguousAlternativeCandidates));
+
+      // OQ-1 multi-quantity shared price vs B3 multi-quantity with explicit total.
+      final ContextScoringResult oq1 =
+          AmountContextScorer.extractAndScore('Beli 2 roti dan 3 susu 10000');
+      expect(oq1.selectedCandidate, isNull);
+      expect(oq1.isAmbiguous, isTrue);
+      expect(oq1.conflictKind, ScoringConflictKind.multiQuantitySharedPrice);
+      expect(oq1.confidence, 0.0);
+      expect(oq1.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
+      expect(oq1.reasonCodes,
+          contains(ScoringReasonCode.conflictMultiQuantitySharedPrice));
+
+      final ContextScoringResult b3 = AmountContextScorer.extractAndScore(
+          'Beli 2 roti dan 3 susu total 30rb');
+      expect(b3.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(b3.selectedCandidate?.candidate.normalizedValue, 30000.0);
+      expect(b3.isAmbiguous, isFalse);
+      expect(b3.confidence, 1.0);
+      expect(b3.recommendedNextAction, ScoringNextAction.selectSingleCandidate);
+
+      // Cross-currency conflicts -> zero FX conversion.
+      for (final String cc in const [
+        'US\$20 atau S\$15',
+        'USD 20 atau 300rb',
+        '☕ Buy 2 @ \$5 + 30万円',
+      ]) {
+        final ContextScoringResult r = AmountContextScorer.extractAndScore(cc);
+        expect(r.selectedCandidate, isNull, reason: cc);
+        expect(r.isAmbiguous, isTrue, reason: cc);
+        expect(r.hasConflict, isTrue, reason: cc);
+        expect(r.conflictKind, ScoringConflictKind.crossCurrencyConflict,
+            reason: cc);
+        expect(r.confidence, 0.0, reason: cc);
+        expect(r.recommendedNextAction,
+            ScoringNextAction.requestUserCandidateChoice,
+            reason: cc);
+        expect(r.reasonCodes, contains(ScoringReasonCode.conflictCrossCurrency),
+            reason: cc);
+      }
+
+      // Invalid in monetary slot -> ambiguous clarification.
+      final ContextScoringResult invSlot =
+          AmountContextScorer.extractAndScore('Harga 20rb atau 12..50');
+      expect(invSlot.selectedCandidate, isNull);
+      expect(invSlot.isAmbiguous, isTrue);
+      expect(invSlot.hasConflict, isTrue);
+      expect(invSlot.conflictKind, ScoringConflictKind.invalidCandidatePresent);
+      expect(invSlot.confidence, 0.0);
+      expect(invSlot.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
+
+      // F-118-02: Non-eligible descriptor + invalid token -> invalidCandidatePresent + ambiguous.
+      final ContextScoringResult f11802 =
+          AmountContextScorer.extractAndScore('kamar 4 error -10');
+      expect(f11802.selectableMonetaryCandidates, isEmpty);
+      expect(f11802.selectedCandidate, isNull);
+      expect(f11802.isAmbiguous, isTrue);
+      expect(f11802.hasConflict, isTrue);
+      expect(f11802.conflictKind, ScoringConflictKind.invalidCandidatePresent);
+      expect(f11802.confidence, 0.0);
+      expect(f11802.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
+
+      // F6: Isolated non-monetary invalid alongside clean explicitTotal -> selects total with diagnostic conflict flag.
+      final ContextScoringResult f6 = AmountContextScorer.extractAndScore(
+          'kamar 4 beli 2 barang 50000 total 75000 error -999');
+      expect(f6.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(f6.selectedCandidate?.candidate.normalizedValue, 75000.0);
+      expect(f6.isAmbiguous, isFalse);
+      expect(f6.hasConflict, isTrue);
+      expect(f6.conflictKind, ScoringConflictKind.invalidCandidatePresent);
+      expect(f6.confidence, 1.0);
+      expect(f6.recommendedNextAction, ScoringNextAction.selectSingleCandidate);
+      expect(
+          f6.reasonCodes, contains(ScoringReasonCode.invalidCandidateExcluded));
+
+      // All-valid non-eligible candidates (descriptor/quantity only, no invalid) -> deferred non-selectable.
+      for (final String nonSelSrc in const ['Total kamar 4', '3 botol']) {
+        final ContextScoringResult r =
+            AmountContextScorer.extractAndScore(nonSelSrc);
+        expect(r.selectableMonetaryCandidates, isEmpty, reason: nonSelSrc);
+        expect(r.selectedCandidate, isNull, reason: nonSelSrc);
+        expect(r.isAmbiguous, isTrue, reason: nonSelSrc);
+        expect(r.hasConflict, isFalse, reason: nonSelSrc);
+        expect(r.conflictKind, ScoringConflictKind.none, reason: nonSelSrc);
+        expect(r.confidence, 0.0, reason: nonSelSrc);
+        expect(
+          r.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification,
+          reason: nonSelSrc,
+        );
+        expect(
+          r.reasonCodes,
+          contains(ScoringReasonCode.resolutionDeferredNoSelectableCandidate),
+          reason: nonSelSrc,
+        );
+      }
+
+      // Alternative connector overrides total coexistence ('2 botol @5000 total 10000 atau 12000').
+      final ContextScoringResult unitTotalAlt =
+          AmountContextScorer.extractAndScore(
+              '2 botol @5000 total 10000 atau 12000');
+      expect(unitTotalAlt.selectedCandidate, isNull);
+      expect(unitTotalAlt.isAmbiguous, isTrue);
+      expect(unitTotalAlt.conflictKind,
+          ScoringConflictKind.multiNominalAlternative);
+      expect(unitTotalAlt.confidence, 0.0);
+      expect(unitTotalAlt.recommendedNextAction,
+          ScoringNextAction.requestUserCandidateChoice);
+
+      // Empty/non-monetary, invalid-only, and overlapping spans preserve A1/A4 safety invariants.
+      final ContextScoringResult noteOnly = AmountContextScorer.score(
+        sourceText: 'Catatan tanpa angka',
+        candidates: const <ExtractedAmountCandidate>[],
+      );
+      expect(noteOnly.selectedCandidate, isNull);
+      expect(noteOnly.isAmbiguous, isFalse);
+      expect(noteOnly.confidence, 0.0);
+      expect(noteOnly.recommendedNextAction,
+          ScoringNextAction.treatAsNonMonetaryNote);
+      expect(noteOnly.reasonCodes, [ScoringReasonCode.noCandidatesProvided]);
+
+      final ContextScoringResult invalidOnly =
+          AmountContextScorer.extractAndScore('-50000');
+      expect(invalidOnly.selectedCandidate, isNull);
+      expect(invalidOnly.isAmbiguous, isTrue);
+      expect(invalidOnly.conflictKind, ScoringConflictKind.noValidCandidate);
+      expect(invalidOnly.confidence, 0.0);
+      expect(invalidOnly.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
+
+      const String ovSrc = '12345';
+      final ContextScoringResult overlapRes = AmountContextScorer.score(
+        sourceText: ovSrc,
+        candidates: [
+          ExtractedAmountCandidate.create(
+            sourceText: ovSrc,
+            start: 0,
+            end: 5,
+            rawText: '12345',
+            parsedValue: 12345.0,
+            normalizedValue: 12345.0,
+            kind: CandidateTokenKind.integer,
+          ),
+          ExtractedAmountCandidate.create(
+            sourceText: ovSrc,
+            start: 1,
+            end: 3,
+            rawText: '23',
+            parsedValue: 23.0,
+            normalizedValue: 23.0,
+            kind: CandidateTokenKind.integer,
+          ),
+        ],
+      );
+      expect(overlapRes.selectedCandidate, isNull);
+      expect(overlapRes.isAmbiguous, isTrue);
+      expect(overlapRes.conflictKind,
+          ScoringConflictKind.overlappingCandidateSpans);
+      expect(overlapRes.confidence, 0.0);
+      expect(overlapRes.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
     });
   });
 }
