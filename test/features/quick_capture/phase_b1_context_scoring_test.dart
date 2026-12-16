@@ -3248,4 +3248,472 @@ void main() {
           ScoringNextAction.requestUserManualClarification);
     });
   });
+
+  group(
+      'Group I — A4-B Multilingual Matrix & Adversarial Hardening (Phase 2.3-A4-B)',
+      () {
+    test(
+        'A4B-ML-01: Six-language selection, unit-price, discount, minus, and alternative parity (ID, MS, EN, JA, ZH, AR)',
+        () {
+      // Indonesian (ID): matrix A3, B2, B5
+      final ContextScoringResult idSalary =
+          AmountContextScorer.extractAndScore('Transfer gaji masuk 5000000');
+      expect(idSalary.selectedCandidate?.role, CandidateRole.primaryAmount);
+      expect(idSalary.selectedCandidate?.candidate.normalizedValue, 5000000.0);
+      expect(idSalary.isAmbiguous, isFalse);
+      expect(idSalary.confidence, 0.85);
+      expect(idSalary.recommendedNextAction,
+          ScoringNextAction.selectSingleCandidate);
+
+      final ContextScoringResult idQtyBread =
+          AmountContextScorer.extractAndScore('Beli 2 roti harga 20rb');
+      expect(idQtyBread.rankedCandidates.map((s) => s.role).toList(),
+          [CandidateRole.primaryAmount, CandidateRole.quantity]);
+      expect(idQtyBread.selectedCandidate?.candidate.normalizedValue, 20000.0);
+      expect(idQtyBread.selectedCandidate?.candidate.currencyCode, 'IDR');
+      expect(idQtyBread.confidence, 0.85);
+
+      final ContextScoringResult idDesc = AmountContextScorer.extractAndScore(
+          'Beli kamar 4 size 38 bayar 250rb');
+      expect(idDesc.selectedCandidate?.candidate.normalizedValue, 250000.0);
+      expect(idDesc.isAmbiguous, isFalse);
+      expect(idDesc.confidence, 0.85);
+
+      // Malay (MS)
+      final ContextScoringResult msBill = AmountContextScorer.extractAndScore(
+        'Bayaran bil 30 MYR',
+        languageHint: QuickCaptureLanguage.ms,
+      );
+      expect(msBill.selectedCandidate?.role, CandidateRole.primaryAmount);
+      expect(msBill.selectedCandidate?.candidate.currencyCode, 'MYR');
+      expect(msBill.selectedCandidate?.candidate.normalizedValue, 30.0);
+      expect(msBill.confidence, 0.85);
+
+      final ContextScoringResult msTotal =
+          AmountContextScorer.extractAndScore('Sejumlah 80 MYR');
+      expect(msTotal.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(msTotal.selectedCandidate?.candidate.currencyCode, 'MYR');
+      expect(msTotal.confidence, 1.0);
+
+      final ContextScoringResult msDisc =
+          AmountContextScorer.extractAndScore('Harga 200 MYR diskaun 50 MYR');
+      expect(msDisc.selectedCandidate, isNull);
+      expect(msDisc.isAmbiguous, isTrue);
+      expect(msDisc.conflictKind,
+          ScoringConflictKind.discountConfirmationRequired);
+      expect(msDisc.recommendedNextAction,
+          ScoringNextAction.resolveDiscountInPhase24);
+      expect(msDisc.confidence, 0.0);
+
+      final ContextScoringResult msAlt =
+          AmountContextScorer.extractAndScore('20 MYR atau 30 MYR');
+      expect(msAlt.selectedCandidate, isNull);
+      expect(msAlt.isAmbiguous, isTrue);
+      expect(msAlt.conflictKind, ScoringConflictKind.multiNominalAlternative);
+      expect(msAlt.recommendedNextAction,
+          ScoringNextAction.requestUserCandidateChoice);
+
+      // English (EN)
+      final ContextScoringResult enSpent = AmountContextScorer.extractAndScore(
+        'Spent 25 USD on lunch',
+        languageHint: QuickCaptureLanguage.en,
+      );
+      expect(enSpent.selectedCandidate?.candidate.currencyCode, 'USD');
+      expect(enSpent.selectedCandidate?.candidate.normalizedValue, 25.0);
+      expect(enSpent.confidence, 0.85);
+
+      final ContextScoringResult enUnit =
+          AmountContextScorer.extractAndScore('2 bottles @ 5 USD');
+      expect(enUnit.selectedCandidate?.role, CandidateRole.unitPrice);
+      expect(enUnit.selectedCandidate?.candidate.currencyCode, 'USD');
+      expect(enUnit.selectedCandidate?.candidate.normalizedValue, 5.0);
+      expect(enUnit.confidence, 0.60);
+      expect(enUnit.recommendedNextAction,
+          ScoringNextAction.resolveUnitMultiplicationInPhase24);
+
+      final ContextScoringResult enOqA41 =
+          AmountContextScorer.extractAndScore('3 items @ 10 USD total 30 USD');
+      expect(enOqA41.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(enOqA41.selectedCandidate?.candidate.normalizedValue, 30.0);
+      expect(enOqA41.confidence, 1.0);
+      expect(enOqA41.candidateRelations.single.kind,
+          CandidateRelationKind.unitPriceQuantity);
+
+      final ContextScoringResult enDiscD1 =
+          AmountContextScorer.extractAndScore('Price 200 USD discount 50 USD');
+      expect(enDiscD1.selectedCandidate, isNull);
+      expect(enDiscD1.conflictKind,
+          ScoringConflictKind.discountConfirmationRequired);
+      expect(enDiscD1.recommendedNextAction,
+          ScoringNextAction.resolveDiscountInPhase24);
+
+      final ContextScoringResult enDiscD4 =
+          AmountContextScorer.extractAndScore('Price 200 USD discount 20%');
+      expect(enDiscD4.selectedCandidate, isNull);
+      expect(enDiscD4.conflictKind,
+          ScoringConflictKind.discountConfirmationRequired);
+      expect(enDiscD4.candidateRelations.single.kind,
+          CandidateRelationKind.discountBasePercentage);
+      expect(enDiscD4.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
+
+      // Japanese (JA): fullwidth numerals, emoji surrogates, JPY
+      final ContextScoringResult jaLunch = AmountContextScorer.extractAndScore(
+        'ランチを払った 1200円',
+        languageHint: QuickCaptureLanguage.ja,
+      );
+      expect(jaLunch.selectedCandidate?.candidate.currencyCode, 'JPY');
+      expect(jaLunch.selectedCandidate?.candidate.normalizedValue, 1200.0);
+      expect(jaLunch.confidence, 0.85);
+
+      final ContextScoringResult jaTotal =
+          AmountContextScorer.extractAndScore('合計は1000円');
+      expect(jaTotal.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(jaTotal.confidence, 1.0);
+
+      final ContextScoringResult jaSalary =
+          AmountContextScorer.extractAndScore('給料30万円');
+      expect(jaSalary.selectedCandidate?.candidate.currencyCode, 'JPY');
+      expect(jaSalary.selectedCandidate?.candidate.normalizedValue, 300000.0);
+      expect(jaSalary.confidence, 0.85);
+
+      final ContextScoringResult jaUnitFull =
+          AmountContextScorer.extractAndScore('３個 単価 ５００円');
+      expect(jaUnitFull.selectedCandidate?.role, CandidateRole.unitPrice);
+      expect(jaUnitFull.selectedCandidate?.candidate.currencyCode, 'JPY');
+      expect(jaUnitFull.selectedCandidate?.candidate.normalizedValue, 500.0);
+      expect(jaUnitFull.confidence, 0.60);
+      expect(jaUnitFull.recommendedNextAction,
+          ScoringNextAction.resolveUnitMultiplicationInPhase24);
+
+      final ContextScoringResult jaDisc =
+          AmountContextScorer.extractAndScore('😀１，０００円 割引 ２００円😀');
+      expect(jaDisc.selectedCandidate, isNull);
+      expect(jaDisc.isAmbiguous, isTrue);
+      expect(jaDisc.conflictKind,
+          ScoringConflictKind.discountConfirmationRequired);
+      expect(jaDisc.recommendedNextAction,
+          ScoringNextAction.resolveDiscountInPhase24);
+      expect(jaDisc.rankedCandidates[0].candidate.rawText, '１，０００円');
+      expect(jaDisc.rankedCandidates[1].candidate.rawText, '２００円');
+
+      final ContextScoringResult jaAlt =
+          AmountContextScorer.extractAndScore('200円 または 300円');
+      expect(jaAlt.selectedCandidate, isNull);
+      expect(jaAlt.conflictKind, ScoringConflictKind.multiNominalAlternative);
+      expect(jaAlt.recommendedNextAction,
+          ScoringNextAction.requestUserCandidateChoice);
+
+      // Simplified Chinese (ZH): neutral CJK currency stays null
+      final ContextScoringResult zhSpent = AmountContextScorer.extractAndScore(
+        '今天午饭花了 35元',
+        languageHint: QuickCaptureLanguage.zh,
+      );
+      expect(zhSpent.selectedCandidate?.candidate.currencyCode, isNull);
+      expect(zhSpent.selectedCandidate?.candidate.normalizedValue, 35.0);
+      expect(zhSpent.confidence, 0.85);
+
+      final ContextScoringResult zhTotal =
+          AmountContextScorer.extractAndScore('一共 500元');
+      expect(zhTotal.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(zhTotal.selectedCandidate?.candidate.currencyCode, isNull);
+      expect(zhTotal.confidence, 1.0);
+
+      final ContextScoringResult zhYi =
+          AmountContextScorer.extractAndScore('3亿元');
+      expect(zhYi.selectedCandidate?.candidate.currencyCode, isNull);
+      expect(zhYi.selectedCandidate?.candidate.normalizedValue, 300000000.0);
+      expect(zhYi.confidence, 0.85);
+
+      final ContextScoringResult zhUnit =
+          AmountContextScorer.extractAndScore('2个 每个 10元');
+      expect(zhUnit.selectedCandidate?.role, CandidateRole.unitPrice);
+      expect(zhUnit.selectedCandidate?.candidate.normalizedValue, 10.0);
+      expect(zhUnit.confidence, 0.60);
+      expect(zhUnit.recommendedNextAction,
+          ScoringNextAction.resolveUnitMultiplicationInPhase24);
+
+      final ContextScoringResult zhDisc =
+          AmountContextScorer.extractAndScore('200元 折扣 50元');
+      expect(zhDisc.selectedCandidate, isNull);
+      expect(zhDisc.conflictKind,
+          ScoringConflictKind.discountConfirmationRequired);
+      expect(zhDisc.recommendedNextAction,
+          ScoringNextAction.resolveDiscountInPhase24);
+
+      final ContextScoringResult zhAlt =
+          AmountContextScorer.extractAndScore('200元 或者 300元');
+      expect(zhAlt.selectedCandidate, isNull);
+      expect(zhAlt.conflictKind, ScoringConflictKind.multiNominalAlternative);
+      expect(zhAlt.recommendedNextAction,
+          ScoringNextAction.requestUserCandidateChoice);
+
+      // Arabic (AR): RTL, harakat, Arabic-Indic & Eastern Arabic-Indic digits
+      final ContextScoringResult arSpent = AmountContextScorer.extractAndScore(
+        'دفعت ٢٠ ريالًا',
+        languageHint: QuickCaptureLanguage.ar,
+      );
+      expect(arSpent.selectedCandidate?.candidate.currencyCode, 'SAR');
+      expect(arSpent.selectedCandidate?.candidate.normalizedValue, 20.0);
+      expect(arSpent.confidence, 0.85);
+
+      final ContextScoringResult arTotal =
+          AmountContextScorer.extractAndScore('المجموع ۲۵۰۰۰ ريال');
+      expect(arTotal.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(arTotal.selectedCandidate?.candidate.currencyCode, 'SAR');
+      expect(arTotal.selectedCandidate?.candidate.normalizedValue, 25000.0);
+      expect(arTotal.confidence, 1.0);
+
+      final ContextScoringResult arUnit =
+          AmountContextScorer.extractAndScore('شراء ٣ تذاكر لكل واحدة ٥٠ ريال');
+      expect(arUnit.selectedCandidate?.role, CandidateRole.unitPrice);
+      expect(arUnit.selectedCandidate?.candidate.normalizedValue, 50.0);
+      expect(arUnit.confidence, 0.60);
+      expect(arUnit.recommendedNextAction,
+          ScoringNextAction.resolveUnitMultiplicationInPhase24);
+
+      final ContextScoringResult arDisc =
+          AmountContextScorer.extractAndScore('السعر ٢٠٠ ريال خصم ٥٠ ريال');
+      expect(arDisc.selectedCandidate, isNull);
+      expect(arDisc.conflictKind,
+          ScoringConflictKind.discountConfirmationRequired);
+      expect(arDisc.recommendedNextAction,
+          ScoringNextAction.resolveDiscountInPhase24);
+
+      final ContextScoringResult arAlt =
+          AmountContextScorer.extractAndScore('٢٠ ريال أو ٣٠ ريال');
+      expect(arAlt.selectedCandidate, isNull);
+      expect(arAlt.conflictKind, ScoringConflictKind.multiNominalAlternative);
+      expect(arAlt.recommendedNextAction,
+          ScoringNextAction.requestUserCandidateChoice);
+
+      const String arMixedRtl = '☕ \u200Fأنفقت ٢٠ ريالًا + １，０００円';
+      final ContextScoringResult arMixedRes =
+          AmountContextScorer.extractAndScore(arMixedRtl);
+      expect(arMixedRes.selectedCandidate, isNull);
+      expect(arMixedRes.isAmbiguous, isTrue);
+      expect(
+          arMixedRes.conflictKind, ScoringConflictKind.crossCurrencyConflict);
+      expect(arMixedRes.confidence, 0.0);
+      expect(
+        arMixedRes.rankedCandidates
+            .map((s) => s.candidate.currencyCode)
+            .toList(),
+        ['SAR', 'JPY'],
+      );
+      for (final ScoredAmountCandidate s in arMixedRes.rankedCandidates) {
+        expect(
+          arMixedRtl.substring(s.candidate.start, s.candidate.end),
+          s.candidate.rawText,
+        );
+      }
+    });
+
+    test(
+        'A4B-ADV-01: Adversarial scenarios (1-12) covering currencies, nested discount/minus, boundaries, ties, and invalids',
+        () {
+      // 1 & 2. Conflicting currencies + mixed symbols vs currency codes (zero FX).
+      for (final String cc in const [
+        'USD 20 atau 300rb',
+        '2 USD dan 3 JPY',
+        'Bayar 100 EUR dan diskon 20rb',
+        'S\$20 + USD 20',
+        '\$10 dan JPY 1000',
+      ]) {
+        final ContextScoringResult r = AmountContextScorer.extractAndScore(cc);
+        expect(r.selectedCandidate, isNull, reason: cc);
+        expect(r.isAmbiguous, isTrue, reason: cc);
+        expect(r.hasConflict, isTrue, reason: cc);
+        expect(r.conflictKind, ScoringConflictKind.crossCurrencyConflict,
+            reason: cc);
+        expect(r.confidence, 0.0, reason: cc);
+        expect(r.recommendedNextAction,
+            ScoringNextAction.requestUserCandidateChoice,
+            reason: cc);
+      }
+
+      // Same-currency mixed symbol + code ('RM 50 atau MYR 80') must NOT trigger false crossCurrencyConflict.
+      final ContextScoringResult sameMyr =
+          AmountContextScorer.extractAndScore('RM 50 atau MYR 80');
+      expect(sameMyr.selectedCandidate, isNull);
+      expect(sameMyr.isAmbiguous, isTrue);
+      expect(sameMyr.conflictKind, ScoringConflictKind.multiNominalAlternative);
+      expect(
+        sameMyr.segmentFeatureFlags,
+        isNot(contains(ContextFeatureFlag.crossCurrencyConflictCue)),
+      );
+
+      // 3. Nested discount and binary-minus interactions remain ambiguous with zero subtraction.
+      for (final String nested in const [
+        'Harga 200rb diskon 50rb - 10rb',
+        '200rb - 50rb diskon 20rb',
+      ]) {
+        final ContextScoringResult r =
+            AmountContextScorer.extractAndScore(nested);
+        expect(r.selectedCandidate, isNull, reason: nested);
+        expect(r.isAmbiguous, isTrue, reason: nested);
+        expect(r.hasConflict, isTrue, reason: nested);
+        expect(r.confidence, 0.0, reason: nested);
+        expect(
+          r.rankedCandidates.every(
+            (s) =>
+                s.candidate.normalizedValue != 140000.0 &&
+                s.candidate.normalizedValue != 150000.0 &&
+                s.candidate.normalizedValue != 130000.0,
+          ),
+          isTrue,
+          reason: nested,
+        );
+      }
+
+      // 4. D1/D2/D4 boundaries + unpaired cross-semicolon & standalone discount.
+      final ContextScoringResult d2Pct =
+          AmountContextScorer.extractAndScore('Diskon 20% dari 200rb');
+      expect(d2Pct.selectedCandidate, isNull);
+      expect(d2Pct.isAmbiguous, isTrue);
+      expect(
+          d2Pct.conflictKind, ScoringConflictKind.discountConfirmationRequired);
+      expect(d2Pct.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
+
+      // 5. OQ-A4-1 explicit total vs unitPrice variants (cue-based without multiplication check).
+      final ContextScoringResult oqTotalVariant =
+          AmountContextScorer.extractAndScore('2 botol @5000 total 15000');
+      expect(
+          oqTotalVariant.selectedCandidate?.role, CandidateRole.explicitTotal);
+      expect(
+          oqTotalVariant.selectedCandidate?.candidate.normalizedValue, 15000.0);
+      expect(oqTotalVariant.confidence, 1.0);
+      expect(oqTotalVariant.candidateRelations.single.kind,
+          CandidateRelationKind.unitPriceQuantity);
+      expect(oqTotalVariant.reasonCodes,
+          contains(ScoringReasonCode.resolvedExplicitTotalOverUnitPrice));
+
+      // 6 & 7. Quantity 1000 vs 1001 boundary (including 1001 coexisting with total).
+      final ContextScoringResult qty1000 =
+          AmountContextScorer.extractAndScore('Beli 1000 stiker @ 500');
+      expect(qty1000.selectedCandidate?.role, CandidateRole.unitPrice);
+      expect(qty1000.confidence, 0.60);
+      expect(qty1000.conflictKind, ScoringConflictKind.unitMultiplierRequired);
+
+      final ContextScoringResult qty1001WithTotal =
+          AmountContextScorer.extractAndScore(
+              'Beli 1001 stiker @ 500 total 500500');
+      expect(qty1001WithTotal.selectedCandidate, isNull);
+      expect(qty1001WithTotal.isAmbiguous, isTrue);
+      expect(qty1001WithTotal.conflictKind,
+          ScoringConflictKind.unitMultiplierQtyExceeded);
+      expect(qty1001WithTotal.confidence, 0.0);
+
+      // 8. Multiple same-tier unitPrices without quantities.
+      final ContextScoringResult multiBareUnit =
+          AmountContextScorer.extractAndScore('@5000 dan @2000');
+      expect(multiBareUnit.selectedCandidate, isNull);
+      expect(multiBareUnit.isAmbiguous, isTrue);
+      expect(multiBareUnit.conflictKind,
+          ScoringConflictKind.multiNominalAlternative);
+      expect(multiBareUnit.reasonCodes,
+          contains(ScoringReasonCode.ambiguousMultiItemUnitPrices));
+
+      // 9. Alternative connectors override otherwise selectable totals.
+      for (final String altSrc in const [
+        'Total 20rb atau 30rb',
+        'Harga sekitar 200rb',
+      ]) {
+        final ContextScoringResult r =
+            AmountContextScorer.extractAndScore(altSrc);
+        expect(r.selectedCandidate, isNull, reason: altSrc);
+        expect(r.isAmbiguous, isTrue, reason: altSrc);
+        expect(r.conflictKind, ScoringConflictKind.multiNominalAlternative,
+            reason: altSrc);
+        expect(r.confidence, 0.0, reason: altSrc);
+      }
+
+      // 10. Invalid candidate mixed with valid non-selectable vs monetary-slot invalid.
+      final ContextScoringResult nonSelInvalid =
+          AmountContextScorer.extractAndScore('3 botol -500');
+      expect(nonSelInvalid.selectableMonetaryCandidates, isEmpty);
+      expect(nonSelInvalid.selectedCandidate, isNull);
+      expect(nonSelInvalid.isAmbiguous, isTrue);
+      expect(nonSelInvalid.hasConflict, isTrue);
+      expect(nonSelInvalid.conflictKind,
+          ScoringConflictKind.invalidCandidatePresent);
+      expect(nonSelInvalid.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
+
+      final ContextScoringResult monetarySlotInvalid =
+          AmountContextScorer.extractAndScore('Bayar -5000');
+      expect(monetarySlotInvalid.selectedCandidate, isNull);
+      expect(monetarySlotInvalid.isAmbiguous, isTrue);
+      expect(monetarySlotInvalid.recommendedNextAction,
+          ScoringNextAction.requestUserManualClarification);
+
+      // 11. Standalone percentage alongside unit-like expression never auto-selects.
+      final ContextScoringResult pctUnit =
+          AmountContextScorer.extractAndScore('50% x 5000');
+      expect(pctUnit.selectedCandidate, isNull);
+      expect(pctUnit.isAmbiguous, isTrue);
+      expect(pctUnit.conflictKind,
+          ScoringConflictKind.percentageDiscountUnsupported);
+      expect(pctUnit.confidence, 0.0);
+    });
+
+    test(
+        'A4B-ZERO-01: Strict zero-arithmetic, zero-range-propagation, zero-FX, and 100x J1 determinism',
+        () {
+      // Zero scale propagation on asymmetric range '300-350rb'.
+      final ContextScoringResult range =
+          AmountContextScorer.extractAndScore('300-350rb');
+      expect(range.selectedCandidate, isNull);
+      expect(range.isAmbiguous, isTrue);
+      expect(range.conflictKind, ScoringConflictKind.binaryMinusAmbiguous);
+      expect(range.rankedCandidates.map((s) => s.candidate.normalizedValue),
+          [300.0, 350000.0]);
+
+      // No arithmetic derivation across multiplication, gross-net, or percentage discounts.
+      final ContextScoringResult unit =
+          AmountContextScorer.extractAndScore('3 x 5000');
+      expect(
+          unit.rankedCandidates
+              .every((s) => s.candidate.normalizedValue != 15000.0),
+          isTrue);
+      expect(unit.selectedCandidate?.candidate.normalizedValue, 5000.0);
+
+      final ContextScoringResult d1 =
+          AmountContextScorer.extractAndScore('Harga 200rb diskon 50rb');
+      expect(
+          d1.rankedCandidates
+              .every((s) => s.candidate.normalizedValue != 150000.0),
+          isTrue);
+      expect(d1.selectedCandidate, isNull);
+
+      final ContextScoringResult d4 =
+          AmountContextScorer.extractAndScore('Beli baju 200rb diskon 20%');
+      expect(
+        d4.rankedCandidates.every(
+          (s) =>
+              s.candidate.normalizedValue != 40000.0 &&
+              s.candidate.normalizedValue != 160000.0,
+        ),
+        isTrue,
+      );
+      expect(d4.selectedCandidate, isNull);
+
+      // J1: 100x determinism across complex multilingual & adversarial inputs.
+      for (final String src in const [
+        '2 botol @5000 total 10000',
+        'Harga 200rb diskon 50rb',
+        '200rb - 50rb jadi 150rb',
+        '☕ \u200Fأنفقت ٢٠ ريالًا + １，０００円',
+        'kamar 4 beli 2 barang 50000 total 75000 error -999',
+      ]) {
+        final ContextScoringResult baseline =
+            AmountContextScorer.extractAndScore(src);
+        for (int i = 0; i < 100; i++) {
+          expect(AmountContextScorer.extractAndScore(src), equals(baseline),
+              reason: '$src iteration=$i');
+        }
+      }
+    });
+  });
 }
