@@ -32,6 +32,12 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
 
   List<ParsedItem> _parsedResults = [];
   List<String?> _selectedWalletIds = [];
+  List<int?> _selectedCandidateIndices = [];
+  List<bool> _amountConfirmed = [];
+  List<bool> _manuallyEditedAmounts = [];
+  List<bool> _showManualAmountEditor = [];
+  List<TextEditingController> _amountEditControllers = [];
+  List<String?> _amountEditErrors = [];
   bool _isParsed = false;
   bool _isProcessing = false;
   bool _isSaving = false;
@@ -58,9 +64,146 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
 
   @override
   void dispose() {
+    _disposeAmountEditControllers();
     _inputController.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  void _disposeAmountEditControllers() {
+    for (final c in _amountEditControllers) {
+      c.dispose();
+    }
+    _amountEditControllers = [];
+  }
+
+  static bool _hasUnresolvedDiscountPair(ParsedItem item) =>
+      item.grossAmount != null && item.discountAmount != null;
+
+  static bool _needsInitialAmountGate(ParsedItem item) {
+    if (item.isNote) return false;
+    return item.requiresAmountConfirmation ||
+        item.isAmountAmbiguous ||
+        item.hasUnsupportedFraction ||
+        item.hasPercentageDiscount ||
+        _hasUnresolvedDiscountPair(item) ||
+        item.candidateAmounts.isNotEmpty ||
+        !item.amount.isFinite ||
+        item.amount <= 0;
+  }
+
+  bool _isItemAmountConfirmed(int index, ParsedItem item) {
+    if (item.isNote) return true;
+    if (item.requiresAmountConfirmation ||
+        item.isAmountAmbiguous ||
+        item.hasUnsupportedFraction ||
+        item.hasPercentageDiscount ||
+        !item.amount.isFinite ||
+        item.amount <= 0) {
+      return false;
+    }
+    if (index >= _amountConfirmed.length) return false;
+    return _amountConfirmed[index];
+  }
+
+  static ({bool isValid, double? value, bool isFraction, String? error})
+      _parseStrictIntegerAmountInput(String rawInput) {
+    final normalized =
+        MultilingualNormalizer.normalizeForParsing(rawInput).trim();
+    if (normalized.isEmpty) {
+      return (
+        isValid: false,
+        value: null,
+        isFraction: false,
+        error: 'Masukkan nominal bilangan bulat positif.',
+      );
+    }
+
+    if (!RegExp(r'^\d+(?:[.,]\d+)*$').hasMatch(normalized)) {
+      return (
+        isValid: false,
+        value: null,
+        isFraction: false,
+        error:
+            'Nominal tidak valid. Masukkan bilangan bulat positif tanpa huruf atau tanda minus.',
+      );
+    }
+
+    int? parsedInt;
+    if (RegExp(r'^\d+$').hasMatch(normalized)) {
+      parsedInt = int.tryParse(normalized);
+    } else if (RegExp(r'^[1-9]\d{0,2}(?:\.\d{3})+$').hasMatch(normalized)) {
+      parsedInt = int.tryParse(normalized.replaceAll('.', ''));
+    } else if (RegExp(r'^[1-9]\d{0,2}(?:,\d{3})+$').hasMatch(normalized)) {
+      parsedInt = int.tryParse(normalized.replaceAll(',', ''));
+    } else {
+      return (
+        isValid: false,
+        value: null,
+        isFraction: true,
+        error:
+            'Nominal pecahan belum didukung. Masukkan bilangan bulat positif.',
+      );
+    }
+
+    if (parsedInt == null) {
+      return (
+        isValid: false,
+        value: null,
+        isFraction: false,
+        error: 'Nominal melebihi batas angka yang didukung.',
+      );
+    }
+    if (parsedInt <= 0) {
+      return (
+        isValid: false,
+        value: null,
+        isFraction: false,
+        error: 'Nominal transaksi harus lebih besar dari 0.',
+      );
+    }
+
+    return (
+      isValid: true,
+      value: parsedInt.toDouble(),
+      isFraction: false,
+      error: null,
+    );
+  }
+
+  static ({
+    bool hasUnsupportedFraction,
+    String? fractionalPart,
+    String? errorMessage
+  }) _evaluateNumericFraction(double value) {
+    if (!value.isFinite) {
+      return (
+        hasUnsupportedFraction: true,
+        fractionalPart: null,
+        errorMessage: 'Nominal tidak valid. Masukkan bilangan bulat positif.',
+      );
+    }
+    final double rounded = value.roundToDouble();
+    if ((value - rounded).abs() <= 0.0001) {
+      return (
+        hasUnsupportedFraction: false,
+        fractionalPart: null,
+        errorMessage: null,
+      );
+    }
+    final fixed = value.toStringAsFixed(6);
+    final dotIdx = fixed.indexOf('.');
+    String tail = dotIdx >= 0 ? fixed.substring(dotIdx + 1) : '00';
+    while (tail.length > 2 && tail.endsWith('0')) {
+      tail = tail.substring(0, tail.length - 1);
+    }
+    final frac = '.$tail';
+    return (
+      hasUnsupportedFraction: true,
+      fractionalPart: frac,
+      errorMessage:
+          'Nominal pecahan ($frac) belum didukung pada penyimpanan saat ini. Masukkan nominal bulat.',
+    );
   }
 
   void _triggerParse() async {
@@ -92,13 +235,49 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
     final resolvedWallets = results
         .map((item) => _resolveWalletSelectionForItem(item).autoSelectedId)
         .toList();
+    final nextSelectedCandidates =
+        List<int?>.filled(results.length, null, growable: true);
+    final nextAmountConfirmed = results
+        .map((item) => !_needsInitialAmountGate(item))
+        .toList(growable: true);
+    final nextManuallyEditedAmounts =
+        List<bool>.filled(results.length, false, growable: true);
+    final nextShowEditor = results
+        .map((item) =>
+            !item.isNote &&
+            (item.hasUnsupportedFraction ||
+                item.hasPercentageDiscount ||
+                !item.amount.isFinite ||
+                item.amount <= 0 ||
+                (item.candidateAmounts.isEmpty &&
+                    _needsInitialAmountGate(item))))
+        .toList(growable: true);
+    final nextControllers = List<TextEditingController>.generate(
+      results.length,
+      (_) => TextEditingController(),
+      growable: true,
+    );
+    final nextEditErrors =
+        List<String?>.filled(results.length, null, growable: true);
 
-    if (!mounted) return;
+    if (!mounted) {
+      for (final c in nextControllers) {
+        c.dispose();
+      }
+      return;
+    }
+    _disposeAmountEditControllers();
     setState(() {
       _isProcessing = false;
       _isParsed = true;
       _parsedResults = results;
       _selectedWalletIds = resolvedWallets;
+      _selectedCandidateIndices = nextSelectedCandidates;
+      _amountConfirmed = nextAmountConfirmed;
+      _manuallyEditedAmounts = nextManuallyEditedAmounts;
+      _showManualAmountEditor = nextShowEditor;
+      _amountEditControllers = nextControllers;
+      _amountEditErrors = nextEditErrors;
     });
   }
 
@@ -136,7 +315,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
         autoSelectedId: null,
         eligibleWallets: const [],
         targetCurrency: item.detectedCurrency,
-        warningMessage: 'Tambahkan dompet di menu Sumber Dana untuk memilih dompet item ini.',
+        warningMessage:
+            'Tambahkan dompet di menu Sumber Dana untuk memilih dompet item ini.',
       );
     }
 
@@ -219,9 +399,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
   }
 
   String? _resolveCategoryIdForItem(ParsedItem item, String activeJournalId) {
-    final journalCats = widget.state.categories
-        .where((c) => c.type == item.type)
-        .toList();
+    final journalCats =
+        widget.state.categories.where((c) => c.type == item.type).toList();
     if (journalCats.isEmpty) {
       return null;
     }
@@ -263,22 +442,81 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
     if (_parsedResults.isEmpty || _isSaving) return;
     final l10n = AppLocalizations.of(context);
 
-    final invalidFractionItem = _parsedResults.where((p) => p.hasUnsupportedFraction).firstOrNull;
-    if (invalidFractionItem != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            l10n?.unsupportedFractionWarning(invalidFractionItem.description, invalidFractionItem.fractionalPart ?? '') ??
-                'Transaksi "${invalidFractionItem.description}" memiliki nominal pecahan (${invalidFractionItem.fractionalPart}) yang belum didukung. Hapus atau gunakan nominal bulat.',
+    for (int i = 0; i < _parsedResults.length; i++) {
+      final p = _parsedResults[i];
+      if (p.isNote) continue;
+
+      if (p.hasUnsupportedFraction) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              l10n?.unsupportedFractionWarning(
+                      p.description, p.fractionalPart ?? '') ??
+                  'Transaksi "${p.description}" memiliki nominal pecahan (${p.fractionalPart}) yang belum didukung. Hapus atau gunakan nominal bulat.',
+            ),
+            backgroundColor: RinariColors.expense,
           ),
-          backgroundColor: RinariColors.expense,
-        ),
-      );
-      return;
+        );
+        return;
+      }
+
+      if (p.hasPercentageDiscount) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              p.amountAmbiguityReason ??
+                  'Transaksi "${p.description}" memiliki diskon persentase (%) yang perlu diklarifikasi atau diisi nominal bulat secara manual.',
+            ),
+            backgroundColor: RinariColors.expense,
+          ),
+        );
+        return;
+      }
+
+      if (!p.amount.isFinite || p.amount <= 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              p.validationError ??
+                  p.amountAmbiguityReason ??
+                  'Nominal transaksi "${p.description}" harus berupa bilangan bulat positif lebih dari 0.',
+            ),
+            backgroundColor: RinariColors.expense,
+          ),
+        );
+        return;
+      }
+
+      final bool unresolvedGrossNet =
+          _hasUnresolvedDiscountPair(p) && !_isItemAmountConfirmed(i, p);
+      if (p.requiresAmountConfirmation ||
+          p.isAmountAmbiguous ||
+          unresolvedGrossNet ||
+          !_isItemAmountConfirmed(i, p)) {
+        final String hintMsg;
+        if (p.candidateAmounts.isNotEmpty &&
+            (i >= _selectedCandidateIndices.length ||
+                _selectedCandidateIndices[i] == null)) {
+          hintMsg =
+              'Pilih dan konfirmasi nominal untuk "${p.description}" sebelum menyimpan.';
+        } else {
+          hintMsg = p.amountAmbiguityReason ??
+              'Tekan "Konfirmasi Nominal" atau masukkan nominal bulat untuk "${p.description}" terlebih dahulu.';
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(hintMsg),
+            backgroundColor: RinariColors.expense,
+          ),
+        );
+        return;
+      }
     }
 
     final activeJId = widget.state.activeJournalIdOrNull;
-    if (activeJId == null || activeJId.isEmpty || !widget.state.hasActiveJournal) {
+    if (activeJId == null ||
+        activeJId.isEmpty ||
+        !widget.state.hasActiveJournal) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Jurnal aktif tidak ditemukan atau sudah diarsipkan.'),
@@ -292,15 +530,17 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
     if (hasFinancial && widget.state.activeWallets.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(l10n?.noActiveWalletWarning ?? 'Tidak ada dompet aktif. Buat atau aktifkan dompet terlebih dahulu.'),
+          content: Text(l10n?.noActiveWalletWarning ??
+              'Tidak ada dompet aktif. Buat atau aktifkan dompet terlebih dahulu.'),
           backgroundColor: RinariColors.expense,
         ),
       );
       return;
     }
 
-    final unconfirmedItem =
-        _parsedResults.where((p) => p.requiresDirectionConfirmation).firstOrNull;
+    final unconfirmedItem = _parsedResults
+        .where((p) => p.requiresDirectionConfirmation)
+        .firstOrNull;
     if (unconfirmedItem != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -322,7 +562,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       final resolvedCatId = _resolveCategoryIdForItem(p, activeJId);
 
       if (!p.isNote && (resolvedCatId == null || resolvedCatId.isEmpty)) {
-        final typeLabel = p.type == TransactionType.income ? 'Pemasukan' : 'Pengeluaran';
+        final typeLabel =
+            p.type == TransactionType.income ? 'Pemasukan' : 'Pengeluaran';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -337,11 +578,14 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       String resolvedWalletId = '';
       if (!p.isNote) {
         final resolution = _resolveWalletSelectionForItem(p);
-        final pickedId = (i < _selectedWalletIds.length ? _selectedWalletIds[i] : null) ??
-            resolution.autoSelectedId;
+        final pickedId =
+            (i < _selectedWalletIds.length ? _selectedWalletIds[i] : null) ??
+                resolution.autoSelectedId;
         final matchedWallet = pickedId == null
             ? null
-            : widget.state.activeWallets.where((w) => w.id == pickedId).firstOrNull;
+            : widget.state.activeWallets
+                .where((w) => w.id == pickedId)
+                .firstOrNull;
 
         if (matchedWallet == null) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -357,7 +601,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
         }
 
         if (p.detectedCurrency != null &&
-            matchedWallet.currency.toUpperCase() != p.detectedCurrency!.toUpperCase()) {
+            matchedWallet.currency.toUpperCase() !=
+                p.detectedCurrency!.toUpperCase()) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
@@ -399,8 +644,10 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
         SnackBar(
           content: Text(
             itemsToSave.length == 1
-                ? (l10n?.noteSavedSuccess(itemsToSave.first.description) ?? 'Tersimpan: ${itemsToSave.first.description}')
-                : (l10n?.multipleNotesSavedSuccess(itemsToSave.length) ?? '${itemsToSave.length} catatan berhasil disimpan'),
+                ? (l10n?.noteSavedSuccess(itemsToSave.first.description) ??
+                    'Tersimpan: ${itemsToSave.first.description}')
+                : (l10n?.multipleNotesSavedSuccess(itemsToSave.length) ??
+                    '${itemsToSave.length} catatan berhasil disimpan'),
           ),
           backgroundColor: RinariColors.brandPrimary,
           duration: const Duration(seconds: 2),
@@ -456,7 +703,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                 TextButton.icon(
                   onPressed: _openManualEntry,
                   icon: const Icon(Icons.tune, size: 16),
-                  label: Text(l10n?.manualFormButton ?? 'Form Manual', style: const TextStyle(fontSize: 13)),
+                  label: Text(l10n?.manualFormButton ?? 'Form Manual',
+                      style: const TextStyle(fontSize: 13)),
                   style: TextButton.styleFrom(
                     foregroundColor: RinariColors.textSecondaryOf(context),
                     padding: EdgeInsets.zero,
@@ -471,7 +719,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   ),
                 ),
                 IconButton(
-                  icon: Icon(Icons.close, size: 20, color: RinariColors.textSecondaryOf(context)),
+                  icon: Icon(Icons.close,
+                      size: 20, color: RinariColors.textSecondaryOf(context)),
                   onPressed: () => Navigator.pop(context),
                 ),
               ],
@@ -481,7 +730,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
             // Title
             Row(
               children: [
-                const Icon(Icons.flash_on, color: RinariColors.emerald, size: 20),
+                const Icon(Icons.flash_on,
+                    color: RinariColors.emerald, size: 20),
                 const SizedBox(width: 6),
                 Text(
                   _isParsed
@@ -520,7 +770,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   color: RinariColors.textPrimaryOf(context),
                 ),
                 decoration: InputDecoration(
-                  hintText: l10n?.quickCaptureHint ?? 'Ketik secepat bercerita...\nContoh: "Beli kopi 18k", "Warteg 25rb sama parkir 2rb"',
+                  hintText: l10n?.quickCaptureHint ??
+                      'Ketik secepat bercerita...\nContoh: "Beli kopi 18k", "Warteg 25rb sama parkir 2rb"',
                   hintStyle: RinariTypography.bodyMediumOf(context).copyWith(
                     color: RinariColors.textSecondaryOf(context),
                   ),
@@ -528,11 +779,13 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   fillColor: RinariColors.surfaceVariantOf(context),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: RinariColors.borderOf(context)),
+                    borderSide:
+                        BorderSide(color: RinariColors.borderOf(context)),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: RinariColors.borderOf(context)),
+                    borderSide:
+                        BorderSide(color: RinariColors.borderOf(context)),
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
@@ -553,7 +806,11 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                 child: ElevatedButton.icon(
                   onPressed: _isProcessing ? null : _triggerParse,
                   icon: _isProcessing
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white))
                       : const Icon(Icons.auto_awesome, size: 18),
                   label: Text(_isProcessing
                       ? (l10n?.analyzing ?? 'Menganalisis...')
@@ -565,7 +822,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
               // Suggestion Example Chips
               Text(
                 l10n?.inspirationExamples ?? 'CONTOH INSPIRASI CEPAT',
-                style: RinariTypography.labelSmallOf(context).copyWith(letterSpacing: 0.8),
+                style: RinariTypography.labelSmallOf(context)
+                    .copyWith(letterSpacing: 0.8),
               ),
               const SizedBox(height: 8),
               Wrap(
@@ -581,7 +839,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                       ),
                     ),
                     backgroundColor: RinariColors.surfaceVariantOf(context),
-                    side: BorderSide(color: RinariColors.borderOf(context), width: 0.8),
+                    side: BorderSide(
+                        color: RinariColors.borderOf(context), width: 0.8),
                     onPressed: () {
                       _inputController.text = chipText;
                       _triggerParse();
@@ -592,8 +851,10 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
             ] else ...[
               // PREVIEW STATE (Parsed Items List)
               Text(
-                l10n?.originalText(_inputController.text) ?? 'Teks Asli: "${_inputController.text}"',
-                style: RinariTypography.bodyMediumOf(context).copyWith(fontStyle: FontStyle.italic),
+                l10n?.originalText(_inputController.text) ??
+                    'Teks Asli: "${_inputController.text}"',
+                style: RinariTypography.bodyMediumOf(context)
+                    .copyWith(fontStyle: FontStyle.italic),
               ),
               const SizedBox(height: 12),
 
@@ -605,24 +866,28 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
 
               const SizedBox(height: 12),
 
-              if (!widget.state.hasDefaultWallet && _parsedResults.any((p) => !p.isNote)) ...[
+              if (!widget.state.hasDefaultWallet &&
+                  _parsedResults.any((p) => !p.isNote)) ...[
                 Container(
                   padding: const EdgeInsets.all(12),
                   margin: const EdgeInsets.only(bottom: 12),
                   decoration: BoxDecoration(
                     color: RinariColors.expense.withOpacity(0.08),
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: RinariColors.expense.withOpacity(0.25)),
+                    border: Border.all(
+                        color: RinariColors.expense.withOpacity(0.25)),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.account_balance_wallet_outlined, size: 20, color: RinariColors.expense),
+                      const Icon(Icons.account_balance_wallet_outlined,
+                          size: 20, color: RinariColors.expense),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           l10n?.noActiveWalletWarning ??
                               'Belum ada dompet aktif. Tambahkan dompet di menu Sumber Dana sebelum mencatat transaksi finansial.',
-                          style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
+                          style: RinariTypography.bodyMediumOf(context)
+                              .copyWith(fontSize: 12),
                         ),
                       ),
                     ],
@@ -647,12 +912,15 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   Expanded(
                     flex: 2,
                     child: ElevatedButton(
-                      onPressed: (_isSaving || (!widget.state.hasDefaultWallet && _parsedResults.any((p) => !p.isNote)))
+                      onPressed: (_isSaving ||
+                              (!widget.state.hasDefaultWallet &&
+                                  _parsedResults.any((p) => !p.isNote)))
                           ? null
                           : _saveAll,
                       child: Text(
                         _parsedResults.length > 1
-                            ? (l10n?.saveMultipleNotes(_parsedResults.length) ?? 'Simpan ${_parsedResults.length} Catatan')
+                            ? (l10n?.saveMultipleNotes(_parsedResults.length) ??
+                                'Simpan ${_parsedResults.length} Catatan')
                             : (l10n?.saveNote ?? 'Simpan Catatan'),
                       ),
                     ),
@@ -667,7 +935,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
     );
   }
 
-  void _updateParsedItemType(int index, ParsedItem item, TransactionType newType) {
+  void _updateParsedItemType(
+      int index, ParsedItem item, TransactionType newType) {
     final nextIsDebtRepayment =
         newType == TransactionType.income && item.isDebtRepayment;
     final nextCategoryId = QuickCaptureParser.reclassifyCategoryForType(
@@ -690,14 +959,472 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
     });
   }
 
+  void _selectAmountCandidate(
+    int index,
+    int candidateIdx,
+    ParsedItem item,
+    AmountCandidate candidate,
+  ) {
+    final frac = _evaluateNumericFraction(candidate.amount);
+    final String? validationMsg =
+        !candidate.amount.isFinite || candidate.amount <= 0
+            ? 'Nominal transaksi harus lebih besar dari 0.'
+            : frac.errorMessage;
+    final String? nextCurrency =
+        candidate.currencyCode ?? item.detectedCurrency;
+    final CurrencySource nextCurrencySource = candidate.currencyCode != null
+        ? candidate.currencySource
+        : item.currencySource;
+
+    final updatedItem = item.copyWith(
+      amount: candidate.amount,
+      detectedCurrency: nextCurrency,
+      clearDetectedCurrency: nextCurrency == null,
+      currencySource: nextCurrencySource,
+      isAmountAmbiguous: true,
+      hasUnsupportedFraction: frac.hasUnsupportedFraction,
+      fractionalPart: frac.fractionalPart,
+      clearFractionalPart: !frac.hasUnsupportedFraction,
+      validationError: validationMsg,
+      clearValidationError: validationMsg == null,
+    );
+
+    final walletResolution = _resolveWalletSelectionForItem(updatedItem);
+    final String? targetCurrency =
+        walletResolution.targetCurrency?.toUpperCase();
+    final String? prevWalletId =
+        index < _selectedWalletIds.length ? _selectedWalletIds[index] : null;
+    final prevWallet = prevWalletId == null
+        ? null
+        : widget.state.activeWallets
+            .where((w) => w.id == prevWalletId)
+            .firstOrNull;
+    final bool prevCompatible = prevWallet != null &&
+        targetCurrency != null &&
+        prevWallet.currency.toUpperCase() == targetCurrency;
+    final String? nextWalletId =
+        prevCompatible ? prevWalletId : walletResolution.autoSelectedId;
+
+    setState(() {
+      _parsedResults[index] = updatedItem;
+      while (_selectedCandidateIndices.length <= index) {
+        _selectedCandidateIndices.add(null);
+      }
+      _selectedCandidateIndices[index] = candidateIdx;
+      while (_amountConfirmed.length <= index) {
+        _amountConfirmed.add(false);
+      }
+      // Selecting a candidate never implicitly confirms; prior confirmation is invalidated.
+      _amountConfirmed[index] = false;
+      while (_manuallyEditedAmounts.length <= index) {
+        _manuallyEditedAmounts.add(false);
+      }
+      _manuallyEditedAmounts[index] = false;
+      while (_selectedWalletIds.length <= index) {
+        _selectedWalletIds.add(null);
+      }
+      _selectedWalletIds[index] = nextWalletId;
+      while (_amountEditErrors.length <= index) {
+        _amountEditErrors.add(null);
+      }
+      _amountEditErrors[index] = null;
+    });
+  }
+
+  void _confirmSelectedCandidate(int index, ParsedItem item) {
+    if (item.candidateAmounts.isNotEmpty &&
+        (index >= _selectedCandidateIndices.length ||
+            _selectedCandidateIndices[index] == null)) {
+      return;
+    }
+    final frac = _evaluateNumericFraction(item.amount);
+    if (!item.amount.isFinite ||
+        item.amount <= 0 ||
+        frac.hasUnsupportedFraction ||
+        item.hasPercentageDiscount) {
+      return;
+    }
+    setState(() {
+      _parsedResults[index] = item.copyWith(
+        isAmountAmbiguous: false,
+        hasUnsupportedFraction: false,
+        hasPercentageDiscount: false,
+        clearAmountAmbiguityReason: true,
+        clearValidationError: true,
+        clearFractionalPart: true,
+      );
+      while (_amountConfirmed.length <= index) {
+        _amountConfirmed.add(false);
+      }
+      _amountConfirmed[index] = true;
+      while (_amountEditErrors.length <= index) {
+        _amountEditErrors.add(null);
+      }
+      _amountEditErrors[index] = null;
+    });
+  }
+
+  void _applyManualAmount(int index, ParsedItem item) {
+    final controller = index < _amountEditControllers.length
+        ? _amountEditControllers[index]
+        : null;
+    final rawInput = controller?.text ?? '';
+    final parsed = _parseStrictIntegerAmountInput(rawInput);
+
+    if (!parsed.isValid || parsed.value == null) {
+      setState(() {
+        while (_amountEditErrors.length <= index) {
+          _amountEditErrors.add(null);
+        }
+        _amountEditErrors[index] = parsed.error;
+      });
+      return;
+    }
+
+    final updatedItem = item.copyWith(
+      amount: parsed.value!,
+      isAmountAmbiguous: false,
+      hasUnsupportedFraction: false,
+      hasPercentageDiscount: false,
+      clearAmountAmbiguityReason: true,
+      clearValidationError: true,
+      clearFractionalPart: true,
+    );
+
+    setState(() {
+      _parsedResults[index] = updatedItem;
+      while (_selectedCandidateIndices.length <= index) {
+        _selectedCandidateIndices.add(null);
+      }
+      _selectedCandidateIndices[index] = null;
+      while (_amountConfirmed.length <= index) {
+        _amountConfirmed.add(false);
+      }
+      _amountConfirmed[index] = true;
+      while (_manuallyEditedAmounts.length <= index) {
+        _manuallyEditedAmounts.add(false);
+      }
+      _manuallyEditedAmounts[index] = true;
+      while (_showManualAmountEditor.length <= index) {
+        _showManualAmountEditor.add(false);
+      }
+      _showManualAmountEditor[index] = false;
+      while (_amountEditErrors.length <= index) {
+        _amountEditErrors.add(null);
+      }
+      _amountEditErrors[index] = null;
+    });
+  }
+
+  void _removeParsedItemAt(int index) {
+    setState(() {
+      _parsedResults.removeAt(index);
+      if (index < _selectedWalletIds.length) {
+        _selectedWalletIds.removeAt(index);
+      }
+      if (index < _selectedCandidateIndices.length) {
+        _selectedCandidateIndices.removeAt(index);
+      }
+      if (index < _amountConfirmed.length) {
+        _amountConfirmed.removeAt(index);
+      }
+      if (index < _manuallyEditedAmounts.length) {
+        _manuallyEditedAmounts.removeAt(index);
+      }
+      if (index < _showManualAmountEditor.length) {
+        _showManualAmountEditor.removeAt(index);
+      }
+      if (index < _amountEditControllers.length) {
+        _amountEditControllers.removeAt(index).dispose();
+      }
+      if (index < _amountEditErrors.length) {
+        _amountEditErrors.removeAt(index);
+      }
+    });
+  }
+
+  Widget _buildAmountConfirmationBanner(
+    int index,
+    ParsedItem item,
+    String previewCurrency,
+    bool isDark,
+  ) {
+    final bool hasDiscountPair = _hasUnresolvedDiscountPair(item);
+    final bool isManuallyCorrected =
+        index < _manuallyEditedAmounts.length && _manuallyEditedAmounts[index];
+    final double? computedNet =
+        hasDiscountPair ? (item.grossAmount! - item.discountAmount!) : null;
+    final bool hasNonPositiveNet =
+        !isManuallyCorrected && computedNet != null && computedNet <= 0;
+    final bool isConfirmed = _isItemAmountConfirmed(index, item);
+    final int? selectedCandIdx = index < _selectedCandidateIndices.length
+        ? _selectedCandidateIndices[index]
+        : null;
+    final bool showEditor = index < _showManualAmountEditor.length &&
+        _showManualAmountEditor[index];
+    final String? editError =
+        index < _amountEditErrors.length ? _amountEditErrors[index] : null;
+    final TextEditingController? editController =
+        index < _amountEditControllers.length
+            ? _amountEditControllers[index]
+            : null;
+    final bool canConfirmCandidate = item.candidateAmounts.isNotEmpty &&
+        selectedCandIdx != null &&
+        item.amount.isFinite &&
+        item.amount > 0 &&
+        !item.hasUnsupportedFraction &&
+        !item.hasPercentageDiscount;
+
+    final Color bannerBorderColor = isConfirmed
+        ? RinariColors.income.withOpacity(0.4)
+        : (item.hasUnsupportedFraction || hasNonPositiveNet
+            ? RinariColors.expense.withOpacity(0.4)
+            : RinariColors.warning.withOpacity(0.45));
+    final Color bannerBgColor = isConfirmed
+        ? (isDark
+            ? RinariColors.income.withOpacity(0.12)
+            : RinariColors.incomeLight)
+        : (item.hasUnsupportedFraction || hasNonPositiveNet
+            ? (isDark
+                ? RinariColors.expense.withOpacity(0.14)
+                : RinariColors.expenseLight)
+            : (isDark
+                ? RinariColors.warning.withOpacity(0.12)
+                : const Color(0xFFFFF8E1)));
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: bannerBgColor,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: bannerBorderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isConfirmed
+                    ? Icons.check_circle_outline
+                    : (item.hasUnsupportedFraction || hasNonPositiveNet
+                        ? Icons.warning_amber_rounded
+                        : Icons.tune_rounded),
+                size: 16,
+                color: isConfirmed
+                    ? RinariColors.income
+                    : (item.hasUnsupportedFraction || hasNonPositiveNet
+                        ? RinariColors.expense
+                        : RinariColors.warning),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  isConfirmed
+                      ? 'Nominal Terkonfirmasi'
+                      : (item.validationError ??
+                          item.amountAmbiguityReason ??
+                          'Perlu Konfirmasi Nominal'),
+                  style: RinariTypography.labelSmallOf(context).copyWith(
+                    color: isConfirmed
+                        ? RinariColors.income
+                        : (item.hasUnsupportedFraction || hasNonPositiveNet
+                            ? RinariColors.expense
+                            : RinariColors.textPrimaryOf(context)),
+                    fontWeight: FontWeight.w600,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (hasDiscountPair && !isManuallyCorrected) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Bruto: ${CurrencyFormatter.format(item.grossAmount!, currency: previewCurrency)} • '
+              'Diskon: ${CurrencyFormatter.format(item.discountAmount!, currency: previewCurrency)}',
+              style: RinariTypography.bodyMediumOf(context).copyWith(
+                fontSize: 11,
+                color: RinariColors.textSecondaryOf(context),
+              ),
+            ),
+            Text(
+              'Rumus diskon: ${CurrencyFormatter.format(item.grossAmount!, currency: previewCurrency)} - '
+              '${CurrencyFormatter.format(item.discountAmount!, currency: previewCurrency)} = '
+              '${computedNet! >= 0 ? CurrencyFormatter.format(computedNet, currency: previewCurrency) : '-${CurrencyFormatter.format(computedNet.abs(), currency: previewCurrency)}'}',
+              style: RinariTypography.labelSmallOf(context).copyWith(
+                fontSize: 11,
+                color: hasNonPositiveNet
+                    ? RinariColors.expense
+                    : RinariColors.textPrimaryOf(context),
+              ),
+            ),
+          ] else if (hasDiscountPair && isManuallyCorrected) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Nominal disesuaikan manual menjadi ${CurrencyFormatter.format(item.amount, currency: previewCurrency)} (menggantikan referensi diskon sebelumnya).',
+              style: RinariTypography.bodyMediumOf(context).copyWith(
+                fontSize: 11,
+                color: RinariColors.textSecondaryOf(context),
+              ),
+            ),
+          ],
+          if (item.hasPercentageDiscount) ...[
+            const SizedBox(height: 6),
+            Text(
+              item.grossAmount != null
+                  ? 'Diskon persentase (%) terdeteksi pada bruto ${CurrencyFormatter.format(item.grossAmount!, currency: previewCurrency)}. '
+                      'Potongan % tidak dihitung otomatis; masukkan nominal akhir bulat.'
+                  : 'Diskon persentase (%) terdeteksi dan tidak dihitung otomatis. Masukkan nominal akhir bulat.',
+              style: RinariTypography.bodyMediumOf(context).copyWith(
+                fontSize: 11,
+                color: RinariColors.expense,
+              ),
+            ),
+          ],
+          if (item.candidateAmounts.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: item.candidateAmounts.asMap().entries.map((entry) {
+                final candIdx = entry.key;
+                final cand = entry.value;
+                final candCurr = cand.currencyCode ?? previewCurrency;
+                final formattedAmount = CurrencyFormatter.format(
+                  cand.amount,
+                  currency: candCurr,
+                  decimalDigits:
+                      (cand.amount - cand.amount.roundToDouble()).abs() > 0.0001
+                          ? 2
+                          : null,
+                );
+                final labelText = cand.roleLabel != null
+                    ? '${cand.roleLabel}: $formattedAmount'
+                    : formattedAmount;
+                final bool isSelected = selectedCandIdx == candIdx;
+                return ChoiceChip(
+                  label: Text(
+                    labelText,
+                    style: RinariTypography.labelSmallOf(context).copyWith(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: isSelected
+                          ? RinariColors.brandPrimary
+                          : RinariColors.textPrimaryOf(context),
+                    ),
+                  ),
+                  selected: isSelected,
+                  onSelected: (_) =>
+                      _selectAmountCandidate(index, candIdx, item, cand),
+                );
+              }).toList(),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              if (item.candidateAmounts.isNotEmpty && !isConfirmed)
+                OutlinedButton.icon(
+                  onPressed: canConfirmCandidate
+                      ? () => _confirmSelectedCandidate(index, item)
+                      : null,
+                  icon: const Icon(Icons.check, size: 14),
+                  label: const Text('Konfirmasi Nominal',
+                      style: TextStyle(fontSize: 11)),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: RinariColors.income,
+                    side: BorderSide(
+                      color: canConfirmCandidate
+                          ? RinariColors.income
+                          : RinariColors.borderOf(context),
+                    ),
+                  ),
+                ),
+              TextButton.icon(
+                onPressed: () {
+                  setState(() {
+                    while (_showManualAmountEditor.length <= index) {
+                      _showManualAmountEditor.add(false);
+                    }
+                    _showManualAmountEditor[index] = !showEditor;
+                    while (_amountEditErrors.length <= index) {
+                      _amountEditErrors.add(null);
+                    }
+                    _amountEditErrors[index] = null;
+                  });
+                },
+                icon: const Icon(Icons.edit_outlined, size: 14),
+                label: Text(
+                  showEditor ? 'Tutup Edit Manual' : 'Edit Nominal',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                ),
+              ),
+            ],
+          ),
+          if (showEditor && editController != null) ...[
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: ValueKey('qc_manual_amount_input_$index'),
+                    controller: editController,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      labelText: 'Nominal bulat ($previewCurrency)',
+                      hintText: 'Contoh: 150000',
+                      errorText: editError,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  key: ValueKey('qc_apply_manual_amount_$index'),
+                  onPressed: () => _applyManualAmount(index, item),
+                  style: ElevatedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                  ),
+                  child: const Text('Terapkan', style: TextStyle(fontSize: 11)),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildParsedItemCard(int index, ParsedItem item) {
     final category = CategoryItem.getById(item.categoryId);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final walletResolution = _resolveWalletSelectionForItem(item);
-    final selectedWalletId =
-        index < _selectedWalletIds.length ? _selectedWalletIds[index] : walletResolution.autoSelectedId;
+    final selectedWalletId = index < _selectedWalletIds.length
+        ? _selectedWalletIds[index]
+        : walletResolution.autoSelectedId;
     final selectedWallet = selectedWalletId != null
-        ? widget.state.activeWallets.where((w) => w.id == selectedWalletId).firstOrNull
+        ? widget.state.activeWallets
+            .where((w) => w.id == selectedWalletId)
+            .firstOrNull
         : null;
     final previewCurrency = item.detectedCurrency ??
         selectedWallet?.currency ??
@@ -705,25 +1432,47 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
             ? widget.state.activeCurrencies.first
             : widget.state.currencyCode);
     final bool needsDirectionConfirm = item.requiresDirectionConfirmation;
+    final bool needsAmountConfirm = !item.isNote &&
+        (item.requiresAmountConfirmation ||
+            item.isAmountAmbiguous ||
+            item.hasUnsupportedFraction ||
+            item.hasPercentageDiscount ||
+            (_hasUnresolvedDiscountPair(item) &&
+                !_isItemAmountConfirmed(index, item)) ||
+            !_isItemAmountConfirmed(index, item));
+    final bool showAmountGateBanner = !item.isNote &&
+        (needsAmountConfirm ||
+            item.candidateAmounts.isNotEmpty ||
+            _hasUnresolvedDiscountPair(item));
     final typeDescription = needsDirectionConfirm
         ? 'Perlu Konfirmasi Arah • Keyakinan ${(item.confidence * 100).round()}%'
         : (item.isDebtRepayment
             ? 'Pelunasan Piutang • Pemasukan'
             : '${category.name} • ${item.type == TransactionType.expense ? "Pengeluaran" : "Pemasukan"}');
-    final methodTag = item.paymentMethod != null ? ' • ${_paymentMethodLabel(item.paymentMethod!)}' : '';
+    final methodTag = item.paymentMethod != null
+        ? ' • ${_paymentMethodLabel(item.paymentMethod!)}'
+        : '';
     final l10n = AppLocalizations.of(context);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: item.isNote ? RinariColors.surfaceParchmentOf(context) : RinariColors.surfaceVariantOf(context),
+        color: item.isNote
+            ? RinariColors.surfaceParchmentOf(context)
+            : RinariColors.surfaceVariantOf(context),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: (needsDirectionConfirm || (!item.isNote && selectedWallet == null))
+          color: (needsDirectionConfirm ||
+                  needsAmountConfirm ||
+                  (!item.isNote && selectedWallet == null))
               ? RinariColors.expense
               : RinariColors.borderOf(context),
-          width: (needsDirectionConfirm || (!item.isNote && selectedWallet == null)) ? 1.5 : 1.0,
+          width: (needsDirectionConfirm ||
+                  needsAmountConfirm ||
+                  (!item.isNote && selectedWallet == null))
+              ? 1.5
+              : 1.0,
         ),
       ),
       child: Column(
@@ -735,7 +1484,9 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               margin: const EdgeInsets.only(bottom: 10),
               decoration: BoxDecoration(
-                color: isDark ? RinariColors.expense.withOpacity(0.14) : RinariColors.expenseLight,
+                color: isDark
+                    ? RinariColors.expense.withOpacity(0.14)
+                    : RinariColors.expenseLight,
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Column(
@@ -744,14 +1495,16 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(Icons.help_outline, size: 16, color: RinariColors.expense),
+                      const Icon(Icons.help_outline,
+                          size: 16, color: RinariColors.expense),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
                           item.ambiguityReason ??
                               l10n?.ambiguousWarning ??
                               'Arah transaksi belum jelas. Pilih salah satu:',
-                          style: RinariTypography.labelSmallOf(context).copyWith(color: RinariColors.expense),
+                          style: RinariTypography.labelSmallOf(context)
+                              .copyWith(color: RinariColors.expense),
                         ),
                       ),
                     ],
@@ -763,22 +1516,26 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                     alignment: WrapAlignment.end,
                     children: [
                       OutlinedButton(
-                        onPressed: () => _updateParsedItemType(index, item, TransactionType.expense),
+                        onPressed: () => _updateParsedItemType(
+                            index, item, TransactionType.expense),
                         style: OutlinedButton.styleFrom(
                           visualDensity: VisualDensity.compact,
                           side: const BorderSide(color: RinariColors.expense),
                           foregroundColor: RinariColors.expense,
                         ),
-                        child: Text(l10n?.expense ?? 'Pengeluaran', style: const TextStyle(fontSize: 11)),
+                        child: Text(l10n?.expense ?? 'Pengeluaran',
+                            style: const TextStyle(fontSize: 11)),
                       ),
                       OutlinedButton(
-                        onPressed: () => _updateParsedItemType(index, item, TransactionType.income),
+                        onPressed: () => _updateParsedItemType(
+                            index, item, TransactionType.income),
                         style: OutlinedButton.styleFrom(
                           visualDensity: VisualDensity.compact,
                           side: const BorderSide(color: RinariColors.income),
                           foregroundColor: RinariColors.income,
                         ),
-                        child: Text(l10n?.income ?? 'Pemasukan', style: const TextStyle(fontSize: 11)),
+                        child: Text(l10n?.income ?? 'Pemasukan',
+                            style: const TextStyle(fontSize: 11)),
                       ),
                     ],
                   ),
@@ -795,10 +1552,16 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                 height: 36,
                 decoration: BoxDecoration(
                   color: item.isNote
-                      ? (isDark ? RinariColors.note.withOpacity(0.2) : RinariColors.noteLight)
+                      ? (isDark
+                          ? RinariColors.note.withOpacity(0.2)
+                          : RinariColors.noteLight)
                       : (item.type == TransactionType.expense
-                          ? (isDark ? RinariColors.expense.withOpacity(0.2) : RinariColors.expenseLight)
-                          : (isDark ? RinariColors.income.withOpacity(0.2) : RinariColors.incomeLight)),
+                          ? (isDark
+                              ? RinariColors.expense.withOpacity(0.2)
+                              : RinariColors.expenseLight)
+                          : (isDark
+                              ? RinariColors.income.withOpacity(0.2)
+                              : RinariColors.incomeLight)),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
@@ -806,7 +1569,9 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   size: 18,
                   color: item.isNote
                       ? RinariColors.note
-                      : (item.type == TransactionType.expense ? RinariColors.expense : RinariColors.income),
+                      : (item.type == TransactionType.expense
+                          ? RinariColors.expense
+                          : RinariColors.income),
                 ),
               ),
               const SizedBox(width: 10),
@@ -818,10 +1583,12 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   children: [
                     Text(
                       item.description,
-                      textDirection: MultilingualNormalizer.containsRtl(item.description)
-                          ? TextDirection.rtl
-                          : null,
-                      style: RinariTypography.titleMediumOf(context).copyWith(fontSize: 15),
+                      textDirection:
+                          MultilingualNormalizer.containsRtl(item.description)
+                              ? TextDirection.rtl
+                              : null,
+                      style: RinariTypography.titleMediumOf(context)
+                          .copyWith(fontSize: 15),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -829,7 +1596,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                       item.isNote
                           ? 'Financial Note'
                           : '$typeDescription$methodTag',
-                      style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
+                      style: RinariTypography.bodyMediumOf(context)
+                          .copyWith(fontSize: 12),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -844,9 +1612,20 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerRight,
                   child: Text(
-                    CurrencyFormatter.format(item.amount, currency: previewCurrency),
+                    item.amount.isFinite
+                        ? (item.amount < 0
+                            ? '-${CurrencyFormatter.format(item.amount.abs(), currency: previewCurrency, decimalDigits: item.hasUnsupportedFraction ? 2 : null)}'
+                            : CurrencyFormatter.format(
+                                item.amount,
+                                currency: previewCurrency,
+                                decimalDigits:
+                                    item.hasUnsupportedFraction ? 2 : null,
+                              ))
+                        : '0',
                     style: RinariTypography.financialAmount.copyWith(
-                      color: item.type == TransactionType.expense ? RinariColors.expense : RinariColors.income,
+                      color: item.type == TransactionType.expense
+                          ? RinariColors.expense
+                          : RinariColors.income,
                     ),
                   ),
                 ),
@@ -854,15 +1633,9 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
               // Delete parsed item if multi
               if (_parsedResults.length > 1)
                 IconButton(
-                  icon: Icon(Icons.close, size: 16, color: RinariColors.textSecondaryOf(context)),
-                  onPressed: () {
-                    setState(() {
-                      _parsedResults.removeAt(index);
-                      if (index < _selectedWalletIds.length) {
-                        _selectedWalletIds.removeAt(index);
-                      }
-                    });
-                  },
+                  icon: Icon(Icons.close,
+                      size: 16, color: RinariColors.textSecondaryOf(context)),
+                  onPressed: () => _removeParsedItemAt(index),
                 ),
             ],
           ),
@@ -873,11 +1646,15 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
             if (walletResolution.eligibleWallets.isEmpty)
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
-                  color: isDark ? RinariColors.expense.withOpacity(0.14) : RinariColors.expenseLight,
+                  color: isDark
+                      ? RinariColors.expense.withOpacity(0.14)
+                      : RinariColors.expenseLight,
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: RinariColors.expense.withOpacity(0.35)),
+                  border:
+                      Border.all(color: RinariColors.expense.withOpacity(0.35)),
                 ),
                 child: Text(
                   walletResolution.warningMessage ??
@@ -889,7 +1666,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                 ),
               )
             else ...[
-              if (walletResolution.warningMessage != null && selectedWallet == null)
+              if (walletResolution.warningMessage != null &&
+                  selectedWallet == null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: Text(
@@ -901,21 +1679,25 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   ),
                 ),
               DropdownButtonFormField<String>(
-                value: walletResolution.eligibleWallets.any((w) => w.id == selectedWalletId)
+                value: walletResolution.eligibleWallets
+                        .any((w) => w.id == selectedWalletId)
                     ? selectedWalletId
                     : null,
                 isExpanded: true,
                 isDense: true,
                 decoration: InputDecoration(
                   isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  labelText: 'Dompet (${walletResolution.targetCurrency ?? "Pilih Mata Uang"})',
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  labelText:
+                      'Dompet (${walletResolution.targetCurrency ?? "Pilih Mata Uang"})',
                   labelStyle: RinariTypography.labelSmallOf(context),
                 ),
                 hint: Text(
                   'Pilih dompet (${walletResolution.targetCurrency ?? "Mata uang sesuai"})',
                   overflow: TextOverflow.ellipsis,
-                  style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
+                  style: RinariTypography.bodyMediumOf(context)
+                      .copyWith(fontSize: 12),
                 ),
                 items: walletResolution.eligibleWallets.map((w) {
                   return DropdownMenuItem<String>(
@@ -960,7 +1742,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   ),
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
                 ),
@@ -968,35 +1751,9 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
             ],
           ],
 
-          if (item.hasUnsupportedFraction) ...[
-            const SizedBox(height: 8),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: isDark ? RinariColors.expense.withOpacity(0.14) : RinariColors.expenseLight,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: RinariColors.expense.withOpacity(0.3)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.warning_amber_rounded, size: 14, color: RinariColors.expense),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      item.validationError ??
-                          'Nominal pecahan (${item.fractionalPart}) belum didukung pada penyimpanan saat ini. Gunakan nominal bulat.',
-                      style: RinariTypography.labelSmallOf(context).copyWith(
-                        color: RinariColors.expense,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+          if (showAmountGateBanner)
+            _buildAmountConfirmationBanner(
+                index, item, previewCurrency, isDark),
         ],
       ),
     );

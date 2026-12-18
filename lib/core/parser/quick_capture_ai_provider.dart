@@ -26,7 +26,8 @@ class QuickCaptureAiRequest {
     List<String>? allowedCategoryIds,
   }) {
     final cleanedControl = rawText
-        .replaceAll(RegExp(r'[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]'), ' ')
+        .replaceAll(
+            RegExp(r'[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]'), ' ')
         .trim();
     final boundedText = cleanedControl.length > maxRawTextLength
         ? cleanedControl.substring(0, maxRawTextLength)
@@ -40,7 +41,8 @@ class QuickCaptureAiRequest {
       }
     }
 
-    final defaultCategoryIds = CategoryItem.defaultCategories.map((c) => c.id).toList(growable: false);
+    final defaultCategoryIds =
+        CategoryItem.defaultCategories.map((c) => c.id).toList(growable: false);
 
     return QuickCaptureAiRequest._(
       rawText: boundedText,
@@ -94,7 +96,8 @@ class QuickCaptureAiResponse {
 /// Client builds must NEVER hold a direct Gemini API key.
 abstract class QuickCaptureAiProvider {
   bool get isConfigured;
-  Future<QuickCaptureAiResponse> parseComplexInput(QuickCaptureAiRequest request);
+  Future<QuickCaptureAiResponse> parseComplexInput(
+      QuickCaptureAiRequest request);
 }
 
 /// Safe default provider when no authenticated backend proxy is configured.
@@ -106,7 +109,8 @@ class DisabledGeminiAiProvider implements QuickCaptureAiProvider {
   bool get isConfigured => false;
 
   @override
-  Future<QuickCaptureAiResponse> parseComplexInput(QuickCaptureAiRequest request) async {
+  Future<QuickCaptureAiResponse> parseComplexInput(
+      QuickCaptureAiRequest request) async {
     return const QuickCaptureAiResponse(
       usedRemoteAi: false,
       providerName: 'disabled_offline_fallback',
@@ -129,10 +133,12 @@ class QuickCaptureLocalValidator {
     QuickCaptureAiCandidate candidate, {
     required String originalInputText,
   }) {
-    final normalizedOriginal = MultilingualNormalizer.normalizeForParsing(originalInputText);
+    final normalizedOriginal =
+        MultilingualNormalizer.normalizeForParsing(originalInputText);
     final rawSeg = (candidate.rawSegment ?? candidate.description).trim();
     final desc = candidate.description.trim();
-    final detectedLang = MultilingualNormalizer.detectLanguage(rawSeg.isNotEmpty ? rawSeg : desc);
+    final detectedLang = MultilingualNormalizer.detectLanguage(
+        rawSeg.isNotEmpty ? rawSeg : desc);
 
     if (candidate.isNote || candidate.type == TransactionType.note) {
       if (desc.isEmpty && rawSeg.isEmpty) return null;
@@ -173,7 +179,8 @@ class QuickCaptureLocalValidator {
 
     String? safeCurrency;
     CurrencySource currencySource = CurrencySource.none;
-    if (candidate.detectedCurrency != null && candidate.detectedCurrency!.trim().isNotEmpty) {
+    if (candidate.detectedCurrency != null &&
+        candidate.detectedCurrency!.trim().isNotEmpty) {
       final upper = candidate.detectedCurrency!.trim().toUpperCase();
       if (RegExp(r'^[A-Z]{3}$').hasMatch(upper)) {
         safeCurrency = upper;
@@ -181,7 +188,8 @@ class QuickCaptureLocalValidator {
       }
     }
 
-    final safeCategoryId = _validateCategoryId(candidate.categoryId, candidate.type);
+    final safeCategoryId =
+        _validateCategoryId(candidate.categoryId, candidate.type);
     final clampedConfidence = candidate.confidence.clamp(0.0, 1.0);
     final bool lowConfidence =
         clampedConfidence < ParsedItem.confidenceConfirmationThreshold;
@@ -190,7 +198,9 @@ class QuickCaptureLocalValidator {
     return ParsedItem(
       description: desc.isNotEmpty
           ? desc
-          : (candidate.type == TransactionType.income ? 'Pemasukan' : 'Pengeluaran'),
+          : (candidate.type == TransactionType.income
+              ? 'Pemasukan'
+              : 'Pengeluaran'),
       amount: amount,
       type: candidate.type,
       categoryId: safeCategoryId,
@@ -210,14 +220,16 @@ class QuickCaptureLocalValidator {
       detectedCurrency: safeCurrency,
       currencySource: currencySource,
       paymentMethod: candidate.paymentMethod,
-      isDebtRepayment: candidate.isDebtRepayment && candidate.type == TransactionType.income,
+      isDebtRepayment:
+          candidate.isDebtRepayment && candidate.type == TransactionType.income,
       detectedLanguage: detectedLang,
       confidence: clampedConfidence,
       parserSource: 'gemini_validated',
     );
   }
 
-  static String _validateCategoryId(String candidateCategoryId, TransactionType type) {
+  static String _validateCategoryId(
+      String candidateCategoryId, TransactionType type) {
     final matchingDefaults = CategoryItem.defaultCategories.where(
       (c) => c.id == candidateCategoryId && c.type == type,
     );
@@ -255,6 +267,150 @@ class HybridQuickCaptureEngine {
     this.aiProvider = const DisabledGeminiAiProvider(),
   });
 
+  static bool hasLocalFinancialProtection(ParsedItem item) {
+    final distinctCurrencies = item.candidateAmounts
+        .map((c) => c.currencyCode?.trim().toUpperCase())
+        .whereType<String>()
+        .where((code) => code.isNotEmpty)
+        .toSet();
+    return item.isAmountAmbiguous ||
+        item.requiresAmountConfirmation ||
+        item.hasUnsupportedFraction ||
+        item.hasPercentageDiscount ||
+        item.grossAmount != null ||
+        item.discountAmount != null ||
+        item.candidateAmounts.isNotEmpty ||
+        distinctCurrencies.length >= 2;
+  }
+
+  static bool _hasMonetaryDisagreement(
+      ParsedItem localItem, ParsedItem aiItem) {
+    if (!localItem.isNote && aiItem.isNote) {
+      return true;
+    }
+    if (localItem.amount.isFinite &&
+        localItem.amount > 0 &&
+        (localItem.amount - aiItem.amount).abs() > 0.0001) {
+      return true;
+    }
+    final localCurrency = localItem.detectedCurrency?.trim().toUpperCase();
+    final aiCurrency = aiItem.detectedCurrency?.trim().toUpperCase();
+    if (localCurrency != null &&
+        localCurrency.isNotEmpty &&
+        aiCurrency != null &&
+        aiCurrency.isNotEmpty &&
+        localCurrency != aiCurrency) {
+      return true;
+    }
+    return false;
+  }
+
+  static bool _hasConcreteLocalMonetaryTransaction(ParsedItem item) =>
+      !item.isNote && item.amount.isFinite && item.amount > 0;
+
+  static String _normalizeSegmentKey(String raw) =>
+      raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+  /// Aligns AI candidates 1-to-1 to local items strictly via distinct
+  /// source-segment provenance (`rawSegment`). Returns `null` whenever alignment
+  /// is uncertain so multi-item AI order/boundary mismatches never
+  /// cross-contaminate transactions.
+  static List<ParsedItem>? _alignMultiItemsByProvenance(
+    List<ParsedItem> localItems,
+    List<ParsedItem> aiItems,
+  ) {
+    if (localItems.length != aiItems.length || localItems.isEmpty) {
+      return null;
+    }
+
+    final Map<String, int> aiIndexBySeg = <String, int>{};
+    for (int i = 0; i < aiItems.length; i++) {
+      final String key = _normalizeSegmentKey(aiItems[i].rawSegment);
+      if (key.isEmpty || aiIndexBySeg.containsKey(key)) {
+        return null;
+      }
+      aiIndexBySeg[key] = i;
+    }
+
+    final Set<String> seenLocalKeys = <String>{};
+    final List<ParsedItem> aligned = <ParsedItem>[];
+    for (final local in localItems) {
+      final String key = _normalizeSegmentKey(local.rawSegment);
+      if (key.isEmpty || !seenLocalKeys.add(key)) {
+        return null;
+      }
+      final int? matchedIdx = aiIndexBySeg[key];
+      if (matchedIdx == null) {
+        return null;
+      }
+      aligned.add(aiItems[matchedIdx]);
+    }
+
+    return aligned;
+  }
+
+  static ParsedItem _mergeProtectedLocalWithAiContext(
+    ParsedItem localItem,
+    ParsedItem aiItem, {
+    required bool forceMonetaryClarification,
+  }) {
+    final bool keepLocalAmountDispute =
+        forceMonetaryClarification || hasLocalFinancialProtection(localItem);
+    // Security/integrity invariant: whenever AI disagrees monetarily, NEVER
+    // copy AI direction, category, confidence, payment method, or debt metadata.
+    final bool allowAiDirectionContext = !forceMonetaryClarification &&
+        localItem.isAmbiguous &&
+        !aiItem.isAmbiguous &&
+        !aiItem.isNote;
+
+    final TransactionType resolvedType =
+        allowAiDirectionContext ? aiItem.type : localItem.type;
+    final String resolvedCategory =
+        allowAiDirectionContext ? aiItem.categoryId : localItem.categoryId;
+    final bool resolvedDirectionAmbiguous =
+        allowAiDirectionContext ? false : localItem.isAmbiguous;
+    final bool resolvedDirectionConflict =
+        allowAiDirectionContext ? false : localItem.hasDirectionConflict;
+    final String? resolvedDirectionReason =
+        allowAiDirectionContext ? null : localItem.ambiguityReason;
+    final double resolvedConfidence =
+        allowAiDirectionContext ? aiItem.confidence : localItem.confidence;
+    final WalletType? resolvedPaymentMethod = forceMonetaryClarification
+        ? localItem.paymentMethod
+        : (localItem.paymentMethod ?? aiItem.paymentMethod);
+    final String resolvedDescription = (aiItem.description.trim().isNotEmpty &&
+            !hasLocalFinancialProtection(localItem) &&
+            !forceMonetaryClarification)
+        ? aiItem.description.trim()
+        : localItem.description;
+
+    final String? disagreementReason = forceMonetaryClarification &&
+            localItem.amountAmbiguityReason == null
+        ? 'Hasil nominal AI berbeda dengan analisis lokal. Periksa dan konfirmasi nominal yang benar.'
+        : localItem.amountAmbiguityReason;
+
+    return localItem.copyWith(
+      description: resolvedDescription,
+      type: resolvedType,
+      categoryId: resolvedCategory,
+      isAmbiguous: resolvedDirectionAmbiguous,
+      hasDirectionConflict: resolvedDirectionConflict,
+      ambiguityReason: resolvedDirectionReason,
+      clearAmbiguityReason: resolvedDirectionReason == null,
+      paymentMethod: resolvedPaymentMethod,
+      isDebtRepayment: allowAiDirectionContext
+          ? aiItem.isDebtRepayment
+          : localItem.isDebtRepayment,
+      confidence: resolvedConfidence,
+      parserSource: 'local_protected_hybrid',
+      isAmountAmbiguous: keepLocalAmountDispute || localItem.isAmountAmbiguous,
+      amountAmbiguityReason: disagreementReason,
+      clearAmountAmbiguityReason:
+          !(keepLocalAmountDispute || localItem.isAmountAmbiguous) &&
+              disagreementReason == null,
+    );
+  }
+
   Future<HybridParseResult> parse(
     String rawText, {
     String? activeCurrencyHint,
@@ -269,7 +425,12 @@ class HybridQuickCaptureEngine {
       );
     }
 
+    final bool hasAnyProtectedLocal =
+        localItems.any(hasLocalFinancialProtection);
+    final bool hasAnyConcreteMonetaryLocal =
+        localItems.any(_hasConcreteLocalMonetaryTransaction);
     final needsAiAssist = localItems.isEmpty ||
+        hasAnyProtectedLocal ||
         localItems.any((item) => item.isAmbiguous || item.confidence < 0.75);
 
     if (!allowAiFallback || !aiProvider.isConfigured || !needsAiAssist) {
@@ -317,6 +478,71 @@ class HybridQuickCaptureEngine {
           providerName: 'local_fallback_after_validation',
           fallbackReason:
               'Kandidat AI ditolak oleh validasi keuangan lokal; kembali ke hasil parser lokal.',
+        );
+      }
+
+      // Guard 1: If local items carry financial protection or concrete monetary
+      // transactions and AI segment count differs, preserve local boundaries/amounts.
+      if ((hasAnyProtectedLocal || hasAnyConcreteMonetaryLocal) &&
+          validatedItems.length != localItems.length) {
+        return HybridParseResult(
+          items: localItems,
+          usedRemoteAi: false,
+          providerName: 'local_protected_after_ai_guard',
+          fallbackReason:
+              'Batas dan nominal transaksi lokal dipertahankan tanpa penimpaan jumlah item AI.',
+        );
+      }
+
+      // Guard 2: Multi-item provenance alignment + financial/monetary protection.
+      if (localItems.length == validatedItems.length && localItems.isNotEmpty) {
+        final List<ParsedItem>? alignedAiItems = localItems.length == 1
+            ? validatedItems
+            : _alignMultiItemsByProvenance(localItems, validatedItems);
+
+        if (alignedAiItems == null) {
+          return HybridParseResult(
+            items: localItems,
+            usedRemoteAi: false,
+            providerName: 'local_protected_after_alignment_guard',
+            fallbackReason:
+                'Penyelarasan multi-transaksi AI tidak pasti; transaksi lokal dan gate konfirmasi dipertahankan.',
+          );
+        }
+
+        final guardedItems = <ParsedItem>[];
+        bool appliedLocalProtection = false;
+
+        for (int i = 0; i < localItems.length; i++) {
+          final localItem = localItems[i];
+          final aiItem = alignedAiItems[i];
+          final bool protectedLocal = hasLocalFinancialProtection(localItem);
+          final bool monetaryDisagreement =
+              _hasMonetaryDisagreement(localItem, aiItem);
+
+          if (protectedLocal || monetaryDisagreement) {
+            appliedLocalProtection = true;
+            guardedItems.add(
+              _mergeProtectedLocalWithAiContext(
+                localItem,
+                aiItem,
+                forceMonetaryClarification: monetaryDisagreement,
+              ),
+            );
+          } else {
+            guardedItems.add(aiItem);
+          }
+        }
+
+        return HybridParseResult(
+          items: List<ParsedItem>.unmodifiable(guardedItems),
+          usedRemoteAi: !appliedLocalProtection || response.usedRemoteAi,
+          providerName: appliedLocalProtection
+              ? 'local_protected_hybrid'
+              : response.providerName,
+          fallbackReason: appliedLocalProtection
+              ? 'Ambiguitas nominal/diskon lokal tetap dipertahankan dan wajib dikonfirmasi pengguna.'
+              : response.fallbackReason,
         );
       }
 

@@ -399,16 +399,74 @@ void main() {
     });
 
     test(
-        'P22-SC-02: Deferred aliases (k, ID slang, 萬, rts) and partial longer words remain inactive',
+        'P22-SC-02: Ratified legacy aliases (digit-attached k, ceban, gocap, seceng) activate while noceng, pego, 萬, rts stay deferred',
         () {
-      // Slang tokens alone must produce zero candidates in Phase 2.2-A/B.
+      // Deferred slang tokens alone remain inactive in 2.2-D.
       expect(
-        AmountCandidateExtractor.extract('ceban gocap seceng noceng pego'),
+        AmountCandidateExtractor.extract('noceng pego'),
+        isEmpty,
+      );
+      expect(
+        AmountCandidateExtractor.extract('vitamin k'),
         isEmpty,
       );
 
+      // Approved Indonesian slang aliases (`ceban`, `gocap`, `seceng`) extract cleanly.
+      final slangRes = AmountCandidateExtractor.extract('ceban gocap seceng');
+      _expectSpanAndOrderIntegrity('ceban gocap seceng', slangRes);
+      expect(slangRes.length, 3);
+      expect(slangRes[0].rawText, 'ceban');
+      expect(slangRes[0].normalizedValue, 10000.0);
+      expect(slangRes[0].scale.kind, CandidateScaleKind.slangId);
+      expect(slangRes[0].currencyCode, 'IDR');
+      expect(slangRes[0].currencySource, ExtractedCurrencySource.contextualId);
+      expect(slangRes[1].rawText, 'gocap');
+      expect(slangRes[1].normalizedValue, 50000.0);
+      expect(slangRes[1].scale.kind, CandidateScaleKind.slangId);
+      expect(slangRes[1].currencyCode, 'IDR');
+      expect(slangRes[2].rawText, 'seceng');
+      expect(slangRes[2].normalizedValue, 1000.0);
+      expect(slangRes[2].scale.kind, CandidateScaleKind.slangId);
+      expect(slangRes[2].currencyCode, 'IDR');
+
+      // Digit-attached integer `k` activates cleanly (`18k`, `25k`, `2k`).
+      for (final tc in const <(String input, double val)>[
+        ('2k', 2000.0),
+        ('18k', 18000.0),
+        ('25k', 25000.0),
+      ]) {
+        final kRes = AmountCandidateExtractor.extract(tc.$1);
+        _expectSpanAndOrderIntegrity(tc.$1, kRes);
+        expect(kRes.length, 1, reason: 'Input: ${tc.$1}');
+        expect(kRes.single.kind, CandidateTokenKind.scaledNumber,
+            reason: 'Input: ${tc.$1}');
+        expect(kRes.single.normalizedValue, tc.$2, reason: 'Input: ${tc.$1}');
+        expect(kRes.single.scale.kind, CandidateScaleKind.ribu,
+            reason: 'Input: ${tc.$1}');
+        expect(kRes.single.currencyCode, 'IDR', reason: 'Input: ${tc.$1}');
+        expect(kRes.single.currencySource, ExtractedCurrencySource.contextualId,
+            reason: 'Input: ${tc.$1}');
+      }
+
+      // Unratified decimal `k` shorthand (`1.5k`) must NOT be scaled to 1500.0.
+      for (final decKInput in const ['1.5k', '1,5k']) {
+        final decKRes = AmountCandidateExtractor.extract(decKInput);
+        _expectSpanAndOrderIntegrity(decKInput, decKRes);
+        expect(decKRes.length, 1, reason: 'Input: $decKInput');
+        final c = decKRes.single;
+        expect(c.kind, CandidateTokenKind.decimal, reason: 'Input: $decKInput');
+        expect(c.normalizedValue, 1.5, reason: 'Input: $decKInput');
+        expect(c.scale, CandidateScale.none, reason: 'Input: $decKInput');
+        expect(c.currencyCode, isNull, reason: 'Input: $decKInput');
+        expect(c.currencySource, ExtractedCurrencySource.none);
+        expect(c.hasUnsupportedFraction, isTrue, reason: 'Input: $decKInput');
+      }
+
+      // Negative boundaries and deferred tokens remain unscaled integers.
       final deferredInputs = <(String input, String expectedRaw, double val)>[
-        ('2k', '2', 2.0),
+        ('2 k', '2', 2.0),
+        ('2 kg', '2', 2.0),
+        ('2kg', '2', 2.0),
         ('2 kopi', '2', 2.0),
         ('2萬', '2', 2.0),
         ('10 rts', '10', 10.0),

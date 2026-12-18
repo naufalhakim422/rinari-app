@@ -1,5 +1,7 @@
 import '../models/category_item.dart';
 import '../models/wallet.dart';
+import 'amount_candidate_extractor.dart';
+import 'amount_context_scorer.dart';
 import 'multilingual_normalizer.dart';
 import 'quick_capture_nlu.dart';
 
@@ -223,16 +225,18 @@ class ParsedItem {
       categoryId: categoryId ?? this.categoryId,
       isAmbiguous: isAmbiguous ?? this.isAmbiguous,
       hasDirectionConflict: hasDirectionConflict ?? this.hasDirectionConflict,
-      ambiguityReason:
-          clearAmbiguityReason ? null : (ambiguityReason ?? this.ambiguityReason),
+      ambiguityReason: clearAmbiguityReason
+          ? null
+          : (ambiguityReason ?? this.ambiguityReason),
       isNote: isNote ?? this.isNote,
       rawSegment: rawSegment ?? this.rawSegment,
       hasUnsupportedFraction:
           hasUnsupportedFraction ?? this.hasUnsupportedFraction,
       fractionalPart:
           clearFractionalPart ? null : (fractionalPart ?? this.fractionalPart),
-      validationError:
-          clearValidationError ? null : (validationError ?? this.validationError),
+      validationError: clearValidationError
+          ? null
+          : (validationError ?? this.validationError),
       detectedCurrency: clearDetectedCurrency
           ? null
           : (detectedCurrency ?? this.detectedCurrency),
@@ -259,20 +263,44 @@ class ParsedItem {
 }
 
 class QuickCaptureParser {
-  static final RegExp _amountProbeRegex = RegExp(
-    r'(?:\d+(?:[.,]\d+)?(?:\s*(?:juta|jt|ribu|rb|k|万|千)\b)?|\b(?:ceban|gocap|seceng|noceng|pego)\b)',
-    caseSensitive: false,
-  );
+  static const String _multiScriptDigitClass =
+      r'[\d\u0660-\u0669\u06F0-\u06F9\uFF10-\uFF19]';
+
+  /// Memetakan satu [ExtractedAmountCandidate] (Phase 2.1/2.2) ke kontrak
+  /// publik [AmountCandidate] secara eksplisit tanpa mengonversi mata uang.
+  static AmountCandidate mapExtractedCandidate(
+    ExtractedAmountCandidate candidate, {
+    double? overrideAmount,
+    String? currencyCodeOverride,
+    CurrencySource? currencySourceOverride,
+    String? roleLabel,
+  }) {
+    final double resolvedAmount = overrideAmount ??
+        candidate.normalizedValue ??
+        candidate.parsedValue ??
+        0.0;
+    final CurrencySource mappedSource = switch (candidate.currencySource) {
+      ExtractedCurrencySource.none => CurrencySource.none,
+      ExtractedCurrencySource.explicit => CurrencySource.explicit,
+      ExtractedCurrencySource.contextualId => CurrencySource.contextualId,
+    };
+    return AmountCandidate(
+      amount: resolvedAmount,
+      currencyCode: currencyCodeOverride ?? candidate.currencyCode,
+      currencySource: currencySourceOverride ?? mappedSource,
+      roleLabel: roleLabel,
+    );
+  }
 
   /// Ekstraksi teks menjadi satu atau beberapa parsed item secara independen per segmen (multilingual + offline deterministik)
   static List<ParsedItem> parse(String text) {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return [];
+    if (MultilingualNormalizer.normalizeForParsing(trimmed).isEmpty) return [];
 
-    final normalizedInput = MultilingualNormalizer.normalizeForParsing(trimmed);
-    if (normalizedInput.isEmpty) return [];
-
-    final segments = _splitSegments(normalizedInput);
+    // Pertahankan teks segmen asli (sebelum normalisasi global) agar span UTF-16
+    // dari AmountCandidateExtractor & AmountContextScorer menunjuk ke string yang sama persis.
+    final segments = _splitSegments(trimmed);
     final results = <ParsedItem>[];
 
     for (final segment in segments) {
@@ -298,20 +326,40 @@ class QuickCaptureParser {
 
     final finalSegments = <String>[];
     // 2. Di dalam setiap klausa, pisahkan pada koma non-angka (ASCII `,`, Arab `،`, CJK `、`) atau konjungsi naratif lintas bahasa
-    // HANYA jika kedua sisi memang memuat nominal transaksi (mencegah pemotongan "Today, ...", "今日、...", "nasi Padang", atau "bread and butter 10 USD").
+    // HANYA jika kedua sisi memuat sinyal nominal transaksi nyata (guard OQ-1 mencegah "2 roti dan 3 susu 10000" terpecah).
     final softDelimiterRegex = RegExp(
-      r'(?<!\d),(?!\d)|[،、]|(?:(?<=^)|(?<=\s))(?:habis itu|abis itu|setelah itu|selepas itu|and then|after that|kemudian|lalu|terus|serta|sama|dan|then|plus|and|&)(?=\s|$)|(?:それから|そして|あと|然后|接着|还有|并且)|(?:^|[\s،])وبعدها(?=\s|$)|(?:^|[\s،])ثم(?=\s|$)|(?<=[\s،])و(?=\s*\d)',
+      '(?<!$_multiScriptDigitClass)[,，](?!$_multiScriptDigitClass)|[،、]|(?:(?<=^)|(?<=\\s))(?:habis itu|abis itu|setelah itu|selepas itu|and then|after that|kemudian|lalu|terus|serta|sama|dan|then|plus|and|&)(?=\\s|\$)|(?:それから|そして|あと|然后|接着|还有|并且)|(?:^|[\\s،])وبعدها(?=\\s|\$)|(?:^|[\\s،])ثم(?=\\s|\$)|(?<=[\\s،])و(?=\\s*$_multiScriptDigitClass)',
       caseSensitive: false,
     );
 
     for (final clause in primaryClauses) {
-      finalSegments.addAll(_splitClauseByConjunctions(clause, softDelimiterRegex));
+      finalSegments
+          .addAll(_splitClauseByConjunctions(clause, softDelimiterRegex));
     }
 
     return finalSegments.where((s) => s.trim().isNotEmpty).toList();
   }
 
-  static List<String> _splitClauseByConjunctions(String clause, RegExp conjunctionRegex) {
+  static bool _hasSelectableMonetarySignal(String clause) {
+    final String trimmed = clause.trim();
+    if (trimmed.isEmpty) return false;
+    final extracted = AmountCandidateExtractor.extract(trimmed);
+    if (extracted.isEmpty) return false;
+    final scoring = AmountContextScorer.score(
+      sourceText: trimmed,
+      candidates: extracted,
+    );
+    return scoring.rankedCandidates.any(
+      (ScoredAmountCandidate s) =>
+          s.isValid &&
+          !s.candidate.isPercentage &&
+          (s.eligibleForSelection ||
+              s.role == CandidateRole.alternativeCandidate),
+    );
+  }
+
+  static List<String> _splitClauseByConjunctions(
+      String clause, RegExp conjunctionRegex) {
     final matches = conjunctionRegex.allMatches(clause).toList();
     if (matches.isEmpty) return [clause];
 
@@ -320,18 +368,12 @@ class QuickCaptureParser {
 
     for (final match in matches) {
       final left = clause.substring(start, match.start).trim();
-      final matchedToken = clause.substring(match.start, match.end).trim();
-      final right = clause.substring(match.end).trim();
-
-      // Untuk kata sambung Arab 'و' yang langsung diikuti angka ("و10 ريال"), sisakan teks di kanan apa adanya
-      final effectiveRight = (matchedToken == 'و' || matchedToken == 'ثم' || matchedToken == 'وبعدها')
-          ? right
-          : right;
+      final effectiveRight = clause.substring(match.end).trim();
 
       if (left.isNotEmpty &&
           effectiveRight.isNotEmpty &&
-          _amountProbeRegex.hasMatch(left) &&
-          _amountProbeRegex.hasMatch(effectiveRight)) {
+          _hasSelectableMonetarySignal(left) &&
+          _hasSelectableMonetarySignal(effectiveRight)) {
         segments.add(left);
         start = match.end;
       }
@@ -348,13 +390,18 @@ class QuickCaptureParser {
     final text = rawText.trim();
     final segmentLang = MultilingualNormalizer.detectLanguage(text);
 
-    // 1. Ekstraksi Nominal & Mata Uang (eksplisit -> konteks satuan ID -> netral)
-    final amountResult = _extractAmountAndCurrency(text);
+    // 1. Ekstraksi & Context Scoring terpadu pada string `text` yang identik (OQ-2).
+    final amountResult =
+        _extractAndResolveAmount(text, languageHint: segmentLang);
     final double amount = amountResult.amount;
     final String textWithoutAmount = amountResult.cleanedText;
 
-    // Jika tidak ditemukan nominal sama sekali dan bukan pecahan ditolak -> Catatan Jurnal (Financial Note)
-    if (amount <= 0 && !amountResult.hasUnsupportedFraction) {
+    // Note fallback ketat: hanya boleh menjadi Note jika benar-benar tidak ada kandidat/masalah nominal.
+    if (amountResult.isNoteCandidate &&
+        amount <= 0 &&
+        !amountResult.hasUnsupportedFraction &&
+        !amountResult.isAmountAmbiguous &&
+        !amountResult.hasPercentageDiscount) {
       return ParsedItem(
         description: text,
         amount: 0.0,
@@ -370,11 +417,20 @@ class QuickCaptureParser {
     }
 
     // 2. Deteksi Metode Pembayaran Independen (Cash / Bank / E-Wallet) lintas bahasa
-    final normalizedMatchText = MultilingualNormalizer.normalizeForKeywordMatch(text);
+    final normalizedForKeywords =
+        MultilingualNormalizer.normalizeForParsing(text);
+    final normalizedWithoutAmount =
+        MultilingualNormalizer.normalizeForParsing(textWithoutAmount);
+    final normalizedMatchText =
+        MultilingualNormalizer.normalizeForKeywordMatch(normalizedForKeywords);
+    final normalizedWithoutAmountLower =
+        MultilingualNormalizer.normalizeForKeywordMatch(
+            normalizedWithoutAmount);
     final WalletType? paymentMethod = _detectPaymentMethod(normalizedMatchText);
 
     // 3. Cek apakah segmen memiliki kata benda konsumsi/tagihan pengeluaran yang teridentifikasi
-    final preliminaryExpenseCat = _inferCategory(normalizedMatchText, TransactionType.expense);
+    final preliminaryExpenseCat =
+        _inferCategory(normalizedMatchText, TransactionType.expense);
     const consumptionExpenseCategories = {
       'food',
       'transport',
@@ -390,7 +446,7 @@ class QuickCaptureParser {
     // 4. Klasifikasi Semantik Arah Transaksi (Local NLU + Word Boundary + Tanpa Silent Expense)
     final direction = QuickCaptureNlu.classifyDirection(
       lowerText: normalizedMatchText,
-      textWithoutAmountLower: MultilingualNormalizer.normalizeForKeywordMatch(textWithoutAmount),
+      textWithoutAmountLower: normalizedWithoutAmountLower,
       hasConsumptionExpenseNoun: hasConsumptionExpenseNoun,
     );
     final TransactionType txType = direction.type;
@@ -405,12 +461,13 @@ class QuickCaptureParser {
     // 6. Bersihkan Deskripsi
     String cleanDesc = _cleanDescription(textWithoutAmount);
     if (cleanDesc.isEmpty) {
-      cleanDesc = txType == TransactionType.income ? 'Pemasukan' : 'Pengeluaran';
+      cleanDesc =
+          txType == TransactionType.income ? 'Pemasukan' : 'Pengeluaran';
     }
 
-    // 7. Kalibrasi Confidence yang mencerminkan kualitas interpretasi
-    final String strippedProbe = MultilingualNormalizer.normalizeForKeywordMatch(textWithoutAmount)
-        .replaceAll(RegExp(r'[\s.,;!?。、؛،-]+'), '');
+    // 7. Kalibrasi Confidence yang mencerminkan kualitas interpretasi arah & konteks
+    final String strippedProbe =
+        normalizedWithoutAmountLower.replaceAll(RegExp(r'[\s.,;!?。、؛،-]+'), '');
     double confidence;
     if (direction.hasDirectionConflict) {
       confidence = 0.40;
@@ -426,7 +483,8 @@ class QuickCaptureParser {
       }
     } else {
       // Shorthand kategori konsumsi tanpa verba ("Kopi 18k", "Bensin gocap", "Parkir seceng")
-      confidence = amountResult.currencySource == CurrencySource.none ? 0.76 : 0.80;
+      confidence =
+          amountResult.currencySource == CurrencySource.none ? 0.76 : 0.80;
     }
 
     return ParsedItem(
@@ -441,15 +499,21 @@ class QuickCaptureParser {
       rawSegment: text,
       hasUnsupportedFraction: amountResult.hasUnsupportedFraction,
       fractionalPart: amountResult.fractionalPart,
-      validationError: amountResult.hasUnsupportedFraction
-          ? 'Nominal pecahan (${amountResult.fractionalPart}) belum didukung pada penyimpanan saat ini. Masukkan nominal bulat.'
-          : null,
+      validationError: amountResult.validationError,
       detectedCurrency: amountResult.detectedCurrency,
       currencySource: amountResult.currencySource,
       paymentMethod: paymentMethod,
       isDebtRepayment: isDebtRepayment,
       detectedLanguage: segmentLang,
       confidence: confidence,
+      isAmountAmbiguous: amountResult.isAmountAmbiguous,
+      amountAmbiguityReason: amountResult.amountAmbiguityReason,
+      candidateAmounts: amountResult.candidateAmounts,
+      quantity: amountResult.quantity,
+      unitPrice: amountResult.unitPrice,
+      grossAmount: amountResult.grossAmount,
+      discountAmount: amountResult.discountAmount,
+      hasPercentageDiscount: amountResult.hasPercentageDiscount,
     );
   }
 
@@ -469,320 +533,865 @@ class QuickCaptureParser {
     return _inferCategory(normalized, newType);
   }
 
+  static void _validateCandidateSpan(
+    String sourceText,
+    ExtractedAmountCandidate candidate,
+  ) {
+    if (candidate.start < 0 ||
+        candidate.end > sourceText.length ||
+        candidate.start >= candidate.end ||
+        sourceText.substring(candidate.start, candidate.end) !=
+            candidate.rawText) {
+      throw ArgumentError(
+        'Invalid candidate span [${candidate.start}, ${candidate.end}) for rawText "${candidate.rawText}".',
+      );
+    }
+  }
+
+  static ({bool hasUnsupportedFraction, String? fractionalPart})
+      _evaluatePostCalculationFraction(double value) {
+    if (!value.isFinite) {
+      return (hasUnsupportedFraction: true, fractionalPart: null);
+    }
+    final double rounded = value.roundToDouble();
+    if ((value - rounded).abs() <= 0.0001) {
+      return (hasUnsupportedFraction: false, fractionalPart: null);
+    }
+    final String fixed = value.toStringAsFixed(6);
+    final int dotIdx = fixed.indexOf('.');
+    if (dotIdx < 0) {
+      return (hasUnsupportedFraction: true, fractionalPart: '.00');
+    }
+    String tail = fixed.substring(dotIdx + 1);
+    while (tail.length > 2 && tail.endsWith('0')) {
+      tail = tail.substring(0, tail.length - 1);
+    }
+    return (hasUnsupportedFraction: true, fractionalPart: '.$tail');
+  }
+
+  static String? _fractionValidationMessage(String? fractionalPart) {
+    if (fractionalPart == null) {
+      return 'Nominal pecahan belum didukung pada penyimpanan saat ini. Masukkan nominal bulat.';
+    }
+    return 'Nominal pecahan ($fractionalPart) belum didukung pada penyimpanan saat ini. Masukkan nominal bulat.';
+  }
+
   static ({
     double amount,
     String cleanedText,
     bool hasUnsupportedFraction,
     String? fractionalPart,
+    String? validationError,
     String? detectedCurrency,
     CurrencySource currencySource,
-  }) _extractAmountAndCurrency(String text) {
-    String workingText = text;
-    String? explicitCurrency;
-
-    // Prioritas 1: Deteksi kode ISO / simbol / kata mata uang eksplisit lintas 6 bahasa
-    // (SGD/S$ dicek sebelum USD/$ agar S$15 atau "20新币" tidak jatuh ke USD!)
-    final explicitCurrencyRules = <(String code, RegExp pattern)>[
-      (
-        'SGD',
-        RegExp(
-          r'(?:\bSGD\b|S\$\s*(?=\d)|(?<=\d)\s*S\$|\bdolar\s+singapura\b|\bsingapore\s+dollars?\b|新币|新加坡元|新元|シンガポールドル|دولار\s+سنغافوري)',
-          caseSensitive: false,
-        ),
-      ),
-      (
-        'MYR',
-        RegExp(
-          r'(?:\bMYR\b|\bRM\.?\s*(?=\d)|(?<=\d)\s*RM\b|\bringgit\b|令吉|马币|リンギット|رينغيت)',
-          caseSensitive: false,
-        ),
-      ),
-      (
-        'JPY',
-        RegExp(
-          r'(?:\bJPY\b|¥\s*(?=\d)|(?<=\d)\s*¥|\byen\b|円|日元|(?:^|(?<=[\s\d]))ين(?=$|\s|[.،!؛]))',
-          caseSensitive: false,
-        ),
-      ),
-      (
-        'SAR',
-        RegExp(
-          r'(?:\bSAR\b|\briyals?\b|リヤル|(?:^|(?<=[\s\d]))(?:ريالات|ريالا|ريال)(?=$|\s|[.،!؛]))',
-          caseSensitive: false,
-        ),
-      ),
-      (
-        'EUR',
-        RegExp(
-          r'(?:\bEUR\b|€\s*(?=\d)|(?<=\d)\s*€|\beuros?\b|欧元|ユーロ|يورو)',
-          caseSensitive: false,
-        ),
-      ),
-      (
-        'USD',
-        RegExp(
-          r'(?:\bUSD\b|(?<![A-Za-z])US\$\s*(?=\d)|(?<![A-Za-z])\$\s*(?=\d)|\b(?:us\s+)?dollars?\b|\bdolar\b|美元|美金|ドル|دولارات|دولار)',
-          caseSensitive: false,
-        ),
-      ),
-      (
-        'IDR',
-        RegExp(
-          r'(?:\bIDR\b|(?<!\w)Rp\.?\s*(?=\d)|(?<=\d)\s*Rp\b|\brupiah\b|印尼盾|ルピア|روبية)',
-          caseSensitive: false,
-        ),
-      ),
-    ];
-
-    for (final rule in explicitCurrencyRules) {
-      if (rule.$2.hasMatch(workingText)) {
-        explicitCurrency = rule.$1;
-        workingText = workingText.replaceAll(rule.$2, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
-        break;
-      }
+    bool isAmountAmbiguous,
+    String? amountAmbiguityReason,
+    List<AmountCandidate> candidateAmounts,
+    double? quantity,
+    double? unitPrice,
+    double? grossAmount,
+    double? discountAmount,
+    bool hasPercentageDiscount,
+    bool isNoteCandidate,
+  }) _extractAndResolveAmount(
+    String sourceText, {
+    required QuickCaptureLanguage languageHint,
+  }) {
+    final List<ExtractedAmountCandidate> extracted =
+        AmountCandidateExtractor.extract(sourceText);
+    for (final c in extracted) {
+      _validateCandidateSpan(sourceText, c);
     }
 
-    String? contextualCurrency;
-    CurrencySource resolveSource() {
-      if (explicitCurrency != null) return CurrencySource.explicit;
-      if (contextualCurrency != null) return CurrencySource.contextualId;
-      return CurrencySource.none;
+    final ContextScoringResult scoring = AmountContextScorer.score(
+      sourceText: sourceText,
+      candidates: extracted,
+      languageHint: languageHint,
+    );
+
+    if (extracted.isEmpty ||
+        scoring.recommendedNextAction ==
+            ScoringNextAction.treatAsNonMonetaryNote) {
+      return (
+        amount: 0.0,
+        cleanedText: sourceText,
+        hasUnsupportedFraction: false,
+        fractionalPart: null,
+        validationError: null,
+        detectedCurrency: null,
+        currencySource: CurrencySource.none,
+        isAmountAmbiguous: false,
+        amountAmbiguityReason: null,
+        candidateAmounts: const <AmountCandidate>[],
+        quantity: null,
+        unitPrice: null,
+        grossAmount: null,
+        discountAmount: null,
+        hasPercentageDiscount: false,
+        isNoteCandidate: true,
+      );
     }
 
-    String? resolveCurrency() => explicitCurrency ?? contextualCurrency;
+    if (scoring.selectedCandidate != null) {
+      _validateCandidateSpan(sourceText, scoring.selectedCandidate!.candidate);
+    }
 
-    // 1. Kamus Slang Khusus Indonesia (konteks IDR)
-    final slangMap = {
-      RegExp(r'\bceban\b', caseSensitive: false): 10000.0,
-      RegExp(r'\bgocap\b', caseSensitive: false): 50000.0,
-      RegExp(r'\bseceng\b', caseSensitive: false): 1000.0,
-      RegExp(r'\bnoceng\b', caseSensitive: false): 2000.0,
-      RegExp(r'\bpego\b', caseSensitive: false): 150000.0,
+    final Map<String, ScoredAmountCandidate> byId = {
+      for (final s in scoring.rankedCandidates) s.candidateId: s,
     };
 
-    for (final entry in slangMap.entries) {
-      if (entry.key.hasMatch(workingText)) {
-        contextualCurrency = 'IDR';
-        final cleaned = workingText.replaceAll(entry.key, ' ').trim();
+    final List<ScoredAmountCandidate> monetaryOrdered = scoring.rankedCandidates
+        .where(
+          (ScoredAmountCandidate s) =>
+              s.isValid &&
+              !s.candidate.isPercentage &&
+              s.role != CandidateRole.quantity &&
+              s.role != CandidateRole.descriptor &&
+              s.role != CandidateRole.discountAmount &&
+              s.role != CandidateRole.percentageDiscount,
+        )
+        .toList()
+      ..sort((a, b) => a.candidate.start.compareTo(b.candidate.start));
+
+    // Gate A — Fixed Discount Relation (PD-3 / OQ-2 / OQ-5)
+    if (scoring.recommendedNextAction ==
+        ScoringNextAction.resolveDiscountInPhase24) {
+      final CandidateRelationLink link = scoring.candidateRelations.firstWhere(
+        (l) => l.kind == CandidateRelationKind.discountBaseAmount,
+      );
+      final ScoredAmountCandidate base = byId[link.primaryCandidateId]!;
+      final ScoredAmountCandidate disc = byId[link.secondaryCandidateId]!;
+      final double gross = base.candidate.normalizedValue!;
+      final double discount = disc.candidate.normalizedValue!;
+      final double net = gross - discount;
+
+      final AmountCandidate mappedBase = mapExtractedCandidate(base.candidate);
+      final AmountCandidate mappedDisc = mapExtractedCandidate(disc.candidate);
+      final String? sharedCurrency =
+          mappedBase.currencyCode ?? mappedDisc.currencyCode;
+      final CurrencySource sharedSource = mappedBase.currencyCode != null
+          ? mappedBase.currencySource
+          : mappedDisc.currencySource;
+
+      final String cleaned = _stripConsumedTokens(sourceText, [base, disc]);
+
+      if (net > 0) {
+        final frac = _evaluatePostCalculationFraction(net);
+        final AmountCandidate brutoChoice = mapExtractedCandidate(
+          base.candidate,
+          currencyCodeOverride: sharedCurrency,
+          currencySourceOverride: sharedSource,
+          roleLabel: 'Bruto',
+        );
+        final AmountCandidate nettoChoice = AmountCandidate(
+          amount: net,
+          currencyCode: sharedCurrency,
+          currencySource: sharedSource,
+          roleLabel: 'Netto',
+        );
         return (
-          amount: entry.value,
+          amount: net,
           cleanedText: cleaned,
-          hasUnsupportedFraction: false,
-          fractionalPart: null,
-          detectedCurrency: resolveCurrency(),
-          currencySource: resolveSource(),
+          hasUnsupportedFraction: frac.hasUnsupportedFraction,
+          fractionalPart: frac.fractionalPart,
+          validationError: frac.hasUnsupportedFraction
+              ? _fractionValidationMessage(frac.fractionalPart)
+              : null,
+          detectedCurrency: sharedCurrency,
+          currencySource: sharedSource,
+          isAmountAmbiguous: true,
+          amountAmbiguityReason:
+              'Terdeteksi potongan harga. Pilih nominal bruto atau netto sebelum menyimpan.',
+          candidateAmounts: List<AmountCandidate>.unmodifiable(
+            <AmountCandidate>[brutoChoice, nettoChoice],
+          ),
+          quantity: null,
+          unitPrice: null,
+          grossAmount: gross,
+          discountAmount: discount,
+          hasPercentageDiscount: false,
+          isNoteCandidate: false,
         );
       }
-    }
 
-    // 2. Ekstraksi Pola: angka + juta/jt (e.g. "5 juta", "2.5jt", "10jt") -> konteks IDR jika tanpa mata uang eksplisit lain
-    final jutaRegex = RegExp(r'(\d+(?:[.,]\d+)?)\s*(?:juta|jt)\b', caseSensitive: false);
-    final jutaMatch = jutaRegex.firstMatch(workingText);
-    if (jutaMatch != null) {
-      contextualCurrency = 'IDR';
-      final numStr = jutaMatch.group(1)!.replaceAll(',', '.');
-      final val = double.tryParse(numStr) ?? 0.0;
-      final cleaned = '${workingText.substring(0, jutaMatch.start)} ${workingText.substring(jutaMatch.end)}'.trim();
+      // OQ-5: net <= 0 must NOT silently clamp negative values to 0 or become a Note.
+      const reason =
+          'Hasil pengurangan diskon bernilai nol atau negatif. Masukkan nominal bulat positif secara manual.';
       return (
-        amount: val * 1000000,
+        amount: net,
         cleanedText: cleaned,
         hasUnsupportedFraction: false,
         fractionalPart: null,
-        detectedCurrency: resolveCurrency(),
-        currencySource: resolveSource(),
+        validationError: reason,
+        detectedCurrency: sharedCurrency,
+        currencySource: sharedSource,
+        isAmountAmbiguous: true,
+        amountAmbiguityReason: reason,
+        candidateAmounts: const <AmountCandidate>[],
+        quantity: null,
+        unitPrice: null,
+        grossAmount: gross,
+        discountAmount: discount,
+        hasPercentageDiscount: false,
+        isNoteCandidate: false,
       );
     }
 
-    // 3. Ekstraksi Pola: angka + ribu/rb/k (e.g. "18 ribu", "18rb", "18k") -> konteks IDR jika tanpa mata uang eksplisit lain
-    final ribuRegex = RegExp(r'(\d+(?:[.,]\d+)?)\s*(?:ribu|rb|k)\b', caseSensitive: false);
-    final ribuMatch = ribuRegex.firstMatch(workingText);
-    if (ribuMatch != null) {
-      contextualCurrency = 'IDR';
-      final numStr = ribuMatch.group(1)!.replaceAll(',', '.');
-      final val = double.tryParse(numStr) ?? 0.0;
-      final cleaned = '${workingText.substring(0, ribuMatch.start)} ${workingText.substring(ribuMatch.end)}'.trim();
-      return (
-        amount: val * 1000,
-        cleanedText: cleaned,
-        hasUnsupportedFraction: false,
-        fractionalPart: null,
-        detectedCurrency: resolveCurrency(),
-        currencySource: resolveSource(),
-      );
-    }
-
-    // 3a. Ekstraksi skala CJK (万 = *10.000, 千 = *1.000) tanpa mengasumsikan mata uang lokal bila tidak disebut eksplisit
-    final cjkScaleRegex = RegExp(r'(\d+(?:[.,]\d+)?)\s*(万|千)');
-    final cjkScaleMatch = cjkScaleRegex.firstMatch(workingText);
-    if (cjkScaleMatch != null) {
-      final numStr = cjkScaleMatch.group(1)!.replaceAll(',', '.');
-      final multiplier = cjkScaleMatch.group(2) == '万' ? 10000.0 : 1000.0;
-      final val = (double.tryParse(numStr) ?? 0.0) * multiplier;
-      if (val > 0) {
-        final cleaned =
-            '${workingText.substring(0, cjkScaleMatch.start)} ${workingText.substring(cjkScaleMatch.end)}'.trim();
-        return (
-          amount: val,
-          cleanedText: cleaned,
-          hasUnsupportedFraction: false,
-          fractionalPart: null,
-          detectedCurrency: resolveCurrency(),
-          currencySource: resolveSource(),
-        );
-      }
-    }
-
-    // 3b. Jika mata uang eksplisit menempel langsung ke nominal (misal "Beli 2 ramen JPY 500", "1000円", "20新币", "RM12.50", "20 ريالا"),
-    // prioritaskan angka di sebelah token mata uang agar angka kuantitas ("2", "4") tidak salah terpilih.
-    if (explicitCurrency != null) {
-      final attachedCurrencyNumRegex = RegExp(
-        r'(?:(?:SGD|MYR|JPY|SAR|EUR|USD|IDR|Rp|RM|S\$|US\$|\$|¥|€)\.?\s*(\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)|(\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)\s*(?:(?:SGD|MYR|JPY|SAR|EUR|USD|IDR|Rp|RM|rupiah|ringgit|yen|riyals?|euros?|singapore\s+dollars?|us\s+dollars?|dollars?|dolar(?:\s+singapura)?)\b|¥|€|円|日元|新币|新加坡元|新元|令吉|马币|美元|美金|欧元|印尼盾|リンギット|シンガポールドル|リヤル|ユーロ|ルピア|ドル|ريالات|ريالا|ريال|دولارات|دولار(?:\s+سنغافوري)?|رينغيت|يورو|روبية|ين))',
-        caseSensitive: false,
-      );
-      final attachedMatch = attachedCurrencyNumRegex.firstMatch(text);
-      if (attachedMatch != null) {
-        final rawNum = (attachedMatch.group(1) ?? attachedMatch.group(2))!;
-        final cleanedFromOrig =
-            '${text.substring(0, attachedMatch.start)} ${text.substring(attachedMatch.end)}'
-                .replaceAll(RegExp(r'\s+'), ' ')
-                .trim();
-
-        final decTailMatch = RegExp(r'[.,](\d{1,2})$').firstMatch(rawNum);
-        if (decTailMatch != null) {
-          final decPart = decTailMatch.group(1)!;
-          final isNonZeroFraction = (int.tryParse(decPart) ?? 0) > 0;
-          String normalizedNum = rawNum;
-          if (normalizedNum.contains(',') && normalizedNum.contains('.')) {
-            if (normalizedNum.lastIndexOf('.') > normalizedNum.lastIndexOf(',')) {
-              normalizedNum = normalizedNum.replaceAll(',', '');
-            } else {
-              normalizedNum = normalizedNum.replaceAll('.', '').replaceAll(',', '.');
-            }
-          } else if (normalizedNum.contains(',')) {
-            normalizedNum = normalizedNum.replaceAll(',', '.');
-          }
-          final val = double.tryParse(normalizedNum) ?? 0.0;
-          if (val > 0) {
-            return (
-              amount: val,
-              cleanedText: cleanedFromOrig,
-              hasUnsupportedFraction: isNonZeroFraction,
-              fractionalPart: isNonZeroFraction ? '.$decPart' : null,
-              detectedCurrency: resolveCurrency(),
-              currencySource: resolveSource(),
-            );
-          }
-        } else {
-          final numCleaned = rawNum.replaceAll(RegExp(r'[.,]'), '');
-          final val = double.tryParse(numCleaned) ?? 0.0;
-          if (val > 0) {
-            return (
-              amount: val,
-              cleanedText: cleanedFromOrig,
-              hasUnsupportedFraction: false,
-              fractionalPart: null,
-              detectedCurrency: resolveCurrency(),
-              currencySource: resolveSource(),
-            );
-          }
-        }
-      }
-    }
-
-    // 4. Deteksi Angka Desimal / Pecahan (misal "150.50", "250,75", "19.99", "1234.50")
-    final decimalRegex = RegExp(
-      r'(?:(?:rp|sgd|usd|rm|myr|jpy|eur|sar|\$)\.?\s*)?(\d{1,3}(?:[.,]\d{3})*[.,]\d{1,2}|\d+[.,]\d{1,2})(?!\d)',
-      caseSensitive: false,
+    // Gate B — Percentage Discount / Unpaired Discount (OQ-3)
+    final bool hasDiscountPctRel = scoring.candidateRelations.any(
+      (l) => l.kind == CandidateRelationKind.discountBasePercentage,
     );
-    final decMatch = decimalRegex.firstMatch(workingText);
-    if (decMatch != null) {
-      final rawNum = decMatch.group(1)!;
-
-      String decPart = '';
-      if (rawNum.contains('.') && rawNum.contains(',')) {
-        if (rawNum.lastIndexOf('.') > rawNum.lastIndexOf(',')) {
-          decPart = rawNum.substring(rawNum.lastIndexOf('.') + 1);
-        } else {
-          decPart = rawNum.substring(rawNum.lastIndexOf(',') + 1);
-        }
-      } else if (rawNum.contains('.')) {
-        decPart = rawNum.substring(rawNum.indexOf('.') + 1);
-      } else if (rawNum.contains(',')) {
-        decPart = rawNum.substring(rawNum.indexOf(',') + 1);
+    final bool hasAnyPct =
+        scoring.rankedCandidates.any((s) => s.candidate.isPercentage);
+    if (hasDiscountPctRel ||
+        scoring.conflictKind ==
+            ScoringConflictKind.discountConfirmationRequired ||
+        scoring.conflictKind ==
+            ScoringConflictKind.percentageDiscountUnsupported ||
+        hasAnyPct) {
+      if (hasDiscountPctRel) {
+        final CandidateRelationLink link =
+            scoring.candidateRelations.firstWhere(
+          (l) => l.kind == CandidateRelationKind.discountBasePercentage,
+        );
+        final ScoredAmountCandidate base = byId[link.primaryCandidateId]!;
+        final ScoredAmountCandidate pct = byId[link.secondaryCandidateId]!;
+        final AmountCandidate mappedBase =
+            mapExtractedCandidate(base.candidate);
+        final frac = _evaluatePostCalculationFraction(mappedBase.amount);
+        final String cleaned = _stripConsumedTokens(sourceText, [base, pct]);
+        const reason =
+            'Diskon persentase (%) belum didukung otomatis. Klarifikasi atau masukkan nominal akhir secara manual.';
+        return (
+          amount: mappedBase.amount,
+          cleanedText: cleaned,
+          hasUnsupportedFraction: frac.hasUnsupportedFraction,
+          fractionalPart: frac.fractionalPart,
+          validationError: frac.hasUnsupportedFraction
+              ? _fractionValidationMessage(frac.fractionalPart)
+              : null,
+          detectedCurrency: mappedBase.currencyCode,
+          currencySource: mappedBase.currencySource,
+          isAmountAmbiguous: true,
+          amountAmbiguityReason: reason,
+          candidateAmounts: const <AmountCandidate>[],
+          quantity: null,
+          unitPrice: null,
+          grossAmount: mappedBase.amount,
+          discountAmount: null,
+          hasPercentageDiscount: true,
+          isNoteCandidate: false,
+        );
       }
 
-      final isNonZeroFraction = decPart.isNotEmpty && (int.tryParse(decPart) ?? 0) > 0;
-      final cleaned = '${workingText.substring(0, decMatch.start)} ${workingText.substring(decMatch.end)}'.trim();
-
-      String normalizedNum = rawNum;
-      if (normalizedNum.contains(',') && normalizedNum.contains('.')) {
-        if (normalizedNum.lastIndexOf('.') > normalizedNum.lastIndexOf(',')) {
-          normalizedNum = normalizedNum.replaceAll(',', '');
-        } else {
-          normalizedNum = normalizedNum.replaceAll('.', '').replaceAll(',', '.');
-        }
-      } else if (normalizedNum.contains(',')) {
-        normalizedNum = normalizedNum.replaceAll(',', '.');
-      }
-
-      final val = double.tryParse(normalizedNum) ?? 0.0;
-
+      final List<ScoredAmountCandidate> consumedPct = scoring.rankedCandidates
+          .where(
+            (s) =>
+                s.candidate.isPercentage ||
+                s.role == CandidateRole.discountAmount ||
+                s.role == CandidateRole.discountBase ||
+                s.role == CandidateRole.primaryAmount,
+          )
+          .toList()
+        ..sort((a, b) => a.candidate.start.compareTo(b.candidate.start));
+      final ScoredAmountCandidate? basePreview =
+          monetaryOrdered.isNotEmpty ? monetaryOrdered.first : null;
+      final AmountCandidate? mappedPreview = basePreview != null
+          ? mapExtractedCandidate(basePreview.candidate)
+          : null;
+      final double previewAmt = mappedPreview?.amount ?? 0.0;
+      final frac = previewAmt > 0
+          ? _evaluatePostCalculationFraction(previewAmt)
+          : (hasUnsupportedFraction: false, fractionalPart: null);
+      final String reason = hasAnyPct
+          ? 'Diskon persentase (%) belum didukung otomatis. Klarifikasi atau masukkan nominal akhir secara manual.'
+          : 'Konteks diskon belum lengkap. Masukkan nominal transaksi secara manual.';
       return (
-        amount: val,
-        cleanedText: cleaned,
-        hasUnsupportedFraction: isNonZeroFraction,
-        fractionalPart: isNonZeroFraction ? '.$decPart' : null,
-        detectedCurrency: resolveCurrency(),
-        currencySource: resolveSource(),
+        amount: previewAmt,
+        cleanedText: _stripConsumedTokens(sourceText, consumedPct),
+        hasUnsupportedFraction: frac.hasUnsupportedFraction,
+        fractionalPart: frac.fractionalPart,
+        validationError: frac.hasUnsupportedFraction
+            ? _fractionValidationMessage(frac.fractionalPart)
+            : (previewAmt <= 0 ? reason : null),
+        detectedCurrency: mappedPreview?.currencyCode,
+        currencySource: mappedPreview?.currencySource ?? CurrencySource.none,
+        isAmountAmbiguous: true,
+        amountAmbiguityReason: reason,
+        candidateAmounts: const <AmountCandidate>[],
+        quantity: null,
+        unitPrice: null,
+        grossAmount: null,
+        discountAmount: null,
+        hasPercentageDiscount: hasAnyPct,
+        isNoteCandidate: false,
       );
     }
 
-    // 5. Ekstraksi Pola Angka Standar: "25.000", "25,000", "25000", "1500"
-    final rawNumberRegex = RegExp(r'(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d+)', caseSensitive: false);
-    final rawMatch = rawNumberRegex.firstMatch(workingText);
-    if (rawMatch != null) {
-      final numCleaned = rawMatch.group(1)!.replaceAll(RegExp(r'[.,]'), '');
-      final val = double.tryParse(numCleaned) ?? 0.0;
-      if (val > 0) {
-        final cleaned = '${workingText.substring(0, rawMatch.start)} ${workingText.substring(rawMatch.end)}'.trim();
+    // Gate C — Binary Minus Without Discount Keyword (PD-4 vs Explicit Stated Result)
+    if (scoring.conflictKind == ScoringConflictKind.binaryMinusAmbiguous) {
+      final ScoredAmountCandidate? stated = scoring.rankedCandidates
+          .where((s) =>
+              s.reasonCodes.contains(ScoringReasonCode.explicitStatedResult))
+          .firstOrNull;
+      final List<ScoredAmountCandidate> operands =
+          monetaryOrdered.where((s) => s != stated).toList(growable: false);
+
+      if (stated != null) {
+        final AmountCandidate statedCand = mapExtractedCandidate(
+          stated.candidate,
+          roleLabel: 'Hasil Tertulis',
+        );
+        final List<AmountCandidate> choices =
+            List<AmountCandidate>.unmodifiable([
+          statedCand,
+          for (final op in operands) mapExtractedCandidate(op.candidate),
+        ]);
+        final frac = _evaluatePostCalculationFraction(statedCand.amount);
         return (
-          amount: val,
-          cleanedText: cleaned,
-          hasUnsupportedFraction: false,
-          fractionalPart: null,
-          detectedCurrency: resolveCurrency(),
-          currencySource: resolveSource(),
+          amount: statedCand.amount,
+          cleanedText: _stripConsumedTokens(sourceText, monetaryOrdered),
+          hasUnsupportedFraction: frac.hasUnsupportedFraction,
+          fractionalPart: frac.fractionalPart,
+          validationError: frac.hasUnsupportedFraction
+              ? _fractionValidationMessage(frac.fractionalPart)
+              : null,
+          detectedCurrency: statedCand.currencyCode,
+          currencySource: statedCand.currencySource,
+          isAmountAmbiguous: true,
+          amountAmbiguityReason:
+              'Terdeteksi ekspresi pengurangan dengan hasil tertulis. Konfirmasi nominal akhir sebelum menyimpan.',
+          candidateAmounts: choices,
+          quantity: null,
+          unitPrice: null,
+          grossAmount: null,
+          discountAmount: null,
+          hasPercentageDiscount: false,
+          isNoteCandidate: false,
+        );
+      }
+
+      final List<AmountCandidate> choices = List<AmountCandidate>.unmodifiable([
+        for (final op in monetaryOrdered) mapExtractedCandidate(op.candidate),
+      ]);
+      final AmountCandidate? first = choices.isNotEmpty ? choices.first : null;
+      final double previewAmt = first?.amount ?? 0.0;
+      final frac = previewAmt > 0
+          ? _evaluatePostCalculationFraction(previewAmt)
+          : (hasUnsupportedFraction: false, fractionalPart: null);
+      return (
+        amount: previewAmt,
+        cleanedText: _stripConsumedTokens(sourceText, monetaryOrdered),
+        hasUnsupportedFraction: frac.hasUnsupportedFraction,
+        fractionalPart: frac.fractionalPart,
+        validationError: frac.hasUnsupportedFraction
+            ? _fractionValidationMessage(frac.fractionalPart)
+            : null,
+        detectedCurrency: first?.currencyCode,
+        currencySource: first?.currencySource ?? CurrencySource.none,
+        isAmountAmbiguous: true,
+        amountAmbiguityReason:
+            'Terdeteksi dua nominal dengan tanda hubung/kurang tanpa keterangan diskon. Pilih atau edit nominal yang benar.',
+        candidateAmounts: choices,
+        quantity: null,
+        unitPrice: null,
+        grossAmount: null,
+        discountAmount: null,
+        hasPercentageDiscount: false,
+        isNoteCandidate: false,
+      );
+    }
+
+    // Gate D — Cross-Currency & Multi-Nominal / Alternative Conflicts (PD-4 / OQ-4)
+    if (scoring.conflictKind == ScoringConflictKind.crossCurrencyConflict ||
+        scoring.conflictKind == ScoringConflictKind.multiNominalAlternative) {
+      final List<AmountCandidate> choices = List<AmountCandidate>.unmodifiable([
+        for (final s in monetaryOrdered) mapExtractedCandidate(s.candidate),
+      ]);
+      final AmountCandidate? preview = _selectConflictPreview(
+        monetaryOrdered: monetaryOrdered,
+        choices: choices,
+      );
+      final double previewAmt = preview?.amount ?? 0.0;
+      final frac = previewAmt > 0
+          ? _evaluatePostCalculationFraction(previewAmt)
+          : (hasUnsupportedFraction: false, fractionalPart: null);
+      final String reason = scoring.conflictKind ==
+              ScoringConflictKind.crossCurrencyConflict
+          ? 'Terdeteksi konflik nominal lintas mata uang. Pilih nominal beserta mata uang yang sesuai.'
+          : 'Terdeteksi lebih dari satu kandidat nominal. Pilih atau edit nominal transaksi yang benar.';
+      return (
+        amount: previewAmt,
+        cleanedText: _stripConsumedTokens(sourceText, monetaryOrdered),
+        hasUnsupportedFraction: frac.hasUnsupportedFraction,
+        fractionalPart: frac.fractionalPart,
+        validationError: frac.hasUnsupportedFraction
+            ? _fractionValidationMessage(frac.fractionalPart)
+            : null,
+        detectedCurrency: preview?.currencyCode,
+        currencySource: preview?.currencySource ?? CurrencySource.none,
+        isAmountAmbiguous: true,
+        amountAmbiguityReason: reason,
+        candidateAmounts: choices,
+        quantity: null,
+        unitPrice: null,
+        grossAmount: null,
+        discountAmount: null,
+        hasPercentageDiscount: false,
+        isNoteCandidate: false,
+      );
+    }
+
+    // Gate E — Quantity Exceeded Upper Limit (> 1000) (PD-2)
+    if (scoring.conflictKind == ScoringConflictKind.unitMultiplierQtyExceeded) {
+      final List<ScoredAmountCandidate> targets = monetaryOrdered.isNotEmpty
+          ? monetaryOrdered
+          : scoring.selectableMonetaryCandidates;
+      final List<AmountCandidate> choices = List<AmountCandidate>.unmodifiable([
+        for (final s in targets) mapExtractedCandidate(s.candidate),
+      ]);
+      final AmountCandidate? first = choices.isNotEmpty ? choices.first : null;
+      final double previewAmt = first?.amount ?? 0.0;
+      final frac = previewAmt > 0
+          ? _evaluatePostCalculationFraction(previewAmt)
+          : (hasUnsupportedFraction: false, fractionalPart: null);
+      return (
+        amount: previewAmt,
+        cleanedText: _stripConsumedTokens(sourceText, targets),
+        hasUnsupportedFraction: frac.hasUnsupportedFraction,
+        fractionalPart: frac.fractionalPart,
+        validationError: frac.hasUnsupportedFraction
+            ? _fractionValidationMessage(frac.fractionalPart)
+            : null,
+        detectedCurrency: first?.currencyCode,
+        currencySource: first?.currencySource ?? CurrencySource.none,
+        isAmountAmbiguous: true,
+        amountAmbiguityReason:
+            'Kuantitas melebihi batas perkalian otomatis (1–1000). Periksa dan konfirmasi nominal.',
+        candidateAmounts: choices,
+        quantity: null,
+        unitPrice: first?.amount,
+        grossAmount: null,
+        discountAmount: null,
+        hasPercentageDiscount: false,
+        isNoteCandidate: false,
+      );
+    }
+
+    // Gate F — OQ-1 Multi-Quantity Shared Price
+    if (scoring.conflictKind == ScoringConflictKind.multiQuantitySharedPrice) {
+      final List<ScoredAmountCandidate> targets =
+          scoring.selectableMonetaryCandidates.isNotEmpty
+              ? scoring.selectableMonetaryCandidates
+              : monetaryOrdered;
+      final List<AmountCandidate> choices = List<AmountCandidate>.unmodifiable([
+        for (final s in targets) mapExtractedCandidate(s.candidate),
+      ]);
+      final AmountCandidate? first = choices.isNotEmpty ? choices.first : null;
+      final double previewAmt = first?.amount ?? 0.0;
+      final frac = previewAmt > 0
+          ? _evaluatePostCalculationFraction(previewAmt)
+          : (hasUnsupportedFraction: false, fractionalPart: null);
+      return (
+        amount: previewAmt,
+        cleanedText: _stripConsumedTokens(sourceText, targets),
+        hasUnsupportedFraction: frac.hasUnsupportedFraction,
+        fractionalPart: frac.fractionalPart,
+        validationError: frac.hasUnsupportedFraction
+            ? _fractionValidationMessage(frac.fractionalPart)
+            : null,
+        detectedCurrency: first?.currencyCode,
+        currencySource: first?.currencySource ?? CurrencySource.none,
+        isAmountAmbiguous: true,
+        amountAmbiguityReason:
+            'Terdapat beberapa jumlah barang dengan satu nominal. Klarifikasi nominal masing-masing atau total transaksi.',
+        candidateAmounts: choices,
+        quantity: null,
+        unitPrice: null,
+        grossAmount: null,
+        discountAmount: null,
+        hasPercentageDiscount: false,
+        isNoteCandidate: false,
+      );
+    }
+
+    // Gate G — Unit Price Multiplication (PD-2 & PD-5)
+    if (scoring.recommendedNextAction ==
+            ScoringNextAction.resolveUnitMultiplicationInPhase24 &&
+        scoring.selectedCandidate != null) {
+      final ScoredAmountCandidate winner = scoring.selectedCandidate!;
+      final CandidateRelationLink? rel = scoring.candidateRelations
+          .where(
+            (l) =>
+                l.kind == CandidateRelationKind.unitPriceQuantity &&
+                l.primaryCandidateId == winner.candidateId,
+          )
+          .firstOrNull;
+      final ScoredAmountCandidate? qtyScored =
+          rel != null ? byId[rel.secondaryCandidateId] : null;
+      final double? qtyVal = qtyScored?.candidate.normalizedValue;
+      final double unitVal = winner.candidate.normalizedValue!;
+      final AmountCandidate mappedUnit =
+          mapExtractedCandidate(winner.candidate);
+
+      if (qtyVal != null &&
+          qtyVal >= 1.0 &&
+          qtyVal <= 1000.0 &&
+          (qtyVal - qtyVal.roundToDouble()).abs() < 1e-6) {
+        final double total = qtyVal * unitVal;
+        final frac = _evaluatePostCalculationFraction(total);
+        return (
+          amount: total,
+          cleanedText: _stripConsumedTokens(sourceText, [winner]),
+          hasUnsupportedFraction: frac.hasUnsupportedFraction,
+          fractionalPart: frac.fractionalPart,
+          validationError: frac.hasUnsupportedFraction
+              ? _fractionValidationMessage(frac.fractionalPart)
+              : null,
+          detectedCurrency: mappedUnit.currencyCode,
+          currencySource: mappedUnit.currencySource,
+          isAmountAmbiguous: false,
+          amountAmbiguityReason: null,
+          candidateAmounts: const <AmountCandidate>[],
+          quantity: qtyVal,
+          unitPrice: unitVal,
+          grossAmount: null,
+          discountAmount: null,
+          hasPercentageDiscount: false,
+          isNoteCandidate: false,
         );
       }
     }
 
+    // Gate H — Clean Single Selection (explicitTotal or primaryAmount, plus OQ-A4-1 arithmetic audit)
+    if (scoring.recommendedNextAction ==
+            ScoringNextAction.selectSingleCandidate &&
+        scoring.selectedCandidate != null) {
+      final ScoredAmountCandidate winner = scoring.selectedCandidate!;
+      final AmountCandidate mappedWinner =
+          mapExtractedCandidate(winner.candidate);
+
+      // OQ-A4-1: Check agreement when explicitTotal coexists with unitPriceQuantity
+      if (winner.role == CandidateRole.explicitTotal) {
+        final CandidateRelationLink? unitRel = scoring.candidateRelations
+            .where((l) => l.kind == CandidateRelationKind.unitPriceQuantity)
+            .firstOrNull;
+        if (unitRel != null) {
+          final ScoredAmountCandidate unitCand =
+              byId[unitRel.primaryCandidateId]!;
+          final ScoredAmountCandidate qtyCand =
+              byId[unitRel.secondaryCandidateId]!;
+          final double qtyVal = qtyCand.candidate.normalizedValue!;
+          final double unitVal = unitCand.candidate.normalizedValue!;
+          final double explicitVal = mappedWinner.amount;
+          final AmountCandidate mappedUnit =
+              mapExtractedCandidate(unitCand.candidate);
+
+          final String? sharedCurrency =
+              mappedWinner.currencyCode ?? mappedUnit.currencyCode;
+          final CurrencySource sharedSource = mappedWinner.currencyCode != null
+              ? mappedWinner.currencySource
+              : mappedUnit.currencySource;
+
+          if (qtyVal >= 1.0 &&
+              qtyVal <= 1000.0 &&
+              (qtyVal - qtyVal.roundToDouble()).abs() < 1e-6) {
+            final double calculated = qtyVal * unitVal;
+            final String cleaned =
+                _stripConsumedTokens(sourceText, [unitCand, winner]);
+
+            if ((calculated - explicitVal).abs() <= 0.0001) {
+              final frac = _evaluatePostCalculationFraction(explicitVal);
+              return (
+                amount: explicitVal,
+                cleanedText: cleaned,
+                hasUnsupportedFraction: frac.hasUnsupportedFraction,
+                fractionalPart: frac.fractionalPart,
+                validationError: frac.hasUnsupportedFraction
+                    ? _fractionValidationMessage(frac.fractionalPart)
+                    : null,
+                detectedCurrency: sharedCurrency,
+                currencySource: sharedSource,
+                isAmountAmbiguous: false,
+                amountAmbiguityReason: null,
+                candidateAmounts: const <AmountCandidate>[],
+                quantity: qtyVal,
+                unitPrice: unitVal,
+                grossAmount: null,
+                discountAmount: null,
+                hasPercentageDiscount: false,
+                isNoteCandidate: false,
+              );
+            }
+
+            // Arithmetic conflict between qty * unitPrice and explicitTotal -> require confirmation
+            final AmountCandidate calcChoice = AmountCandidate(
+              amount: calculated,
+              currencyCode: sharedCurrency,
+              currencySource: sharedSource,
+              roleLabel: 'Perhitungan (${qtyVal.toInt()} x ${unitVal.toInt()})',
+            );
+            final AmountCandidate explicitChoice = AmountCandidate(
+              amount: explicitVal,
+              currencyCode: sharedCurrency,
+              currencySource: sharedSource,
+              roleLabel: 'Total Tertulis',
+            );
+            final frac = _evaluatePostCalculationFraction(explicitVal);
+            return (
+              amount: explicitVal,
+              cleanedText: cleaned,
+              hasUnsupportedFraction: frac.hasUnsupportedFraction,
+              fractionalPart: frac.fractionalPart,
+              validationError: frac.hasUnsupportedFraction
+                  ? _fractionValidationMessage(frac.fractionalPart)
+                  : null,
+              detectedCurrency: sharedCurrency,
+              currencySource: sharedSource,
+              isAmountAmbiguous: true,
+              amountAmbiguityReason:
+                  'Total tertulis berbeda dengan hasil perkalian jumlah x harga satuan. Pilih nominal yang benar.',
+              candidateAmounts: List<AmountCandidate>.unmodifiable(
+                <AmountCandidate>[calcChoice, explicitChoice],
+              ),
+              quantity: qtyVal,
+              unitPrice: unitVal,
+              grossAmount: null,
+              discountAmount: null,
+              hasPercentageDiscount: false,
+              isNoteCandidate: false,
+            );
+          }
+        }
+      }
+
+      final frac = _evaluatePostCalculationFraction(mappedWinner.amount);
+      return (
+        amount: mappedWinner.amount,
+        cleanedText: _stripConsumedTokens(sourceText, [winner]),
+        hasUnsupportedFraction: frac.hasUnsupportedFraction,
+        fractionalPart: frac.fractionalPart,
+        validationError: frac.hasUnsupportedFraction
+            ? _fractionValidationMessage(frac.fractionalPart)
+            : null,
+        detectedCurrency: mappedWinner.currencyCode,
+        currencySource: mappedWinner.currencySource,
+        isAmountAmbiguous: false,
+        amountAmbiguityReason: null,
+        candidateAmounts: const <AmountCandidate>[],
+        quantity: null,
+        unitPrice: null,
+        grossAmount: null,
+        discountAmount: null,
+        hasPercentageDiscount: false,
+        isNoteCandidate: false,
+      );
+    }
+
+    // Gate I — Remaining Unresolved / Invalid Monetary Slot / No Selectable Monetary Candidate
+    // Never fall through silently to TransactionType.note.
+    const fallbackReason =
+        'Nominal tidak valid atau masih memerlukan klarifikasi manual sebelum disimpan.';
     return (
       amount: 0.0,
-      cleanedText: workingText,
+      cleanedText: sourceText,
       hasUnsupportedFraction: false,
       fractionalPart: null,
+      validationError: fallbackReason,
       detectedCurrency: null,
       currencySource: CurrencySource.none,
+      isAmountAmbiguous: true,
+      amountAmbiguityReason: fallbackReason,
+      candidateAmounts: const <AmountCandidate>[],
+      quantity: null,
+      unitPrice: null,
+      grossAmount: null,
+      discountAmount: null,
+      hasPercentageDiscount: false,
+      isNoteCandidate: false,
     );
+  }
+
+  static final RegExp _unitPrefixCueTail = RegExp(
+    r'(?:(?:^|(?<=[\s:]))(?:masing-masing|masing\s+masing|harga\s+satuan|satuan|per\s+(?:unit|item|pcs|buah|botol|box|pack|kg|gr|gram|liter|ml)|per|tiap|setiap|each|apiece|単価|单价|لكل\s+واحدة|للوحدة|للكل|لكل|للقطعة|سعر\s+الوحدة|سعر\s+القطعة)[\s:]*|[@×]\s*)$',
+    caseSensitive: false,
+  );
+  static final RegExp _unitMultiplicationXTail =
+      RegExp(r'(?:^|\s)x\s*$', caseSensitive: false);
+  static final RegExp _unitSuffixCueHead = RegExp(
+    r'^\s*(?:each|apiece|masing-masing|masing\s+masing|per\s+(?:unit|item|pcs|buah|botol|box|pack|kg|gr|gram|liter|ml)|/\s*(?:unit|pcs|pc|item|buah|botol|kg|gr|g|l|ml))(?=$|[^A-Za-z0-9_])',
+    caseSensitive: false,
+  );
+  static final RegExp _totalPrefixCueTail = RegExp(
+    r'(?:^|(?<=[\s:(]))(?:grand\s+total|totalnya|total|subtotal|sejumlah|jumlahnya|jumlah|sebesar|senilai|sum|all\s+in)(?:\s+(?:harga|bayar|tagihan|belanja|semua|sebesar|senilai|adalah|yaitu|yakni|amount|is|of))?[\s:=\-(#]*$',
+    caseSensitive: false,
+  );
+  static final RegExp _totalSuffixCueHead = RegExp(
+    r'^[\s:=\-)]*(?:grand\s+total|total|subtotal)(?=$|[^A-Za-z0-9_])',
+    caseSensitive: false,
+  );
+  static final RegExp _discountPrefixCueTail = RegExp(
+    r'(?:(?:^|(?<=[\s:]))(?:potong\s+harga|diskon|potongan|cashback|hemat|diskaun|discount|disc|rebate|rebat|خصم|تخفيض|حسم|割引|値引き|折扣|优惠)(?:\s+(?:sebesar|senilai|dari))?[\s:=\-(]*|(?:^|(?<=[\s:]))(?:dari\s+harga|dari|from)[\s:]*)$',
+    caseSensitive: false,
+  );
+  static final RegExp _discountSuffixCueHead =
+      RegExp(r'^\s*off(?=$|[^A-Za-z0-9_])', caseSensitive: false);
+  static final RegExp _statedResultPrefixTail = RegExp(
+    r'(?:(?:^|(?<=[\s:]))(?:jadi|jadinya|sisa|sisanya|tinggal|hasil|hasilnya|sama\s+dengan|equals)[\s:=]*|=[\s]*)$',
+    caseSensitive: false,
+  );
+  static final RegExp _alternativePrefixCueTail = RegExp(
+    r'(?:^|(?<=[\s:]))(?:sekitar|kurang\s+lebih|kira-kira|antara|approx|approximately|around|about)[\s:=]*$',
+    caseSensitive: false,
+  );
+  static final RegExp _pureBridgeConnector = RegExp(
+    r'^(?:[-–—/?~±=]|atau|or|vs|dari\s+harga|dari|from|jadi|jadinya|sisa|sisanya|kurang\s+lebih|kurang|sekitar|kira-kira|diskon|discount|disc|potongan|total)$',
+    caseSensitive: false,
+  );
+
+  static AmountCandidate? _selectConflictPreview({
+    required List<ScoredAmountCandidate> monetaryOrdered,
+    required List<AmountCandidate> choices,
+  }) {
+    if (choices.isEmpty) return null;
+    for (int i = 0; i < monetaryOrdered.length; i++) {
+      final c = monetaryOrdered[i].candidate;
+      final mapped = choices[i];
+      if (mapped.amount > 0 &&
+          (c.currencyCode != null || c.scale.kind != CandidateScaleKind.none)) {
+        return mapped;
+      }
+    }
+    for (final mapped in choices) {
+      if (mapped.amount > 0) return mapped;
+    }
+    return choices.first;
+  }
+
+  static String _stripConsumedTokens(
+    String sourceText,
+    List<ScoredAmountCandidate> tokens,
+  ) {
+    if (tokens.isEmpty) return sourceText;
+
+    final List<({int start, int end})> intervals = <({int start, int end})>[];
+    final List<ScoredAmountCandidate> ordered =
+        List<ScoredAmountCandidate>.from(tokens)
+          ..sort((a, b) => a.candidate.start.compareTo(b.candidate.start));
+
+    for (final s in ordered) {
+      int rmStart = s.candidate.start;
+      int rmEnd = s.candidate.end;
+      final String left = sourceText.substring(0, rmStart);
+      final String right = sourceText.substring(rmEnd);
+
+      if (s.role == CandidateRole.unitPrice) {
+        final RegExpMatch? mLeft = _unitPrefixCueTail.firstMatch(left);
+        if (mLeft != null) {
+          rmStart = mLeft.start;
+        } else if (s.contextRelevance
+            .contains(ContextFeatureFlag.unitPriceOperatorCue)) {
+          final RegExpMatch? mX = _unitMultiplicationXTail.firstMatch(left);
+          if (mX != null) {
+            rmStart = mX.start;
+          }
+        }
+        final RegExpMatch? mRight = _unitSuffixCueHead.firstMatch(right);
+        if (mRight != null) {
+          rmEnd += mRight.end;
+        }
+      } else if (s.role == CandidateRole.explicitTotal) {
+        final RegExpMatch? mLeft = _totalPrefixCueTail.firstMatch(left);
+        if (mLeft != null) {
+          rmStart = mLeft.start;
+        }
+        final RegExpMatch? mRight = _totalSuffixCueHead.firstMatch(right);
+        if (mRight != null) {
+          rmEnd += mRight.end;
+        }
+      } else if (s.role == CandidateRole.discountAmount ||
+          s.role == CandidateRole.percentageDiscount) {
+        final RegExpMatch? mLeft = _discountPrefixCueTail.firstMatch(left);
+        if (mLeft != null) {
+          rmStart = mLeft.start;
+        }
+        final RegExpMatch? mRight = _discountSuffixCueHead.firstMatch(right);
+        if (mRight != null) {
+          rmEnd += mRight.end;
+        }
+      } else if (s.reasonCodes
+          .contains(ScoringReasonCode.explicitStatedResult)) {
+        final RegExpMatch? mLeft = _statedResultPrefixTail.firstMatch(left);
+        if (mLeft != null) {
+          rmStart = mLeft.start;
+        }
+      } else if (s.role == CandidateRole.alternativeCandidate) {
+        final RegExpMatch? mLeft = _alternativePrefixCueTail.firstMatch(left);
+        if (mLeft != null) {
+          rmStart = mLeft.start;
+        }
+      }
+
+      intervals.add((start: rmStart, end: rmEnd));
+    }
+
+    intervals.sort((a, b) => a.start.compareTo(b.start));
+    final List<({int start, int end})> merged = <({int start, int end})>[];
+    for (final cur in intervals) {
+      if (merged.isEmpty) {
+        merged.add(cur);
+        continue;
+      }
+      final prev = merged.last;
+      if (cur.start <= prev.end) {
+        merged[merged.length - 1] = (
+          start: prev.start,
+          end: cur.end > prev.end ? cur.end : prev.end,
+        );
+      } else {
+        final String gap = sourceText.substring(prev.end, cur.start).trim();
+        if (gap.isEmpty || _pureBridgeConnector.hasMatch(gap)) {
+          merged[merged.length - 1] = (start: prev.start, end: cur.end);
+        } else {
+          merged.add(cur);
+        }
+      }
+    }
+
+    final buffer = StringBuffer();
+    int cursor = 0;
+    for (final span in merged) {
+      if (span.start > cursor) {
+        buffer.write(sourceText.substring(cursor, span.start));
+      }
+      buffer.write(' ');
+      if (span.end > cursor) {
+        cursor = span.end;
+      }
+    }
+    if (cursor < sourceText.length) {
+      buffer.write(sourceText.substring(cursor));
+    }
+    return buffer.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
   static WalletType? _detectPaymentMethod(String lower) {
     // Cash (ID / MS / EN / JA / ZH / AR)
     if (RegExp(
-          r'\b(?:cash|tunai|uang\s+cash|uang\s+tunai|kas\s+tunai|duit\s+tunai)\b|現金|キャッシュ|现金|现款|نقدا|نقدي|نقد|كاش',
-        ).hasMatch(lower)) {
+      r'\b(?:cash|tunai|uang\s+cash|uang\s+tunai|kas\s+tunai|duit\s+tunai)\b|現金|キャッシュ|现金|现款|نقدا|نقدي|نقد|كاش',
+    ).hasMatch(lower)) {
       return WalletType.cash;
     }
     // Bank / Transfer / Debit / Card (ID / MS / EN / JA / ZH / AR)
     if (RegExp(
-          r'\b(?:bank(?:\s+transfer)?|rekening|rek|transfer(?:\s+bank)?|tf|wire|debit|credit\s+card|maybank|cimb|rhb|dbs|ocbc|uob|bca|mandiri|bri|bni|bsi|seabank|jago|jenius|alrajhi|mufg|mizuho|smbc)\b|銀行|振込|口座|デビット|クレジット|银行|转账|银行卡|储蓄卡|بنك|مصرف|تحويل|بطاق|حساب',
-        ).hasMatch(lower)) {
+      r'\b(?:bank(?:\s+transfer)?|rekening|rek|transfer(?:\s+bank)?|tf|wire|debit|credit\s+card|maybank|cimb|rhb|dbs|ocbc|uob|bca|mandiri|bri|bni|bsi|seabank|jago|jenius|alrajhi|mufg|mizuho|smbc)\b|銀行|振込|口座|デビット|クレジット|银行|转账|银行卡|储蓄卡|بنك|مصرف|تحويل|بطاق|حساب',
+    ).hasMatch(lower)) {
       return WalletType.bank;
     }
     // E-Wallet (ID / MS / EN / JA / ZH / AR)
     if (RegExp(
-          r'(?:\b(?:gopay|ovo|shopeepay|linkaja|qris|ewallet|e-wallet|tng|touch\s*n\s*go|grabpay|boost|paylah|paynow|paypal|apple\s+pay|google\s+pay|stcpay|stc\s+pay|paypay|suica|pasmo)\b|\b(?:pakai|pake|via|lewat|ke|dari|menggunakan|guna|using|with)\s+dana\b)|電子マネー|キャッシュレス|支付宝|微信|微信支付|电子钱包|محفظة|ابل\s+باي|مدى',
-        ).hasMatch(lower)) {
+      r'(?:\b(?:gopay|ovo|shopeepay|linkaja|qris|ewallet|e-wallet|tng|touch\s*n\s*go|grabpay|boost|paylah|paynow|paypal|apple\s+pay|google\s+pay|stcpay|stc\s+pay|paypay|suica|pasmo)\b|\b(?:pakai|pake|via|lewat|ke|dari|menggunakan|guna|using|with)\s+dana\b)|電子マネー|キャッシュレス|支付宝|微信|微信支付|电子钱包|محفظة|ابل\s+باي|مدى',
+    ).hasMatch(lower)) {
       return WalletType.ewallet;
     }
     return null;
@@ -794,7 +1403,15 @@ class QuickCaptureParser {
       if (_matchesCategoryTokens(
         masked,
         latin: const [
-          r'gaji', r'gajian', r'thr', r'bonus', r'salary', r'wage', r'wages', r'paycheck', r'lembur',
+          r'gaji',
+          r'gajian',
+          r'thr',
+          r'bonus',
+          r'salary',
+          r'wage',
+          r'wages',
+          r'paycheck',
+          r'lembur',
         ],
         cjk: const ['給料', '給与', 'ボーナス', '賞与', '工资', '薪水', '薪资', '奖金'],
         arabic: const [r'راتب', r'مكافا', r'مكافاة'],
@@ -803,7 +1420,15 @@ class QuickCaptureParser {
       }
       if (_matchesCategoryTokens(
         masked,
-        latin: const [r'proyek', r'freelance', r'desain', r'project', r'client', r'klien', r'honor'],
+        latin: const [
+          r'proyek',
+          r'freelance',
+          r'desain',
+          r'project',
+          r'client',
+          r'klien',
+          r'honor'
+        ],
         cjk: const ['バイト', '兼职', '自由职业'],
         arabic: const [r'عمل حر', r'مشروع'],
       )) {
@@ -811,7 +1436,15 @@ class QuickCaptureParser {
       }
       if (_matchesCategoryTokens(
         masked,
-        latin: const [r'usaha', r'toko', r'jualan', r'omzet', r'business', r'sales', r'revenue'],
+        latin: const [
+          r'usaha',
+          r'toko',
+          r'jualan',
+          r'omzet',
+          r'business',
+          r'sales',
+          r'revenue'
+        ],
         cjk: const ['売上', '营业额', '生意'],
         arabic: const [r'مبيعات', r'تجارة'],
       )) {
@@ -819,7 +1452,14 @@ class QuickCaptureParser {
       }
       if (_matchesCategoryTokens(
         masked,
-        latin: const [r'bunga', r'dividen', r'saham', r'dividend', r'interest', r'stock'],
+        latin: const [
+          r'bunga',
+          r'dividen',
+          r'saham',
+          r'dividend',
+          r'interest',
+          r'stock'
+        ],
         cjk: const ['配当', '株', '分红', '股票'],
         arabic: const [r'استثمار', r'عائد', r'ارباح'],
       )) {
@@ -828,8 +1468,17 @@ class QuickCaptureParser {
       if (_matchesCategoryTokens(
         masked,
         latin: const [
-          r'hadiah', r'angpao', r'dikasih', r'diberi', r'kasih', r'ngasih', r'beri', r'memberi',
-          r'kiriman', r'gift', r'allowance',
+          r'hadiah',
+          r'angpao',
+          r'dikasih',
+          r'diberi',
+          r'kasih',
+          r'ngasih',
+          r'beri',
+          r'memberi',
+          r'kiriman',
+          r'gift',
+          r'allowance',
         ],
         cjk: const ['お小遣い', 'プレゼント', '红包', '礼物'],
         arabic: const [r'هدية', r'مكافاة'],
@@ -841,43 +1490,155 @@ class QuickCaptureParser {
       if (_matchesCategoryTokens(
         masked,
         latin: const [
-          r'kopi', r'ngopi', r'makan', r'makanan', r'minum', r'minuman', r'nasi', r'batagor',
-          r'bakso', r'roti', r'teh', r'warteg', r'burger', r'ayam', r'mie', r'jajan', r'kantin',
-          r'lunch', r'dinner', r'breakfast', r'coffee', r'food', r'meal', r'cafe', r'restaurant',
-          r'snack', r'air\s+mineral',
+          r'kopi',
+          r'ngopi',
+          r'makan',
+          r'makanan',
+          r'minum',
+          r'minuman',
+          r'nasi',
+          r'batagor',
+          r'bakso',
+          r'roti',
+          r'teh',
+          r'warteg',
+          r'burger',
+          r'ayam',
+          r'mie',
+          r'jajan',
+          r'kantin',
+          r'lunch',
+          r'dinner',
+          r'breakfast',
+          r'coffee',
+          r'food',
+          r'meal',
+          r'cafe',
+          r'restaurant',
+          r'snack',
+          r'air\s+mineral',
         ],
         cjk: const [
-          '昼ご飯', '昼食', '朝ご飯', '晩ご飯', '夕食', 'ランチ', 'ラーメン', 'コーヒー',
-          '食事', 'ご飯', 'お茶', '午餐', '午饭', '早餐', '早饭', '晚餐', '晚饭',
-          '咖啡', '吃饭', '面条', '拉面', '餐厅', '食物',
+          '昼ご飯',
+          '昼食',
+          '朝ご飯',
+          '晩ご飯',
+          '夕食',
+          'ランチ',
+          'ラーメン',
+          'コーヒー',
+          '食事',
+          'ご飯',
+          'お茶',
+          '午餐',
+          '午饭',
+          '早餐',
+          '早饭',
+          '晚餐',
+          '晚饭',
+          '咖啡',
+          '吃饭',
+          '面条',
+          '拉面',
+          '餐厅',
+          '食物',
         ],
-        arabic: const [r'غداء', r'عشاء', r'فطور', r'قهو[ةه]?', r'مطعم', r'طعام', r'اكل'],
+        arabic: const [
+          r'غداء',
+          r'عشاء',
+          r'فطور',
+          r'قهو[ةه]?',
+          r'مطعم',
+          r'طعام',
+          r'اكل'
+        ],
       )) {
         return 'food';
       }
       if (_matchesCategoryTokens(
         masked,
         latin: const [
-          r'bensin', r'parkir', r'ojek', r'grab', r'gojek', r'mrt', r'kereta', r'tol',
-          r'angkot', r'bus', r'transport', r'transportasi', r'ongkir', r'ongkos', r'minyak',
-          r'taxi', r'uber', r'train', r'flight', r'fuel', r'gas', r'petrol', r'parking', r'toll',
+          r'bensin',
+          r'parkir',
+          r'ojek',
+          r'grab',
+          r'gojek',
+          r'mrt',
+          r'kereta',
+          r'tol',
+          r'angkot',
+          r'bus',
+          r'transport',
+          r'transportasi',
+          r'ongkir',
+          r'ongkos',
+          r'minyak',
+          r'taxi',
+          r'uber',
+          r'train',
+          r'flight',
+          r'fuel',
+          r'gas',
+          r'petrol',
+          r'parking',
+          r'toll',
         ],
         cjk: const [
-          '電車', 'バス', 'タクシー', '交通', '切符', 'ガソリン',
-          '打车', '地铁', '公交', '车费', '机票', '停车', '加油',
+          '電車',
+          'バス',
+          'タクシー',
+          '交通',
+          '切符',
+          'ガソリン',
+          '打车',
+          '地铁',
+          '公交',
+          '车费',
+          '机票',
+          '停车',
+          '加油',
         ],
-        arabic: const [r'تاكسي', r'مواصلات', r'قطار', r'حافل[ةه]?', r'بنزين', r'موقف', r'اوبر', r'تذكرة'],
+        arabic: const [
+          r'تاكسي',
+          r'مواصلات',
+          r'قطار',
+          r'حافل[ةه]?',
+          r'بنزين',
+          r'موقف',
+          r'اوبر',
+          r'تذكرة'
+        ],
       )) {
         return 'transport';
       }
       if (_matchesCategoryTokens(
         masked,
         latin: const [
-          r'baju', r'sepatu', r'tas', r'tokopedia', r'shopee', r'belanja', r'barang',
-          r'shop', r'shopping', r'clothes', r'shoes', r'bag', r'mall', r'amazon',
+          r'baju',
+          r'sepatu',
+          r'tas',
+          r'tokopedia',
+          r'shopee',
+          r'belanja',
+          r'barang',
+          r'shop',
+          r'shopping',
+          r'clothes',
+          r'shoes',
+          r'bag',
+          r'mall',
+          r'amazon',
         ],
         cjk: const [
-          '買い物', '服', '靴', 'ショッピング', '购物', '买衣服', '鞋子', '商城', '百货',
+          '買い物',
+          '服',
+          '靴',
+          'ショッピング',
+          '购物',
+          '买衣服',
+          '鞋子',
+          '商城',
+          '百货',
         ],
         arabic: const [r'تسوق', r'ملابس', r'احذية', r'متجر'],
       )) {
@@ -886,13 +1647,38 @@ class QuickCaptureParser {
       if (_matchesCategoryTokens(
         masked,
         latin: const [
-          r'listrik', r'pln', r'air\s+pdam', r'tagihan\s+air', r'bayar\s+air',
-          r'rekening\s+air', r'pdam', r'wifi', r'pulsa', r'tagihan', r'indihome',
-          r'electricity', r'water', r'internet', r'phone', r'utility', r'bill', r'bills', r'tax',
+          r'listrik',
+          r'pln',
+          r'air\s+pdam',
+          r'tagihan\s+air',
+          r'bayar\s+air',
+          r'rekening\s+air',
+          r'pdam',
+          r'wifi',
+          r'pulsa',
+          r'tagihan',
+          r'indihome',
+          r'electricity',
+          r'water',
+          r'internet',
+          r'phone',
+          r'utility',
+          r'bill',
+          r'bills',
+          r'tax',
         ],
         cjk: const [
-          '電気代', '水道代', '携帯', '通信費', '光熱費', '公共料金',
-          '电费', '水费', '话费', '网费', '账单',
+          '電気代',
+          '水道代',
+          '携帯',
+          '通信費',
+          '光熱費',
+          '公共料金',
+          '电费',
+          '水费',
+          '话费',
+          '网费',
+          '账单',
         ],
         arabic: const [r'كهرباء', r'فاتور[ةه]?', r'ماء', r'انترنت', r'جوال'],
       )) {
@@ -901,19 +1687,44 @@ class QuickCaptureParser {
       if (_matchesCategoryTokens(
         masked,
         latin: const [
-          r'obat', r'dokter', r'klinik', r'vitamin', r'apotek', r'doctor',
-          r'medicine', r'pharmacy', r'clinic', r'hospital', r'health', r'medical',
+          r'obat',
+          r'dokter',
+          r'klinik',
+          r'vitamin',
+          r'apotek',
+          r'doctor',
+          r'medicine',
+          r'pharmacy',
+          r'clinic',
+          r'hospital',
+          r'health',
+          r'medical',
         ],
         cjk: const ['病院', '薬', '医者', 'クリニック', '医院', '买药', '药店', '看病', '体检'],
-        arabic: const [r'طبيب', r'دواء', r'صيدلي[ةه]?', r'مستشفى', r'عيادة', r'علاج'],
+        arabic: const [
+          r'طبيب',
+          r'دواء',
+          r'صيدلي[ةه]?',
+          r'مستشفى',
+          r'عيادة',
+          r'علاج'
+        ],
       )) {
         return 'health';
       }
       if (_matchesCategoryTokens(
         masked,
         latin: const [
-          r'bioskop', r'nonton', r'game', r'steam', r'netflix', r'spotify',
-          r'movie', r'cinema', r'concert', r'entertainment',
+          r'bioskop',
+          r'nonton',
+          r'game',
+          r'steam',
+          r'netflix',
+          r'spotify',
+          r'movie',
+          r'cinema',
+          r'concert',
+          r'entertainment',
         ],
         cjk: const ['映画', 'ゲーム', 'カラオケ', '娯楽', '电影', '游戏', '娱乐', '演唱会'],
         arabic: const [r'سينما', r'فيلم', r'لعب', r'العاب', r'ترفيه'],
@@ -923,8 +1734,18 @@ class QuickCaptureParser {
       if (_matchesCategoryTokens(
         masked,
         latin: const [
-          r'buku', r'kursus', r'kuliah', r'spp', r'seminar', r'book', r'books',
-          r'course', r'tuition', r'school', r'university', r'study',
+          r'buku',
+          r'kursus',
+          r'kuliah',
+          r'spp',
+          r'seminar',
+          r'book',
+          r'books',
+          r'course',
+          r'tuition',
+          r'school',
+          r'university',
+          r'study',
         ],
         cjk: const ['教材', '授業料', '学費', '书籍', '课程', '学费', '培训', '本を買', '本代'],
         arabic: const [r'كتاب', r'كتب', r'دورة', r'دراسة', r'مدرسة', r'جامعة'],
@@ -934,7 +1755,15 @@ class QuickCaptureParser {
       if (_matchesCategoryTokens(
         masked,
         latin: const [
-          r'kos', r'kosan', r'kontrakan', r'sewa\s+rumah', r'rent', r'apartment', r'dorm', r'housing', r'sewa',
+          r'kos',
+          r'kosan',
+          r'kontrakan',
+          r'sewa\s+rumah',
+          r'rent',
+          r'apartment',
+          r'dorm',
+          r'housing',
+          r'sewa',
         ],
         cjk: const ['家賃', 'マンション', 'アパート', '房租', '租金', '住宿'],
         arabic: const [r'ايجار', r'شقة', r'سكن'],
@@ -957,7 +1786,10 @@ class QuickCaptureParser {
   }
 
   static String _cleanDescription(String text) {
-    var result = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    var result = text
+        .replaceAll(RegExp(r'[\u200E\u200F\u202A-\u202E\u2066-\u2069]'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
     result = result.replaceAll(RegExp(r'[.,;。、؛،]+$'), '').trim();
     final removePrefixes = [
       RegExp(
@@ -968,7 +1800,10 @@ class QuickCaptureParser {
     for (final reg in removePrefixes) {
       result = result.replaceFirst(reg, '');
     }
-    result = result.replaceAll(RegExp(r'\s+'), ' ').replaceAll(RegExp(r'[.,;。、؛،]+$'), '').trim();
+    result = result
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(RegExp(r'[.,;。、؛،]+$'), '')
+        .trim();
     if (result.isNotEmpty && RegExp(r'^[a-z]').hasMatch(result)) {
       result = result[0].toUpperCase() + result.substring(1);
     }

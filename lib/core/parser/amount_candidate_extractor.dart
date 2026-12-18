@@ -582,12 +582,18 @@ class AmountCandidateExtractor {
   static final RegExp _singleDotDecimalRegex = RegExp(r'^\d+\.\d+$');
   static final RegExp _singleCommaDecimalRegex = RegExp(r'^\d+,\d+$');
 
-  // Approved Phase 2.2-A scale suffixes only (rb, ribu, jt, juta, 千, 万, 億, 亿).
+  // Approved scale suffixes: rb, ribu, jt, juta, digit-attached k, and CJK 千/万/億/亿.
   // Anchored via `matchAsPrefix(text, cursor)` — do NOT prefix with `^`, which
   // in Dart RegExp only matches index 0 rather than the cursor offset (F-22A-01).
-  // Deferred by product decision: k, ID slang, 萬, rts.
+  // Deferred by product decision: noceng, pego, 萬, rts.
   static final RegExp _leadingScaleRegex = RegExp(
-    r' *(?:(rb|ribu|jt|juta)(?![A-Za-z0-9_])|(千|万|億|亿))',
+    r'(?:(?<=\d)(k)(?![A-Za-z0-9_])| *(?:(rb|ribu|jt|juta)(?![A-Za-z0-9_])|(千|万|億|亿)))',
+    caseSensitive: false,
+  );
+
+  // Ratified standalone Indonesian slang aliases (2.2-D). noceng/pego remain deferred.
+  static final RegExp _slangIdRegex = RegExp(
+    r'(?<![A-Za-z0-9_])(seceng|ceban|gocap)(?![A-Za-z0-9_])',
     caseSensitive: false,
   );
 
@@ -706,21 +712,51 @@ class AmountCandidateExtractor {
     }
 
     final text = norm.normalizedText;
-    final coreMatches = _numberCoreRegex.allMatches(text);
+    final coreSeeds = <({int start, int end, String rawText, bool isSlang})>[
+      for (final m in _numberCoreRegex.allMatches(text))
+        (start: m.start, end: m.end, rawText: m.group(0)!, isSlang: false),
+      for (final m in _slangIdRegex.allMatches(text))
+        (start: m.start, end: m.end, rawText: m.group(0)!, isSlang: true),
+    ]..sort((a, b) {
+        final cmp = a.start.compareTo(b.start);
+        return cmp != 0 ? cmp : a.end.compareTo(b.end);
+      });
+
     final draftTokens = <_RawTokenDraft>[];
 
-    for (final m in coreMatches) {
-      final int coreStart = m.start;
-      final int coreEnd = m.end;
-      final String rawCore = m.group(0)!;
+    for (final seed in coreSeeds) {
+      final int coreStart = seed.start;
+      final int coreEnd = seed.end;
+      final String rawCore = seed.rawText;
 
-      // 1. Check scale(s) immediately following the numeric core.
-      final _ScaleMatchResult scaleResult = _matchScales(text, coreEnd);
+      // 1. Parse numeric core / slang value first so decimal tokens (`1.5k`)
+      // do not match integer-attached `k` shorthand (unratified in 2.2-D).
+      final _ParsedNumberCore parsedCore =
+          seed.isSlang ? _parseSlangCore(rawCore) : _parseNumericCore(rawCore);
 
-      // 2. Check percentage marker only when no scale suffix was consumed.
+      // 2. Check scale(s) immediately following the numeric core (slang tokens
+      // encode both their value and `slangId` scale directly).
+      final _ScaleMatchResult scaleResult = seed.isSlang
+          ? _ScaleMatchResult(
+              scale: CandidateScale(
+                kind: CandidateScaleKind.slangId,
+                multiplier: CandidateScaleKind.slangId.multiplier,
+                rawScaleText: rawCore,
+              ),
+              scaleCount: 1,
+              afterScaleEnd: coreEnd,
+            )
+          : _matchScales(
+              text,
+              coreEnd,
+              allowAttachedK: parsedCore.isValid &&
+                  !_isDecimalGrouping(parsedCore.groupingStyle),
+            );
+
+      // 3. Check percentage marker only when no scale suffix/slang was consumed.
       int percentageEnd = coreEnd;
       bool isPercentage = false;
-      if (scaleResult.scaleCount == 0) {
+      if (!seed.isSlang && scaleResult.scaleCount == 0) {
         final pctMatch = _leadingPercentageRegex.matchAsPrefix(text, coreEnd);
         if (pctMatch != null) {
           isPercentage = true;
@@ -728,7 +764,7 @@ class AmountCandidateExtractor {
         }
       }
 
-      // 3. Check unary minus directly attached before coreStart, distinguishing
+      // 4. Check unary minus directly attached before coreStart, distinguishing
       // subtraction (`200rb -50rb`, `200rb - 50rb`) and ranges (`300-350rb`).
       int normStart = coreStart;
       bool isUnaryNegative = false;
@@ -746,9 +782,6 @@ class AmountCandidateExtractor {
 
       final int bodyEnd =
           isPercentage ? percentageEnd : scaleResult.afterScaleEnd;
-
-      // 4. Parse numeric core & fractional/invalid/overflow status.
-      final _ParsedNumberCore parsedCore = _parseNumericCore(rawCore);
 
       // 5. Try explicit currency prefix binding before normStart (skipped for
       // percentages and unary negative tokens). If the previous token had a
@@ -862,7 +895,11 @@ class AmountCandidateExtractor {
     return List<ExtractedAmountCandidate>.unmodifiable(candidates);
   }
 
-  static _ScaleMatchResult _matchScales(String text, int startPos) {
+  static _ScaleMatchResult _matchScales(
+    String text,
+    int startPos, {
+    required bool allowAttachedK,
+  }) {
     int cursor = startPos;
     CandidateScale firstScale = CandidateScale.none;
     int scaleCount = 0;
@@ -872,7 +909,11 @@ class AmountCandidateExtractor {
       if (match == null) {
         break;
       }
-      final String? rawToken = match.group(1) ?? match.group(2);
+      if (match.group(1) != null && !allowAttachedK) {
+        break;
+      }
+      final String? rawToken =
+          match.group(1) ?? match.group(2) ?? match.group(3);
       if (rawToken == null) {
         break;
       }
@@ -892,7 +933,7 @@ class AmountCandidateExtractor {
 
   static CandidateScale _createScale(String rawToken) {
     final lower = rawToken.toLowerCase();
-    if (lower == 'rb' || lower == 'ribu') {
+    if (lower == 'k' || lower == 'rb' || lower == 'ribu') {
       return CandidateScale(
         kind: CandidateScaleKind.ribu,
         multiplier: CandidateScaleKind.ribu.multiplier,
@@ -980,6 +1021,19 @@ class AmountCandidateExtractor {
         codeUnit == 0x2C || // ','
         codeUnit == 0x3A || // ':'
         codeUnit == 0x40; // '@'
+  }
+
+  static _ParsedNumberCore _parseSlangCore(String rawSlang) {
+    final double val = switch (rawSlang.toLowerCase()) {
+      'seceng' => 1000.0,
+      'ceban' => 10000.0,
+      'gocap' => 50000.0,
+      _ => throw ArgumentError.value(rawSlang, 'rawSlang', 'Unsupported slang'),
+    };
+    return _ParsedNumberCore.valid(
+      parsedValue: val,
+      groupingStyle: NumericGroupingStyle.none,
+    );
   }
 
   static _ParsedNumberCore _parseNumericCore(String rawCore) {
@@ -1312,7 +1366,8 @@ class AmountCandidateExtractor {
 
     if (resolvedCurrency == null &&
         (token.scale.kind == CandidateScaleKind.ribu ||
-            token.scale.kind == CandidateScaleKind.juta)) {
+            token.scale.kind == CandidateScaleKind.juta ||
+            token.scale.kind == CandidateScaleKind.slangId)) {
       resolvedCurrency = 'IDR';
       resolvedCurrencySource = ExtractedCurrencySource.contextualId;
     }
