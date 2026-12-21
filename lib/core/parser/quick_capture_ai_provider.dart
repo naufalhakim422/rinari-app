@@ -358,7 +358,9 @@ class HybridQuickCaptureEngine {
         forceMonetaryClarification || hasLocalFinancialProtection(localItem);
     // Security/integrity invariant: whenever AI disagrees monetarily, NEVER
     // copy AI direction, category, confidence, payment method, or debt metadata.
+    // Also preserve local payment conflicts, provider cues, and self-transfer ambiguity.
     final bool allowAiDirectionContext = !forceMonetaryClarification &&
+        !localItem.isSelfTransferAmbiguous &&
         localItem.isAmbiguous &&
         !aiItem.isAmbiguous &&
         !aiItem.isNote;
@@ -375,9 +377,12 @@ class HybridQuickCaptureEngine {
         allowAiDirectionContext ? null : localItem.ambiguityReason;
     final double resolvedConfidence =
         allowAiDirectionContext ? aiItem.confidence : localItem.confidence;
-    final WalletType? resolvedPaymentMethod = forceMonetaryClarification
-        ? localItem.paymentMethod
-        : (localItem.paymentMethod ?? aiItem.paymentMethod);
+    final WalletType? resolvedPaymentMethod =
+        localItem.hasPaymentMethodConflict
+            ? null
+            : (forceMonetaryClarification
+                ? localItem.paymentMethod
+                : (localItem.paymentMethod ?? aiItem.paymentMethod));
     final String resolvedDescription = (aiItem.description.trim().isNotEmpty &&
             !hasLocalFinancialProtection(localItem) &&
             !forceMonetaryClarification)
@@ -398,6 +403,11 @@ class HybridQuickCaptureEngine {
       ambiguityReason: resolvedDirectionReason,
       clearAmbiguityReason: resolvedDirectionReason == null,
       paymentMethod: resolvedPaymentMethod,
+      clearPaymentMethod: resolvedPaymentMethod == null,
+      paymentProviderCue: localItem.paymentProviderCue,
+      hasPaymentMethodConflict: localItem.hasPaymentMethodConflict,
+      paymentConflictReason: localItem.paymentConflictReason,
+      isSelfTransferAmbiguous: localItem.isSelfTransferAmbiguous,
       isDebtRepayment: allowAiDirectionContext
           ? aiItem.isDebtRepayment
           : localItem.isDebtRepayment,
@@ -520,7 +530,10 @@ class HybridQuickCaptureEngine {
           final bool monetaryDisagreement =
               _hasMonetaryDisagreement(localItem, aiItem);
 
-          if (protectedLocal || monetaryDisagreement) {
+          if (protectedLocal ||
+              monetaryDisagreement ||
+              localItem.isSelfTransferAmbiguous ||
+              localItem.hasPaymentMethodConflict) {
             appliedLocalProtection = true;
             guardedItems.add(
               _mergeProtectedLocalWithAiContext(
@@ -530,7 +543,19 @@ class HybridQuickCaptureEngine {
               ),
             );
           } else {
-            guardedItems.add(aiItem);
+            final WalletType? preservedMethod =
+                aiItem.paymentMethod ?? localItem.paymentMethod;
+            final String? preservedCue =
+                localItem.paymentProviderCue ?? aiItem.paymentProviderCue;
+            guardedItems.add(
+              (preservedMethod != aiItem.paymentMethod ||
+                      preservedCue != aiItem.paymentProviderCue)
+                  ? aiItem.copyWith(
+                      paymentMethod: preservedMethod,
+                      paymentProviderCue: preservedCue,
+                    )
+                  : aiItem,
+            );
           }
         }
 

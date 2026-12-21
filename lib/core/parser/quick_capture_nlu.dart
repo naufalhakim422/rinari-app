@@ -7,6 +7,7 @@ class NluDirectionResult {
   final bool isDebtRepayment;
   final bool hasExplicitSignal;
   final bool hasDirectionConflict;
+  final bool isSelfTransferAmbiguous;
   final String? ambiguityReason;
 
   const NluDirectionResult({
@@ -15,6 +16,7 @@ class NluDirectionResult {
     required this.isDebtRepayment,
     required this.hasExplicitSignal,
     this.hasDirectionConflict = false,
+    this.isSelfTransferAmbiguous = false,
     this.ambiguityReason,
   });
 }
@@ -189,6 +191,20 @@ class QuickCaptureNlu {
       );
     }
 
+    // 2b. Transfer / perpindahan saldo antar-wallet milik sendiri (OQ-B4-1).
+    if (isSelfTransferInput(maskedText) ||
+        isSelfTransferInput(maskPolitePhrases(textWithoutAmountLower))) {
+      return const NluDirectionResult(
+        type: TransactionType.expense,
+        isAmbiguous: true,
+        isDebtRepayment: false,
+        hasExplicitSignal: false,
+        isSelfTransferAmbiguous: true,
+        ambiguityReason:
+            'Transfer antar-wallet belum didukung sebagai satu transaksi. Catat manual per sisi (Pengeluaran dari dompet asal dan Pemasukan ke dompet tujuan).',
+      );
+    }
+
     // 3. Analisis Semantik Pelaku – Aksi Transfer/Pemberian – Penerima.
     final actorRoleDirection = _analyzeActorActionRecipient(maskedText);
     if (actorRoleDirection != null) {
@@ -328,7 +344,7 @@ class QuickCaptureNlu {
         (!hasThirdPartyActorPrefix && verbToExternalTarget.hasMatch(maskedText))) {
       // Pastikan target bukan "transfer masuk" atau metode pembayaran ("transfer bank") tanpa orang
       final isJustMethodTransfer = RegExp(
-            r'(?:^|[^a-z0-9_])transfer\s+(?:bank|masuk|dari)\b',
+            r'(?:^|[^a-z0-9_])(?:transfer|tf|trf)\s+(?:bank|masuk|dari)\b',
           ).hasMatch(maskedText) &&
           !selfAsClauseActor.hasMatch(maskedText) &&
           !latinTokenRegex(
@@ -409,8 +425,9 @@ class QuickCaptureNlu {
       );
     }
 
-    // F. Kata "transfer" berdiri sendiri tanpa arah jelas ("Transfer 250 ribu")
-    if (latinTokenRegex(r'transfer\s+masuk|transfer\s+dari').hasMatch(maskedText)) {
+    // F. Kata "transfer" / "tf" / "trf" masuk atau dari sumber dana eksternal
+    if (latinTokenRegex(r'(?:transfer|tf|trf)\s+(?:masuk|dari)')
+        .hasMatch(maskedText)) {
       return const NluDirectionResult(
         type: TransactionType.income,
         isAmbiguous: false,
@@ -474,7 +491,47 @@ class QuickCaptureNlu {
     if (cjkExpense) return true;
 
     return containsAnyArabicToken(maskedText, const [
-      'انفقت', 'دفعت', 'اشتريت', 'شراء', 'صرف', 'صرفت', 'مصروف', 'تسوق', 'فاتورة', 'ايجار',
+      'انفقت', 'دفع', 'دفعت', 'اشتريت', 'شراء', 'صرف', 'صرفت', 'مصروف', 'تسوق', 'فاتورة', 'ايجار',
     ]);
+  }
+
+  static const String _knownProviderNamePattern =
+      r'(?:(?:bank|rekening|rek|tabungan|dompet|ewallet|e-wallet|akun)\s+)?(?:dana\s+darurat|kas\s+tunai|maybank|cimb|rhb|dbs|ocbc|uob|bca|mandiri|bri|bni|bsi|seabank|jago|jenius|alrajhi|mufg|mizuho|smbc|gopay|ovo|dana|shopeepay|linkaja|paypal|tng|touch\s*n\s*go|grabpay|boost|paylah|paynow|stcpay|stc\s+pay|paypay|suica|pasmo)';
+
+  static const String _explicitSelfAccountPattern =
+      r'(?:rekening|rek|tabungan|dompet|ewallet|e-wallet|wallet|bank|akun)(?:\s+(?:utama|lain|kedua|pertama|cadangan|khusus))?\s+(?:sendiri|saya|sy|aku|gue|gua|gw|kami|kita|pribadi|milik\s+sendiri)';
+
+  static const String _ownTransferRefPattern =
+      '(?:$_knownProviderNamePattern|$_explicitSelfAccountPattern|my\\s+(?:bank|account|wallet))';
+
+  /// Mendeteksi transfer / perpindahan saldo antar rekening atau antar dompet milik sendiri
+  /// (mis. "Transfer antar rekening sendiri", "Pindah saldo BCA ke GoPay", "Top up GoPay dari BCA").
+  static bool isSelfTransferInput(String lowerOrMaskedText) {
+    final masked = maskPolitePhrases(lowerOrMaskedText);
+
+    // 1. Pola eksplisit antar rekening/dompet atau tujuan eksplisit milik sendiri (tanpa menangkap "ke rekening Mama/Budi")
+    if (latinTokenRegex(
+      '(?:transfer|tf|trf|pindah(?:in)?|memindahkan|geser)\\s+(?:saldo\\s+|uang\\s+|duit\\s+|dana\\s+)?(?:antar|antark[ae])\\s+(?:rekening|rek|dompet|wallet|tabungan|bank|akun)(?:\\s+(?:sendiri|pribadi|saya|aku|gue|gua|gw))?'
+      '|(?:transfer|tf|trf|pindah(?:in)?|memindahkan|geser)\\s+(?:saldo\\s+|uang\\s+|duit\\s+|dana\\s+)?(?:ke|kepada)\\s+$_explicitSelfAccountPattern'
+      '|self[-\\s]+transfer|internal\\s+transfer|between\\s+(?:my\\s+)?accounts?',
+    ).hasMatch(masked)) {
+      return true;
+    }
+
+    // 2. Transfer / pindah saldo dari dompet/provider sendiri A ke dompet/provider sendiri B
+    if (latinTokenRegex(
+      '(?:transfer|tf|trf|pindah(?:\\s+saldo)?|geser(?:\\s+saldo)?|mutasi)(?:\\s+(?:uang|duit|dana|saldo))?\\s+(?:dari\\s+)?$_ownTransferRefPattern(?:\\s+[a-z0-9]+){0,2}\\s+(?:ke|menuju|to)\\s+$_ownTransferRefPattern',
+    ).hasMatch(masked)) {
+      return true;
+    }
+
+    // 3. Top up / isi saldo wallet tujuan dari rekening/wallet sumber milik sendiri
+    if (latinTokenRegex(
+      '(?:top\\s*up|topup|isi(?:\\s+saldo)?|isi\\s+ulang)\\s+(?:saldo\\s+)?$_ownTransferRefPattern(?:\\s+[a-z0-9]+){0,2}\\s+(?:dari|via|lewat|from|using)\\s+$_ownTransferRefPattern',
+    ).hasMatch(masked)) {
+      return true;
+    }
+
+    return false;
   }
 }

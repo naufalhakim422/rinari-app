@@ -317,14 +317,20 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       );
     }
 
-    final journalWallets = widget.state.activeWallets;
+    final allJournalWallets = widget.state.activeWallets;
+    final pendingReconciliationWallets =
+        allJournalWallets.where((w) => w.isPendingReconciliation).toList();
+    final journalWallets =
+        allJournalWallets.where((w) => !w.isPendingReconciliation).toList();
+
     if (journalWallets.isEmpty) {
       return (
         autoSelectedId: null,
         eligibleWallets: const [],
         targetCurrency: item.detectedCurrency,
-        warningMessage:
-            'Tambahkan dompet di menu Sumber Dana untuk memilih dompet item ini.',
+        warningMessage: pendingReconciliationWallets.isNotEmpty
+            ? 'Dompet aktif pada jurnal ini masih menunggu rekonsiliasi. Selesaikan rekonsiliasi dompet terlebih dahulu.'
+            : 'Tambahkan dompet di menu Sumber Dana untuk memilih dompet item ini.',
       );
     }
 
@@ -356,6 +362,56 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
         targetCurrency: targetCurrency,
         warningMessage:
             'Dompet $targetCurrency tidak ditemukan di jurnal ini. Buat dompet $targetCurrency terlebih dahulu.',
+      );
+    }
+
+    if (item.hasPaymentMethodConflict) {
+      return (
+        autoSelectedId: null,
+        eligibleWallets: currencyMatches,
+        targetCurrency: targetCurrency,
+        warningMessage: item.paymentConflictReason ??
+            'Terdeteksi lebih dari satu metode pembayaran pada transaksi ini. Pilih dompet ($targetCurrency) secara manual:',
+      );
+    }
+
+    final nameMatches = _matchWalletsByNameOrCue(item, currencyMatches);
+    if (nameMatches.length > 1) {
+      return (
+        autoSelectedId: null,
+        eligibleWallets: nameMatches,
+        targetCurrency: targetCurrency,
+        warningMessage:
+            'Ditemukan ${nameMatches.length} dompet yang cocok (${nameMatches.map((w) => w.name).join(', ')}). Pilih salah satu:',
+      );
+    }
+
+    if (nameMatches.length == 1) {
+      final matched = nameMatches.single;
+      if (item.paymentMethod != null && matched.type != item.paymentMethod) {
+        return (
+          autoSelectedId: null,
+          eligibleWallets: currencyMatches,
+          targetCurrency: targetCurrency,
+          warningMessage:
+              'Dompet "${matched.name}" (${matched.typeLabel}) bertentangan dengan metode ${_paymentMethodLabel(item.paymentMethod!)}. Pilih dompet secara manual:',
+        );
+      }
+      return (
+        autoSelectedId: matched.id,
+        eligibleWallets: currencyMatches,
+        targetCurrency: targetCurrency,
+        warningMessage: null,
+      );
+    }
+
+    if (item.paymentProviderCue != null) {
+      return (
+        autoSelectedId: null,
+        eligibleWallets: currencyMatches,
+        targetCurrency: targetCurrency,
+        warningMessage:
+            'Dompet untuk penyedia ${_formatProviderLabel(item.paymentProviderCue!)} ($targetCurrency) belum tersedia. Pilih dompet $targetCurrency secara manual:',
       );
     }
 
@@ -404,6 +460,139 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       warningMessage:
           'Ditemukan ${currencyMatches.length} dompet $targetCurrency. Pilih dompet yang sesuai:',
     );
+  }
+
+  static final RegExp _blockedDanaNameTextRegex = RegExp(
+    r'\bdana\s+(?:darurat|bantuan|sosial|bansos|talangan|pribadi|keluarga|kaget|kas|cadangan|pensiun|pendidikan|usaha|operasional|masyarakat|desa|hibah|pinjaman|tunai|awal|modal|kampanye|anggaran|tak\s+terduga)\b',
+    caseSensitive: false,
+  );
+
+  static String _normalizeWalletMatchText(String text) {
+    return MultilingualNormalizer.normalizeForKeywordMatch(
+      MultilingualNormalizer.normalizeForParsing(text),
+    );
+  }
+
+  static bool _containsWholePhrase(String haystack, String phrase) {
+    return _findWholePhraseSpan(haystack, phrase) != null;
+  }
+
+  static ({int start, int end})? _findWholePhraseSpan(
+    String haystack,
+    String phrase,
+  ) {
+    final trimmed = phrase.trim();
+    if (trimmed.length < 2) return null;
+    final escaped = RegExp.escape(trimmed);
+    final startsAscii = RegExp(r'^[a-z0-9_]').hasMatch(trimmed);
+    final endsAscii = RegExp(r'[a-z0-9_]$').hasMatch(trimmed);
+    final prefix = startsAscii ? r'(?:^|[^a-z0-9_])(' : r'(';
+    final suffix = endsAscii ? r')(?=$|[^a-z0-9_])' : r')';
+    final match = RegExp('$prefix$escaped$suffix').firstMatch(haystack);
+    if (match == null) return null;
+    return (start: match.start, end: match.end);
+  }
+
+  static String _formatProviderLabel(String cue) {
+    switch (cue) {
+      case 'bca':
+      case 'bri':
+      case 'bni':
+      case 'bsi':
+      case 'cimb':
+      case 'rhb':
+      case 'dbs':
+      case 'ocbc':
+      case 'uob':
+      case 'mufg':
+      case 'smbc':
+      case 'dana':
+      case 'ovo':
+        return cue.toUpperCase();
+      case 'gopay':
+        return 'GoPay';
+      case 'shopeepay':
+        return 'ShopeePay';
+      case 'paypal':
+        return 'PayPal';
+      case 'mada':
+        return 'Mada';
+      default:
+        return cue
+            .split(' ')
+            .where((part) => part.isNotEmpty)
+            .map((part) => '${part[0].toUpperCase()}${part.substring(1)}')
+            .join(' ');
+    }
+  }
+
+  List<Wallet> _matchWalletsByNameOrCue(
+    ParsedItem item,
+    List<Wallet> currencyMatches,
+  ) {
+    final normalizedSegment = _normalizeWalletMatchText(item.rawSegment);
+    if (normalizedSegment.isEmpty) return const [];
+
+    // Tahap 1: Pencocokan frasa nama wallet lengkap (frasa terpanjang didahulukan agar
+    // "Dana Darurat" tidak salah mencocokkan dompet "DANA").
+    final sortedByLength = List<Wallet>.from(currencyMatches)
+      ..sort(
+        (a, b) => _normalizeWalletMatchText(b.name)
+            .length
+            .compareTo(_normalizeWalletMatchText(a.name).length),
+      );
+
+    final fullPhraseHits =
+        <({Wallet wallet, int start, int end, int phraseLen})>[];
+    for (final wallet in sortedByLength) {
+      final normalizedName = _normalizeWalletMatchText(wallet.name);
+      final span = _findWholePhraseSpan(normalizedSegment, normalizedName);
+      if (span == null) continue;
+
+      final coveredByLongerHit = fullPhraseHits.any(
+        (longer) =>
+            longer.phraseLen > normalizedName.length &&
+            longer.start <= span.start &&
+            span.end <= longer.end,
+      );
+      if (!coveredByLongerHit) {
+        fullPhraseHits.add((
+          wallet: wallet,
+          start: span.start,
+          end: span.end,
+          phraseLen: normalizedName.length,
+        ));
+      }
+    }
+
+    if (fullPhraseHits.isNotEmpty) {
+      return fullPhraseHits.map((h) => h.wallet).toList();
+    }
+
+    // Tahap 2: Pencocokan token penyedia spesifik (mis. "BCA" -> "Bank BCA", "Mada" -> "AlRajhi Mada").
+    final cue = item.paymentProviderCue;
+    if (cue == null || cue.isEmpty) return const [];
+
+    final cueTokens = <String>[
+      cue,
+      if (cue == 'mada') 'مدي',
+      if (cue == 'stcpay') 'stc pay',
+      if (cue == 'touch n go') 'tng',
+      if (cue == 'wechat pay') 'wechat',
+    ];
+
+    final cueMatches = <Wallet>[];
+    for (final wallet in currencyMatches) {
+      final normalizedName = _normalizeWalletMatchText(wallet.name);
+      if (cue == 'dana' &&
+          _blockedDanaNameTextRegex.hasMatch(normalizedName)) {
+        continue;
+      }
+      if (cueTokens.any((t) => _containsWholePhrase(normalizedName, t))) {
+        cueMatches.add(wallet);
+      }
+    }
+    return cueMatches;
   }
 
   String? _resolveCategoryIdForItem(ParsedItem item, String activeJournalId) {
@@ -592,7 +781,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
         final matchedWallet = pickedId == null
             ? null
             : widget.state.activeWallets
-                .where((w) => w.id == pickedId)
+                .where((w) => w.id == pickedId && !w.isPendingReconciliation)
                 .firstOrNull;
 
         if (matchedWallet == null) {
@@ -1005,7 +1194,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
     final prevWallet = prevWalletId == null
         ? null
         : widget.state.activeWallets
-            .where((w) => w.id == prevWalletId)
+            .where((w) => w.id == prevWalletId && !w.isPendingReconciliation)
             .firstOrNull;
     final bool prevCompatible = prevWallet != null &&
         targetCurrency != null &&
@@ -1435,7 +1624,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
         : walletResolution.autoSelectedId;
     final selectedWallet = selectedWalletId != null
         ? widget.state.activeWallets
-            .where((w) => w.id == selectedWalletId)
+            .where(
+                (w) => w.id == selectedWalletId && !w.isPendingReconciliation)
             .firstOrNull
         : null;
     final previewCurrency = item.detectedCurrency ??
@@ -1461,9 +1651,11 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
         : (item.isDebtRepayment
             ? 'Pelunasan Piutang • Pemasukan'
             : '${category.name} • ${item.type == TransactionType.expense ? "Pengeluaran" : "Pemasukan"}');
-    final methodTag = item.paymentMethod != null
-        ? ' • ${_paymentMethodLabel(item.paymentMethod!)}'
-        : '';
+    final methodTag = item.hasPaymentMethodConflict
+        ? ' • Konflik Metode Pembayaran'
+        : (item.paymentMethod != null
+            ? ' • ${_paymentMethodLabel(item.paymentMethod!)}'
+            : '');
     final l10n = AppLocalizations.of(context);
 
     return Container(

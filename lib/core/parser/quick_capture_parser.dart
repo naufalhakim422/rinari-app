@@ -79,6 +79,10 @@ class ParsedItem {
   final String? detectedCurrency;
   final CurrencySource currencySource;
   final WalletType? paymentMethod;
+  final String? paymentProviderCue;
+  final bool hasPaymentMethodConflict;
+  final String? paymentConflictReason;
+  final bool isSelfTransferAmbiguous;
   final bool isDebtRepayment;
   final QuickCaptureLanguage detectedLanguage;
   final double confidence;
@@ -108,6 +112,10 @@ class ParsedItem {
     this.detectedCurrency,
     this.currencySource = CurrencySource.none,
     this.paymentMethod,
+    this.paymentProviderCue,
+    this.hasPaymentMethodConflict = false,
+    this.paymentConflictReason,
+    this.isSelfTransferAmbiguous = false,
     this.isDebtRepayment = false,
     this.detectedLanguage = QuickCaptureLanguage.unknown,
     this.confidence = 1.0,
@@ -196,6 +204,13 @@ class ParsedItem {
     bool clearDetectedCurrency = false,
     CurrencySource? currencySource,
     WalletType? paymentMethod,
+    bool clearPaymentMethod = false,
+    String? paymentProviderCue,
+    bool clearPaymentProviderCue = false,
+    bool? hasPaymentMethodConflict,
+    String? paymentConflictReason,
+    bool clearPaymentConflictReason = false,
+    bool? isSelfTransferAmbiguous,
     bool? isDebtRepayment,
     QuickCaptureLanguage? detectedLanguage,
     double? confidence,
@@ -241,7 +256,18 @@ class ParsedItem {
           ? null
           : (detectedCurrency ?? this.detectedCurrency),
       currencySource: currencySource ?? this.currencySource,
-      paymentMethod: paymentMethod ?? this.paymentMethod,
+      paymentMethod:
+          clearPaymentMethod ? null : (paymentMethod ?? this.paymentMethod),
+      paymentProviderCue: clearPaymentProviderCue
+          ? null
+          : (paymentProviderCue ?? this.paymentProviderCue),
+      hasPaymentMethodConflict:
+          hasPaymentMethodConflict ?? this.hasPaymentMethodConflict,
+      paymentConflictReason: clearPaymentConflictReason
+          ? null
+          : (paymentConflictReason ?? this.paymentConflictReason),
+      isSelfTransferAmbiguous:
+          isSelfTransferAmbiguous ?? this.isSelfTransferAmbiguous,
       isDebtRepayment: isDebtRepayment ?? this.isDebtRepayment,
       detectedLanguage: detectedLanguage ?? this.detectedLanguage,
       confidence: confidence ?? this.confidence,
@@ -416,7 +442,6 @@ class QuickCaptureParser {
       );
     }
 
-    // 2. Deteksi Metode Pembayaran Independen (Cash / Bank / E-Wallet) lintas bahasa
     final normalizedForKeywords =
         MultilingualNormalizer.normalizeForParsing(text);
     final normalizedWithoutAmount =
@@ -426,7 +451,6 @@ class QuickCaptureParser {
     final normalizedWithoutAmountLower =
         MultilingualNormalizer.normalizeForKeywordMatch(
             normalizedWithoutAmount);
-    final WalletType? paymentMethod = _detectPaymentMethod(normalizedMatchText);
 
     // 3. Cek apakah segmen memiliki kata benda konsumsi/tagihan pengeluaran yang teridentifikasi
     final preliminaryExpenseCat =
@@ -452,6 +476,14 @@ class QuickCaptureParser {
     final TransactionType txType = direction.type;
     final bool isAmbiguous = direction.isAmbiguous;
     final bool isDebtRepayment = direction.isDebtRepayment;
+
+    // 2. Deteksi Metode Pembayaran Independen (Cash / Bank / E-Wallet) lintas bahasa
+    final paymentAnalysis = _detectPaymentAnalysis(
+      lowerNormalized: normalizedMatchText,
+      rawCasePreserved: normalizedForKeywords,
+      isSelfTransfer: direction.isSelfTransferAmbiguous,
+    );
+    final WalletType? paymentMethod = paymentAnalysis.paymentMethod;
 
     // 5. Deteksi Kategori Berdasarkan Kata Kunci & Intent lintas bahasa
     final String categoryId = isDebtRepayment
@@ -503,6 +535,10 @@ class QuickCaptureParser {
       detectedCurrency: amountResult.detectedCurrency,
       currencySource: amountResult.currencySource,
       paymentMethod: paymentMethod,
+      paymentProviderCue: paymentAnalysis.providerCue,
+      hasPaymentMethodConflict: paymentAnalysis.hasConflict,
+      paymentConflictReason: paymentAnalysis.conflictReason,
+      isSelfTransferAmbiguous: direction.isSelfTransferAmbiguous,
       isDebtRepayment: isDebtRepayment,
       detectedLanguage: segmentLang,
       confidence: confidence,
@@ -1379,26 +1415,330 @@ class QuickCaptureParser {
     return buffer.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
-  static WalletType? _detectPaymentMethod(String lower) {
-    // Cash (ID / MS / EN / JA / ZH / AR)
-    if (RegExp(
-      r'\b(?:cash|tunai|uang\s+cash|uang\s+tunai|kas\s+tunai|duit\s+tunai)\b|現金|キャッシュ|现金|现款|نقدا|نقدي|نقد|كاش',
-    ).hasMatch(lower)) {
-      return WalletType.cash;
+  static final RegExp _blockedDanaNounPhraseRegex = RegExp(
+    r'\bdana\s+(?:darurat|bantuan|sosial|bansos|talangan|pribadi|keluarga|kaget|kas|cadangan|pensiun|pendidikan|usaha|operasional|masyarakat|desa|hibah|pinjaman|tunai|awal|modal|kampanye|anggaran|tak\s+terduga)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _blockedDanaPrefixRegex = RegExp(
+    r'\b(?:sumber|pengelolaan|kumpulan|alokasi|pos|sisa|tarik|butuh|perlu|kurang|terima|dapat|beri|kasih|minta)\s+dana\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _explicitDanaPrepositionRegex = RegExp(
+    r'\b(?:pakai|pake|via|lewat|melalui|ke|dari|menggunakan|guna|using|with|saldo|akun|dompet|top\s*up|topup)\s+dana\b',
+  );
+
+  static final RegExp _uppercaseDanaTokenRegex = RegExp(r'\bDANA\b');
+
+  static final RegExp _cashWithdrawalRegex = RegExp(
+    r'\b(?:tarik|ambil)\s+(?:uang\s+)?(?:tunai|cash)\b|\b(?:withdraw(?:ing)?\s+cash|cash\s+withdrawal)\b',
+  );
+
+  static final RegExp _primaryWithFundingSourceRegex = RegExp(
+    r'\b(?:pakai|pake|via|lewat|melalui|menggunakan|guna|using|with)\s+(.+?)\s+(?:dari|from)\s+(.+)$',
+  );
+
+  static final RegExp _dualAlternativeRegex = RegExp(
+    r'\b(?:atau|or|ataupun|vs|dan|and)\b|/',
+  );
+
+  static final RegExp _cashSpecificRegex = RegExp(
+    r'\b(?:cash|tunai|uang\s+cash|uang\s+tunai|kas\s+tunai|duit\s+tunai)\b|現金|キャッシュ|现金|现款',
+  );
+
+  static final RegExp _cashArabicRegex = QuickCaptureNlu.arabicTokenRegex(
+    r'نقدا|نقدي|نقد|كاش',
+  );
+
+  static final RegExp _bankGenericRegex = RegExp(
+    r'\b(?:bank\s+transfer|transfer\s+bank|bank|rekening|rek|wire|debit|kartu\s+debit|credit\s+card|kartu\s+kredit)\b|銀行|振込|口座|デビット|クレジット|银行|转账|银行卡|储蓄卡',
+  );
+
+  static final RegExp _bankArabicGenericRegex = QuickCaptureNlu.arabicTokenRegex(
+    r'بنك|مصرف|تحويل\s+بنكي|تحويل\s+مصرفي|بطاق(?:ة|ه|تي|تك)?|حساب(?:\s+بنكي)?',
+  );
+
+  static final RegExp _madaArabicRegex = QuickCaptureNlu.arabicTokenRegex(
+    r'مدي',
+  );
+
+  static final RegExp _ewalletGenericRegex = RegExp(
+    r'\b(?:qris|ewallet|e-wallet|dompet\s+digital)\b|電子マネー|キャッシュレス|电子钱包',
+  );
+
+  static final RegExp _ewalletArabicGenericRegex =
+      QuickCaptureNlu.arabicTokenRegex(
+    r'محفظة(?:\s+(?:رقمية|الكترونية))?',
+  );
+
+  static final RegExp _genericTransferRegex = RegExp(
+    r'\b(?:transfer|tf|trf)\b',
+  );
+
+  static final RegExp _genericTransferArabicRegex =
+      QuickCaptureNlu.arabicTokenRegex(
+    r'تحويل',
+  );
+
+  static final RegExp _specificVsGenericTransferConflictRegex = RegExp(
+    r'\b(?:(?:cash|tunai|gopay|ovo|dana|shopeepay|linkaja|qris|ewallet|e-wallet)\s+(?:atau|or|ataupun|vs|dan|and|sama)\s+(?:transfer|tf|trf)|(?:transfer|tf|trf)\s+(?:atau|or|ataupun|vs|dan|and|sama)\s+(?:cash|tunai|gopay|ovo|dana|shopeepay|linkaja|qris|ewallet|e-wallet))\b',
+  );
+
+  static final List<({String cue, RegExp pattern})> _bankProviderMatchers = [
+    (cue: 'maybank', pattern: RegExp(r'\bmaybank\b')),
+    (cue: 'cimb', pattern: RegExp(r'\bcimb\b')),
+    (cue: 'rhb', pattern: RegExp(r'\brhb\b')),
+    (cue: 'dbs', pattern: RegExp(r'\bdbs\b')),
+    (cue: 'ocbc', pattern: RegExp(r'\bocbc\b')),
+    (cue: 'uob', pattern: RegExp(r'\buob\b')),
+    (cue: 'bca', pattern: RegExp(r'\bbca\b')),
+    (cue: 'mandiri', pattern: RegExp(r'\bmandiri\b')),
+    (cue: 'bri', pattern: RegExp(r'\bbri\b')),
+    (cue: 'bni', pattern: RegExp(r'\bbni\b')),
+    (cue: 'bsi', pattern: RegExp(r'\bbsi\b')),
+    (cue: 'seabank', pattern: RegExp(r'\bseabank\b')),
+    (cue: 'jago', pattern: RegExp(r'\bjago\b')),
+    (cue: 'jenius', pattern: RegExp(r'\bjenius\b')),
+    (cue: 'alrajhi', pattern: RegExp(r'\balrajhi\b')),
+    (cue: 'mufg', pattern: RegExp(r'\bmufg\b')),
+    (cue: 'mizuho', pattern: RegExp(r'\bmizuho\b')),
+    (cue: 'smbc', pattern: RegExp(r'\bsmbc\b')),
+    (cue: 'mada', pattern: _madaArabicRegex),
+  ];
+
+  static final List<({String cue, RegExp pattern})> _ewalletProviderMatchers = [
+    (cue: 'gopay', pattern: RegExp(r'\bgopay\b')),
+    (cue: 'ovo', pattern: RegExp(r'\bovo\b')),
+    (cue: 'shopeepay', pattern: RegExp(r'\bshopeepay\b')),
+    (cue: 'linkaja', pattern: RegExp(r'\blinkaja\b')),
+    (
+      cue: 'touch n go',
+      pattern: RegExp(r'\b(?:tng|touch\s*n\s*go)\b'),
+    ),
+    (cue: 'grabpay', pattern: RegExp(r'\bgrabpay\b')),
+    (cue: 'boost', pattern: RegExp(r'\bboost\b')),
+    (cue: 'paylah', pattern: RegExp(r'\bpaylah\b')),
+    (cue: 'paynow', pattern: RegExp(r'\bpaynow\b')),
+    (cue: 'paypal', pattern: RegExp(r'\bpaypal\b')),
+    (cue: 'apple pay', pattern: RegExp(r'\bapple\s+pay\b|ابل\s+باي')),
+    (cue: 'google pay', pattern: RegExp(r'\bgoogle\s+pay\b')),
+    (cue: 'stcpay', pattern: RegExp(r'\b(?:stcpay|stc\s+pay)\b')),
+    (cue: 'paypay', pattern: RegExp(r'\bpaypay\b')),
+    (cue: 'suica', pattern: RegExp(r'\bsuica\b')),
+    (cue: 'pasmo', pattern: RegExp(r'\bpasmo\b')),
+    (cue: 'alipay', pattern: RegExp(r'\balipay\b|支付宝')),
+    (cue: 'wechat pay', pattern: RegExp(r'\bwechat\s*pay\b|微信支付|微信')),
+  ];
+
+  static String _maskBlockedDanaUses(String text) {
+    return text
+        .replaceAll(_blockedDanaNounPhraseRegex, ' ')
+        .replaceAll(_blockedDanaPrefixRegex, ' ');
+  }
+
+  static ({
+    bool hasCashSpecific,
+    bool hasBankGeneric,
+    Set<String> bankProviders,
+    bool hasEwalletGeneric,
+    Set<String> ewalletProviders,
+    bool hasGenericTransfer,
+  }) _scanPaymentSignals(String lowerNormalized, {String? rawCasePreserved}) {
+    final danaProbeLower = _maskBlockedDanaUses(lowerNormalized);
+    final danaProbeRaw =
+        rawCasePreserved == null ? null : _maskBlockedDanaUses(rawCasePreserved);
+
+    final hasCashSpecific = _cashSpecificRegex.hasMatch(lowerNormalized) ||
+        _cashArabicRegex.hasMatch(lowerNormalized);
+
+    final hasBankGeneric = _bankGenericRegex.hasMatch(lowerNormalized) ||
+        _bankArabicGenericRegex.hasMatch(lowerNormalized);
+
+    final bankProviders = <String>{};
+    for (final entry in _bankProviderMatchers) {
+      if (entry.pattern.hasMatch(lowerNormalized)) {
+        bankProviders.add(entry.cue);
+      }
     }
-    // Bank / Transfer / Debit / Card (ID / MS / EN / JA / ZH / AR)
-    if (RegExp(
-      r'\b(?:bank(?:\s+transfer)?|rekening|rek|transfer(?:\s+bank)?|tf|wire|debit|credit\s+card|maybank|cimb|rhb|dbs|ocbc|uob|bca|mandiri|bri|bni|bsi|seabank|jago|jenius|alrajhi|mufg|mizuho|smbc)\b|銀行|振込|口座|デビット|クレジット|银行|转账|银行卡|储蓄卡|بنك|مصرف|تحويل|بطاق|حساب',
-    ).hasMatch(lower)) {
-      return WalletType.bank;
+
+    final hasEwalletGeneric =
+        _ewalletGenericRegex.hasMatch(lowerNormalized) ||
+            _ewalletArabicGenericRegex.hasMatch(lowerNormalized);
+
+    final ewalletProviders = <String>{};
+    for (final entry in _ewalletProviderMatchers) {
+      if (entry.pattern.hasMatch(lowerNormalized)) {
+        ewalletProviders.add(entry.cue);
+      }
     }
-    // E-Wallet (ID / MS / EN / JA / ZH / AR)
-    if (RegExp(
-      r'(?:\b(?:gopay|ovo|shopeepay|linkaja|qris|ewallet|e-wallet|tng|touch\s*n\s*go|grabpay|boost|paylah|paynow|paypal|apple\s+pay|google\s+pay|stcpay|stc\s+pay|paypay|suica|pasmo)\b|\b(?:pakai|pake|via|lewat|ke|dari|menggunakan|guna|using|with)\s+dana\b)|電子マネー|キャッシュレス|支付宝|微信|微信支付|电子钱包|محفظة|ابل\s+باي|مدى',
-    ).hasMatch(lower)) {
-      return WalletType.ewallet;
+
+    final hasExplicitDana =
+        _explicitDanaPrepositionRegex.hasMatch(danaProbeLower) ||
+            (danaProbeRaw != null &&
+                _uppercaseDanaTokenRegex.hasMatch(danaProbeRaw));
+    if (hasExplicitDana) {
+      ewalletProviders.add('dana');
     }
-    return null;
+
+    final hasGenericTransfer =
+        _genericTransferRegex.hasMatch(lowerNormalized) ||
+            _genericTransferArabicRegex.hasMatch(lowerNormalized);
+
+    return (
+      hasCashSpecific: hasCashSpecific,
+      hasBankGeneric: hasBankGeneric,
+      bankProviders: bankProviders,
+      hasEwalletGeneric: hasEwalletGeneric,
+      ewalletProviders: ewalletProviders,
+      hasGenericTransfer: hasGenericTransfer,
+    );
+  }
+
+  static ({
+    WalletType? paymentMethod,
+    String? providerCue,
+    bool hasConflict,
+    String? conflictReason,
+  }) _detectPaymentAnalysis({
+    required String lowerNormalized,
+    required String rawCasePreserved,
+    required bool isSelfTransfer,
+  }) {
+    final signals = _scanPaymentSignals(
+      lowerNormalized,
+      rawCasePreserved: rawCasePreserved,
+    );
+
+    final bool hasBankSpecific =
+        signals.hasBankGeneric || signals.bankProviders.isNotEmpty;
+    final bool hasEwalletSpecific =
+        signals.hasEwalletGeneric || signals.ewalletProviders.isNotEmpty;
+
+    // 1. Pengecualian self-transfer / perpindahan saldo antar-wallet (ditangani OQ-B4-1).
+    if (isSelfTransfer) {
+      return (
+        paymentMethod: null,
+        providerCue: null,
+        hasConflict: false,
+        conflictReason: null,
+      );
+    }
+
+    // 2. Pengecualian penarikan tunai dari bank ("Tarik tunai dari Bank BCA").
+    if (signals.hasCashSpecific &&
+        hasBankSpecific &&
+        !hasEwalletSpecific &&
+        _cashWithdrawalRegex.hasMatch(lowerNormalized)) {
+      return (
+        paymentMethod: WalletType.bank,
+        providerCue: signals.bankProviders.length == 1
+            ? signals.bankProviders.first
+            : null,
+        hasConflict: false,
+        conflictReason: null,
+      );
+    }
+
+    // 3. Pengecualian pola "<pakai metode utama> dari <sumber dana>" (mis. "Bayar pakai GoPay dari BCA").
+    final sourceMatch =
+        _primaryWithFundingSourceRegex.firstMatch(lowerNormalized);
+    if (sourceMatch != null) {
+      final primaryPart = sourceMatch.group(1) ?? '';
+      if (!_dualAlternativeRegex.hasMatch(primaryPart)) {
+        final primarySignals = _scanPaymentSignals(primaryPart);
+        final pHasBank = primarySignals.hasBankGeneric ||
+            primarySignals.bankProviders.isNotEmpty;
+        final pHasEwallet = primarySignals.hasEwalletGeneric ||
+            primarySignals.ewalletProviders.isNotEmpty;
+        final pSpecificTypes = <WalletType>{
+          if (primarySignals.hasCashSpecific) WalletType.cash,
+          if (pHasBank) WalletType.bank,
+          if (pHasEwallet) WalletType.ewallet,
+        };
+        if (pSpecificTypes.length == 1) {
+          final resolvedType = pSpecificTypes.single;
+          String? cue;
+          if (resolvedType == WalletType.bank &&
+              primarySignals.bankProviders.length == 1) {
+            cue = primarySignals.bankProviders.first;
+          } else if (resolvedType == WalletType.ewallet &&
+              primarySignals.ewalletProviders.length == 1) {
+            cue = primarySignals.ewalletProviders.first;
+          }
+          return (
+            paymentMethod: resolvedType,
+            providerCue: cue,
+            hasConflict: false,
+            conflictReason: null,
+          );
+        }
+      }
+    }
+
+    // 4. Evaluasi konflik dua metode pembayaran eksplisit pada transaksi yang sama.
+    final specificTypes = <WalletType>{
+      if (signals.hasCashSpecific) WalletType.cash,
+      if (hasBankSpecific) WalletType.bank,
+      if (hasEwalletSpecific) WalletType.ewallet,
+    };
+
+    final bool hasSpecificVsGenericTransferConflict =
+        (signals.hasCashSpecific || hasEwalletSpecific) &&
+            signals.hasGenericTransfer &&
+            _specificVsGenericTransferConflictRegex.hasMatch(lowerNormalized);
+
+    final bool hasMultiProviderSameTypeConflict =
+        signals.bankProviders.length > 1 ||
+            signals.ewalletProviders.length > 1;
+
+    if (specificTypes.length > 1 ||
+        hasSpecificVsGenericTransferConflict ||
+        hasMultiProviderSameTypeConflict) {
+      return (
+        paymentMethod: null,
+        providerCue: null,
+        hasConflict: true,
+        conflictReason:
+            'Terdeteksi lebih dari satu metode pembayaran pada transaksi ini. Pilih dompet secara manual:',
+      );
+    }
+
+    // 5. Evidence tier 1: Sinyal metode spesifik tunggal (mengalahkan transfer/tf/trf generik).
+    if (specificTypes.length == 1) {
+      final resolvedType = specificTypes.single;
+      String? cue;
+      if (resolvedType == WalletType.bank &&
+          signals.bankProviders.length == 1) {
+        cue = signals.bankProviders.first;
+      } else if (resolvedType == WalletType.ewallet &&
+          signals.ewalletProviders.length == 1) {
+        cue = signals.ewalletProviders.first;
+      }
+      return (
+        paymentMethod: resolvedType,
+        providerCue: cue,
+        hasConflict: false,
+        conflictReason: null,
+      );
+    }
+
+    // 6. Evidence tier 2: Fallback transfer/tf/trf/تحويل generik ke bank bila tanpa sinyal spesifik.
+    if (signals.hasGenericTransfer) {
+      return (
+        paymentMethod: WalletType.bank,
+        providerCue: null,
+        hasConflict: false,
+        conflictReason: null,
+      );
+    }
+
+    return (
+      paymentMethod: null,
+      providerCue: null,
+      hasConflict: false,
+      conflictReason: null,
+    );
   }
 
   static String _inferCategory(String lower, TransactionType type) {
