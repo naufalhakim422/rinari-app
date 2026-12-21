@@ -1125,11 +1125,15 @@ class QuickCaptureParser {
             }
 
             // Arithmetic conflict between qty * unitPrice and explicitTotal -> require confirmation
+            final unitFrac = _evaluatePostCalculationFraction(unitVal);
+            final String unitLabel = !unitFrac.hasUnsupportedFraction
+                ? '${unitVal.round()}'
+                : '${unitVal.truncate()}${unitFrac.fractionalPart ?? ''}';
             final AmountCandidate calcChoice = AmountCandidate(
               amount: calculated,
               currencyCode: sharedCurrency,
               currencySource: sharedSource,
-              roleLabel: 'Perhitungan (${qtyVal.toInt()} x ${unitVal.toInt()})',
+              roleLabel: 'Perhitungan (${qtyVal.toInt()} x $unitLabel)',
             );
             final AmountCandidate explicitChoice = AmountCandidate(
               amount: explicitVal,
