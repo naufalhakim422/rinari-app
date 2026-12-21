@@ -1037,5 +1037,331 @@ void main() {
       expect(state.transactions.first.amount, 180000.0);
       expect(state.allWalletsGlobal.first.balance, 820000.0);
     });
+
+    testWidgets(
+        'G-25-02 A (W-08 UI): OQ-1 multi-quantity shared price blocks save until manual positive integer correction',
+        (tester) async {
+      final state = await createTestState();
+      await openQuickCapture(tester, state);
+
+      await tester.enterText(
+        find.byType(TextField).first,
+        'Beli 2 roti dan 3 susu 10000',
+      );
+      await tester.tap(find.text('Proses Masukan'));
+      await tester.pumpAndSettle();
+
+      // Ambiguous banner shown and save is blocked prior to manual correction.
+      expect(find.text('Nominal Terkonfirmasi'), findsNothing);
+      expect(find.text('Konfirmasi Nominal'), findsOneWidget);
+      await tapEnsureVisible(tester, find.text('Simpan Catatan'));
+      expect(state.transactions, isEmpty);
+
+      // Manual positive integer correction unlocks confirmation & saves exactly 1 transaction.
+      await tapEnsureVisible(tester, find.text('Edit Nominal'));
+      await tester.enterText(
+        find.byKey(const ValueKey('qc_manual_amount_input_0')),
+        '15000',
+      );
+      await tapEnsureVisible(
+        tester,
+        find.byKey(const ValueKey('qc_apply_manual_amount_0')),
+      );
+
+      expect(find.text('Nominal Terkonfirmasi'), findsOneWidget);
+      await tapEnsureVisible(tester, find.text('Simpan Catatan'));
+
+      expect(state.transactions.length, 1);
+      expect(state.transactions.first.amount, 15000.0);
+      expect(state.allWalletsGlobal.first.balance, 985000.0);
+    });
+
+    testWidgets(
+        'G-25-02 B: gross amount candidate selection saves exact gross 200000.0 after explicit confirmation',
+        (tester) async {
+      final state = await createTestState();
+      await openQuickCapture(tester, state);
+
+      await tester.enterText(
+        find.byType(TextField).first,
+        'Beli sepatu 200rb diskon 50rb',
+      );
+      await tester.tap(find.text('Proses Masukan'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bruto: Rp 200.000'), findsOneWidget);
+      await tapEnsureVisible(tester, find.text('Bruto: Rp 200.000'));
+      // Chip tap alone does not confirm.
+      expect(find.text('Nominal Terkonfirmasi'), findsNothing);
+      await tapEnsureVisible(tester, find.text('Simpan Catatan'));
+      expect(state.transactions, isEmpty);
+
+      await tapEnsureVisible(tester, find.text('Konfirmasi Nominal'));
+      expect(find.text('Nominal Terkonfirmasi'), findsOneWidget);
+      await tapEnsureVisible(tester, find.text('Simpan Catatan'));
+
+      expect(state.transactions.length, 1);
+      expect(state.transactions.first.amount, 200000.0);
+      expect(state.allWalletsGlobal.first.balance, 800000.0);
+    });
+
+    testWidgets(
+        'G-25-02 C: zero net discount blocks zero save until manual positive integer correction',
+        (tester) async {
+      final state = await createTestState();
+      await openQuickCapture(tester, state);
+
+      await tester.enterText(
+        find.byType(TextField).first,
+        'Beli barang 50rb diskon 50rb',
+      );
+      await tester.tap(find.text('Proses Masukan'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('Rumus diskon: Rp 50.000 - Rp 50.000 = Rp 0'),
+        findsOneWidget,
+      );
+      await tapEnsureVisible(tester, find.text('Simpan Catatan'));
+      expect(state.transactions, isEmpty);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('qc_manual_amount_input_0')),
+        '45000',
+      );
+      await tapEnsureVisible(
+        tester,
+        find.byKey(const ValueKey('qc_apply_manual_amount_0')),
+      );
+      expect(find.text('Nominal Terkonfirmasi'), findsOneWidget);
+
+      await tapEnsureVisible(tester, find.text('Simpan Catatan'));
+      expect(state.transactions.length, 1);
+      expect(state.transactions.first.amount, 45000.0);
+      expect(state.allWalletsGlobal.first.balance, 955000.0);
+    });
+
+    testWidgets(
+        'G-25-01 & G-25-02 D (L-3): deleting multi-item cards preserves surviving item identity, currency, and wallet selection',
+        (tester) async {
+      final state = await createTestState(
+        wallets: const [
+          Wallet(
+            id: 'w_idr',
+            journalId: 'journal_default',
+            name: 'Dompet IDR',
+            type: WalletType.cash,
+            balance: 1000000,
+            currency: 'IDR',
+          ),
+          Wallet(
+            id: 'w_usd_cash',
+            journalId: 'journal_default',
+            name: 'USD Cash',
+            type: WalletType.cash,
+            balance: 50,
+            currency: 'USD',
+          ),
+          Wallet(
+            id: 'w_usd_bank',
+            journalId: 'journal_default',
+            name: 'USD Bank',
+            type: WalletType.bank,
+            balance: 200,
+            currency: 'USD',
+          ),
+        ],
+      );
+      await openQuickCapture(tester, state);
+
+      // Part 1: Two-item input "Beli kopi 18k dan gaji USD 20", select USD Bank on item 1, remove item 0.
+      await tester.enterText(
+        find.byType(TextField).first,
+        'Beli kopi 18k dan gaji USD 20',
+      );
+      await tester.tap(find.text('Proses Masukan'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('qc_item_card_0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('qc_item_card_1')), findsOneWidget);
+      expect(
+          find.byKey(const ValueKey('qc_wallet_dropdown_1')), findsOneWidget);
+
+      // Pick 'USD Bank' specifically on card 1's wallet dropdown.
+      await tapEnsureVisible(
+        tester,
+        find.byKey(const ValueKey('qc_wallet_dropdown_1')),
+      );
+      await tester.tap(find.textContaining('USD Bank').last);
+      await tester.pumpAndSettle();
+
+      // Remove first item (kopi 18k) via Icons.close.
+      await tapEnsureVisible(
+        tester,
+        find.byKey(const ValueKey('qc_remove_item_0')),
+      );
+
+      // Surviving item retains its stable identity (1), USD currency, and selected USD Bank wallet.
+      expect(find.byKey(const ValueKey('qc_item_card_0')), findsNothing);
+      expect(find.byKey(const ValueKey('qc_item_card_1')), findsOneWidget);
+      expect(
+          find.byKey(const ValueKey('qc_wallet_dropdown_1')), findsOneWidget);
+      expect(find.text(r'$ 20'), findsWidgets);
+      expect(find.textContaining('USD Bank'), findsOneWidget);
+
+      await tapEnsureVisible(tester, find.text('Simpan Catatan'));
+      expect(state.transactions.length, 1);
+      expect(state.transactions.first.amount, 20.0);
+      expect(state.transactions.first.type, TransactionType.income);
+      expect(state.transactions.first.walletId, 'w_usd_bank');
+      expect(
+        state.allWalletsGlobal.firstWhere((w) => w.id == 'w_usd_bank').balance,
+        220.0,
+      );
+      expect(
+        state.allWalletsGlobal.firstWhere((w) => w.id == 'w_idr').balance,
+        1000000.0,
+      );
+    });
+
+    testWidgets(
+        'G-25-01 & G-25-02 D: 3-item middle/last deletion and remaining item mutation keep stable identities',
+        (tester) async {
+      final state = await createTestState(
+        wallets: const [
+          Wallet(
+            id: 'w_idr',
+            journalId: 'journal_default',
+            name: 'Dompet IDR',
+            type: WalletType.cash,
+            balance: 1000000,
+            currency: 'IDR',
+          ),
+          Wallet(
+            id: 'w_usd_cash',
+            journalId: 'journal_default',
+            name: 'USD Cash',
+            type: WalletType.cash,
+            balance: 50,
+            currency: 'USD',
+          ),
+          Wallet(
+            id: 'w_usd_bank',
+            journalId: 'journal_default',
+            name: 'USD Bank',
+            type: WalletType.bank,
+            balance: 200,
+            currency: 'USD',
+          ),
+        ],
+      );
+      await openQuickCapture(tester, state);
+
+      await tester.enterText(
+        find.byType(TextField).first,
+        'Beli kopi 18k, beli makan 25k, dan gaji USD 20',
+      );
+      await tester.tap(find.text('Proses Masukan'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('qc_item_card_0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('qc_item_card_1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('qc_item_card_2')), findsOneWidget);
+
+      // Delete middle item (card 1).
+      await tapEnsureVisible(
+        tester,
+        find.byKey(const ValueKey('qc_remove_item_1')),
+      );
+      expect(find.byKey(const ValueKey('qc_item_card_1')), findsNothing);
+      expect(find.byKey(const ValueKey('qc_item_card_0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('qc_item_card_2')), findsOneWidget);
+
+      // Mutate surviving card 2 wallet dropdown, then mutate surviving card 0 type.
+      await tapEnsureVisible(
+        tester,
+        find.byKey(const ValueKey('qc_wallet_dropdown_2')),
+      );
+      await tester.tap(find.textContaining('USD Cash').last);
+      await tester.pumpAndSettle();
+      await tapEnsureVisible(tester, find.text('Ubah ke Pemasukan').first);
+      expect(find.byKey(const ValueKey('qc_item_card_0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('qc_item_card_2')), findsOneWidget);
+
+      // Delete last item (card 2) -> only card 0 remains and saves with its updated type.
+      await tapEnsureVisible(
+        tester,
+        find.byKey(const ValueKey('qc_remove_item_2')),
+      );
+      expect(find.byKey(const ValueKey('qc_item_card_2')), findsNothing);
+      expect(find.byKey(const ValueKey('qc_item_card_0')), findsOneWidget);
+
+      await tapEnsureVisible(tester, find.text('Simpan Catatan'));
+      expect(state.transactions.length, 1);
+      expect(state.transactions.first.amount, 18000.0);
+      expect(state.transactions.first.type, TransactionType.income);
+      expect(state.transactions.first.walletId, 'w_idr');
+      expect(
+        state.allWalletsGlobal.firstWhere((w) => w.id == 'w_idr').balance,
+        1018000.0,
+      );
+    });
+
+    testWidgets(
+        'G-25-02 E: Ketik Ulang and re-parse fully resets candidate, gate, error, controller, manual flag, and wallet state',
+        (tester) async {
+      final state = await createTestState();
+      await openQuickCapture(tester, state);
+
+      // First parse: trigger selection + invalid manual edit error state.
+      await tester.enterText(
+        find.byType(TextField).first,
+        'Beli 300rb atau 350rb',
+      );
+      await tester.tap(find.text('Proses Masukan'));
+      await tester.pumpAndSettle();
+
+      await tapEnsureVisible(tester, find.text('Rp 300.000').last);
+      await tapEnsureVisible(tester, find.text('Edit Nominal'));
+      await tester.enterText(
+        find.byKey(const ValueKey('qc_manual_amount_input_0')),
+        'abc',
+      );
+      await tapEnsureVisible(
+        tester,
+        find.byKey(const ValueKey('qc_apply_manual_amount_0')),
+      );
+      expect(find.textContaining('Nominal tidak valid'), findsOneWidget);
+
+      // Tap Ketik Ulang and enter a fresh input.
+      await tapEnsureVisible(tester, find.text('Ketik Ulang'));
+      await tester.enterText(
+        find.byType(TextField).first,
+        'Beli sepatu 200rb diskon 50rb',
+      );
+      await tester.tap(find.text('Proses Masukan'));
+      await tester.pumpAndSettle();
+
+      // Prior error, selection, and confirmation state must not leak.
+      expect(find.textContaining('Nominal tidak valid'), findsNothing);
+      expect(find.text('Nominal Terkonfirmasi'), findsNothing);
+      expect(
+        find.textContaining(
+            'Rumus diskon: Rp 200.000 - Rp 50.000 = Rp 150.000'),
+        findsOneWidget,
+      );
+
+      // Save stays blocked until fresh explicit confirmation.
+      await tapEnsureVisible(tester, find.text('Simpan Catatan'));
+      expect(state.transactions, isEmpty);
+
+      await tapEnsureVisible(tester, find.text('Netto: Rp 150.000'));
+      await tapEnsureVisible(tester, find.text('Konfirmasi Nominal'));
+      await tapEnsureVisible(tester, find.text('Simpan Catatan'));
+
+      expect(state.transactions.length, 1);
+      expect(state.transactions.first.amount, 150000.0);
+      expect(state.allWalletsGlobal.first.balance, 850000.0);
+    });
   });
 }

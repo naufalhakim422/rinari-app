@@ -31,6 +31,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
   final FocusNode _focusNode = FocusNode();
 
   List<ParsedItem> _parsedResults = [];
+  List<int> _itemUiIds = [];
+  int _nextItemUiId = 0;
   List<String?> _selectedWalletIds = [];
   List<int?> _selectedCandidateIndices = [];
   List<bool> _amountConfirmed = [];
@@ -232,6 +234,11 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       results = QuickCaptureParser.parse(text);
     }
 
+    final nextItemUiIds = List<int>.generate(
+      results.length,
+      (_) => _nextItemUiId++,
+      growable: true,
+    );
     final resolvedWallets = results
         .map((item) => _resolveWalletSelectionForItem(item).autoSelectedId)
         .toList();
@@ -271,6 +278,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       _isProcessing = false;
       _isParsed = true;
       _parsedResults = results;
+      _itemUiIds = nextItemUiIds;
       _selectedWalletIds = resolvedWallets;
       _selectedCandidateIndices = nextSelectedCandidates;
       _amountConfirmed = nextAmountConfirmed;
@@ -1119,6 +1127,9 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
   void _removeParsedItemAt(int index) {
     setState(() {
       _parsedResults.removeAt(index);
+      if (index < _itemUiIds.length) {
+        _itemUiIds.removeAt(index);
+      }
       if (index < _selectedWalletIds.length) {
         _selectedWalletIds.removeAt(index);
       }
@@ -1415,6 +1426,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
   }
 
   Widget _buildParsedItemCard(int index, ParsedItem item) {
+    final int itemUiId = index < _itemUiIds.length ? _itemUiIds[index] : index;
     final category = CategoryItem.getById(item.categoryId);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final walletResolution = _resolveWalletSelectionForItem(item);
@@ -1455,6 +1467,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
     final l10n = AppLocalizations.of(context);
 
     return Container(
+      key: ValueKey('qc_item_card_$itemUiId'),
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -1633,6 +1646,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
               // Delete parsed item if multi
               if (_parsedResults.length > 1)
                 IconButton(
+                  key: ValueKey('qc_remove_item_$itemUiId'),
                   icon: Icon(Icons.close,
                       size: 16, color: RinariColors.textSecondaryOf(context)),
                   onPressed: () => _removeParsedItemAt(index),
@@ -1679,6 +1693,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   ),
                 ),
               DropdownButtonFormField<String>(
+                key: ValueKey('qc_wallet_dropdown_$itemUiId'),
                 value: walletResolution.eligibleWallets
                         .any((w) => w.id == selectedWalletId)
                     ? selectedWalletId

@@ -159,6 +159,21 @@ void main() {
       expect(disagree.requiresAmountConfirmation, isTrue);
       expect(disagree.candidateAmounts.map((c) => c.amount).toList(),
           [10000.0, 12000.0]);
+      expect(disagree.candidateAmounts[0].roleLabel, 'Perhitungan (2 x 5000)');
+
+      // G-25-03: fractional unit price label preserves full decimal instead of .toInt() truncation.
+      final decUnit =
+          QuickCaptureParser.parse('2 kopi @ 12.50 total 30').single;
+      expect(decUnit.amount, 30.0);
+      expect(decUnit.quantity, 2.0);
+      expect(decUnit.unitPrice, 12.5);
+      expect(decUnit.isAmountAmbiguous, isTrue);
+      expect(decUnit.requiresAmountConfirmation, isTrue);
+      expect(
+          decUnit.candidateAmounts.map((c) => c.amount).toList(), [25.0, 30.0]);
+      expect(decUnit.candidateAmounts[0].roleLabel, 'Perhitungan (2 x 12.50)');
+      expect(decUnit.candidateAmounts[0].roleLabel, isNot(contains('2 x 12)')));
+      expect(decUnit.candidateAmounts[1].roleLabel, 'Total Tertulis');
     });
 
     test(
