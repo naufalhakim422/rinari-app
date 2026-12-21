@@ -224,9 +224,11 @@ void main() {
       expect(repay.first.type, TransactionType.income);
       expect(repay.first.isDebtRepayment, isTrue);
 
-      final ambiguousCurrency = QuickCaptureParser.parse('今天午饭花了20元');
-      expect(ambiguousCurrency.first.amount, 20.0);
-      expect(ambiguousCurrency.first.detectedCurrency, isNull);
+      // B3 decision (Step B1.1): reliable Chinese context with `元` now resolves to CNY.
+      final contextualCny = QuickCaptureParser.parse('今天午饭花了20元');
+      expect(contextualCny.first.amount, 20.0);
+      expect(contextualCny.first.detectedCurrency, 'CNY');
+      expect(contextualCny.first.hasCurrencyAmbiguity, isFalse);
     });
   });
 
@@ -493,7 +495,8 @@ void main() {
       expect(state.allWalletsGlobal.firstWhere((w) => w.id == 'w_sar_cash').balance, 980);
       expect(state.allWalletsGlobal.firstWhere((w) => w.id == 'w_sgd_cash').balance, 500);
 
-      // Now test ambiguous Mandarin "20元" in multi-currency journal -> blocks save until user selects wallet
+      // B3 decision: "今天午饭花了20元" resolves to CNY and blocks save in multi-currency
+      // journal lacking a CNY wallet (never silent fallback to IDR/SAR/SGD).
       await tester.tap(find.text('Buka Quick Capture'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '今天午饭花了20元');

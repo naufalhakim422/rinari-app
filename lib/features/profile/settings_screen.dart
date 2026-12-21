@@ -169,6 +169,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ('MYR (RM)', 'Malaysia', 'Ringgit Malaysia'),
       ('SGD (S\$)', 'Singapore', 'Singapore Dollar'),
       ('JPY (¥)', 'Japan', 'Japanese Yen'),
+      ('CNY (CN¥)', 'China', 'Chinese Yuan (Renminbi)'),
       ('SAR (SAR)', 'Saudi Arabia', 'Saudi Riyal'),
       ('USD (\$)', 'Global / USA', 'US Dollar'),
       ('EUR (€)', 'Eurozone', 'Euro'),

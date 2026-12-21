@@ -603,10 +603,96 @@ class AmountCandidateExtractor {
     caseSensitive: false,
   );
 
-  // Explicit currency prefixes ordered so SGD (S$) takes precedence over USD ($).
-  // Negative lookbehind `(?<![A-Za-z])` wraps both `SGD` and `S$` so `US$20`
-  // is not hijacked as `SGD` (F-22A-03).
+  static final RegExp _japaneseContextRegex = RegExp(
+    r'[\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF]|円|日元|(?<![A-Za-z])(?:JPY|yen)(?![A-Za-z])',
+    caseSensitive: false,
+  );
+  static final RegExp _explicitCnyCueRegex = RegExp(
+    r'人民币|(?<![A-Za-z])CN¥|(?<![A-Za-z])(?:CNY|RMB)(?![A-Za-z])',
+    caseSensitive: false,
+  );
+  static final RegExp _foreignCjkDollarCueRegex = RegExp(
+    r'新币|新加坡|港币|港元|香港|台币|新台币|台湾|澳元|加元|韩元',
+  );
+  static final RegExp _bareYenPrefixTailRegex = RegExp(r'¥ *$');
+  static final RegExp _bareYenSuffixHeadRegex = RegExp(r' *¥');
+  static final RegExp _contextualYuanSuffixHeadRegex =
+      RegExp(r' *元(?![旦素老帅首])');
+
+  static bool _hasNonScaleChineseHanzi(String normalizedText) {
+    const ignoredChars = '千万億亿元円';
+    for (int i = 0; i < normalizedText.length; i++) {
+      final int code = normalizedText.codeUnitAt(i);
+      if (code >= 0x4E00 && code <= 0x9FFF) {
+        if (!ignoredChars.contains(normalizedText[i])) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static String _stripExplicitCnPrefixYen(String normalizedText) {
+    return normalizedText.replaceAll(
+      RegExp(r'(?<![A-Za-z])CN¥', caseSensitive: false),
+      ' ',
+    );
+  }
+
+  /// Resolves bare `¥` (after normalizing fullwidth `￥` -> `¥`, excluding `CN¥`)
+  /// using segment context. Returns `'JPY'`, `'CNY'`, or `null` when ambiguous.
+  static String? resolveBareYenCurrency(String normalizedText) {
+    if (!_stripExplicitCnPrefixYen(normalizedText).contains('¥')) {
+      return null;
+    }
+    final bool hasJa = _japaneseContextRegex.hasMatch(normalizedText);
+    final bool hasExplicitCny = _explicitCnyCueRegex.hasMatch(normalizedText);
+    final bool hasZhHanzi = _hasNonScaleChineseHanzi(normalizedText);
+    final bool hasForeignCjk =
+        _foreignCjkDollarCueRegex.hasMatch(normalizedText);
+
+    if (hasJa && !hasExplicitCny) {
+      return 'JPY';
+    }
+    if (!hasJa && !hasForeignCjk && (hasExplicitCny || hasZhHanzi)) {
+      return 'CNY';
+    }
+    return null;
+  }
+
+  static bool _hasReliableChineseContextForYuan(String normalizedText) {
+    final bool hasJa = _japaneseContextRegex.hasMatch(normalizedText);
+    final bool hasForeignCjk =
+        _foreignCjkDollarCueRegex.hasMatch(normalizedText);
+    if (hasJa || hasForeignCjk) {
+      return false;
+    }
+    return _explicitCnyCueRegex.hasMatch(normalizedText) ||
+        _hasNonScaleChineseHanzi(normalizedText);
+  }
+
+  /// True when [sourceText] contains a bare `¥`/`￥` symbol without clear
+  /// Japanese or Chinese/CNY disambiguating context (or with conflicting cues).
+  static bool hasAmbiguousCurrencySymbol(String sourceText) {
+    final norm = NormalizedSourceText.fromSource(sourceText);
+    if (norm.isEmpty) return false;
+    if (!_stripExplicitCnPrefixYen(norm.normalizedText).contains('¥')) {
+      return false;
+    }
+    return resolveBareYenCurrency(norm.normalizedText) == null;
+  }
+
+  // Explicit currency prefixes ordered so `CN¥`/`CNY`/`RMB` and `S$` take
+  // precedence over bare/generic tokens. Bare `¥` is intentionally omitted here
+  // and resolved strictly via contextual [resolveBareYenCurrency].
   static final List<({String code, RegExp tailRegex})> _prefixCurrencyRules = [
+    (
+      code: 'CNY',
+      tailRegex: RegExp(
+        r'(?:(?<![A-Za-z])(?:CNY|RMB)(?![A-Za-z])|(?<![A-Za-z])CN¥|人民币) *$',
+        caseSensitive: false,
+      ),
+    ),
     (
       code: 'SGD',
       tailRegex: RegExp(r'(?<![A-Za-z])(?:SGD(?![A-Za-z])|S\$) *$',
@@ -619,8 +705,8 @@ class AmountCandidateExtractor {
     ),
     (
       code: 'JPY',
-      tailRegex: RegExp(r'(?:(?<![A-Za-z])JPY(?![A-Za-z])|¥) *$',
-          caseSensitive: false),
+      tailRegex:
+          RegExp(r'(?<![A-Za-z])JPY(?![A-Za-z]) *$', caseSensitive: false),
     ),
     (
       code: 'SAR',
@@ -646,8 +732,17 @@ class AmountCandidateExtractor {
   ];
 
   // Explicit currency suffixes used with `matchAsPrefix(text, bodyEnd)` (F-22A-04).
-  // Excludes standalone CJK `元` to preserve neutral B3 CNY scope (`3亿元` -> `3亿`).
+  // Bare `¥` and standalone `元` are handled contextually after these rules so
+  // `3亿元` keeps its large-number meaning and longer compounds (`新加坡元`,
+  // `新元`, `美元`, `欧元`, `日元`) always win first.
   static final List<({String code, RegExp headRegex})> _suffixCurrencyRules = [
+    (
+      code: 'CNY',
+      headRegex: RegExp(
+        r' *(?:(?:CNY|RMB|yuan)(?![A-Za-z0-9_])|(?<![A-Za-z])CN¥|人民币)',
+        caseSensitive: false,
+      ),
+    ),
     (
       code: 'SGD',
       headRegex: RegExp(
@@ -665,7 +760,7 @@ class AmountCandidateExtractor {
     (
       code: 'JPY',
       headRegex: RegExp(
-        r' *(?:(?:JPY|yen)(?![A-Za-z0-9_])|¥|円|日元|ين(?=$|[\s.,!?;:،؛]))',
+        r' *(?:(?:JPY|yen)(?![A-Za-z0-9_])|円|日元|ين(?=$|[\s.,!?;:،؛]))',
         caseSensitive: false,
       ),
     ),
@@ -712,6 +807,8 @@ class AmountCandidateExtractor {
     }
 
     final text = norm.normalizedText;
+    final String? bareYenCurrency = resolveBareYenCurrency(text);
+    final bool allowContextualYuan = _hasReliableChineseContextForYuan(text);
     final coreSeeds = <({int start, int end, String rawText, bool isSlang})>[
       for (final m in _numberCoreRegex.allMatches(text))
         (start: m.start, end: m.end, rawText: m.group(0)!, isSlang: false),
@@ -810,6 +907,7 @@ class AmountCandidateExtractor {
               normStart - 64 > prevBound ? normStart - 64 : prevBound;
           final prefix = _matchPrefixCurrency(
             text.substring(windowStart, normStart),
+            bareYenCurrency: bareYenCurrency,
           );
           if (prefix != null) {
             final int candidateClaimStart = windowStart + prefix.relativeStart;
@@ -841,7 +939,15 @@ class AmountCandidateExtractor {
           !isUnaryNegative &&
           !scaleResult.hasStackedScales &&
           parsedCore.isValid) {
-        final suffix = _matchSuffixCurrency(text, bodyEnd);
+        final suffix = _matchSuffixCurrency(
+          text,
+          bodyEnd,
+          bareYenCurrency: bareYenCurrency,
+          allowContextualYuan: allowContextualYuan &&
+              scaleResult.scale.kind != CandidateScaleKind.cjkYi &&
+              scaleResult.scale.kind != CandidateScaleKind.cjkWan &&
+              scaleResult.scale.kind != CandidateScaleKind.cjkQian,
+        );
         if (suffix != null) {
           explicitCurrency = suffix.code;
           suffixCurrStart = suffix.claimStart;
@@ -970,12 +1076,19 @@ class AmountCandidateExtractor {
   }
 
   static ({String code, int relativeStart})? _matchPrefixCurrency(
-    String leftSlice,
-  ) {
+    String leftSlice, {
+    String? bareYenCurrency,
+  }) {
     for (final rule in _prefixCurrencyRules) {
       final match = rule.tailRegex.firstMatch(leftSlice);
       if (match != null) {
         return (code: rule.code, relativeStart: match.start);
+      }
+    }
+    if (bareYenCurrency != null) {
+      final yenMatch = _bareYenPrefixTailRegex.firstMatch(leftSlice);
+      if (yenMatch != null) {
+        return (code: bareYenCurrency, relativeStart: yenMatch.start);
       }
     }
     return null;
@@ -985,7 +1098,12 @@ class AmountCandidateExtractor {
     String code,
     int claimStart,
     int matchEnd,
-  })? _matchSuffixCurrency(String text, int bodyEnd) {
+  })? _matchSuffixCurrency(
+    String text,
+    int bodyEnd, {
+    String? bareYenCurrency,
+    bool allowContextualYuan = false,
+  }) {
     if (bodyEnd >= text.length) return null;
     for (final rule in _suffixCurrencyRules) {
       final match = rule.headRegex.matchAsPrefix(text, bodyEnd);
@@ -999,6 +1117,37 @@ class AmountCandidateExtractor {
           code: rule.code,
           claimStart: firstNonSpace,
           matchEnd: match.end,
+        );
+      }
+    }
+    if (bareYenCurrency != null) {
+      final yenMatch = _bareYenSuffixHeadRegex.matchAsPrefix(text, bodyEnd);
+      if (yenMatch != null) {
+        int firstNonSpace = bodyEnd;
+        while (firstNonSpace < yenMatch.end &&
+            text.codeUnitAt(firstNonSpace) == 0x20) {
+          firstNonSpace++;
+        }
+        return (
+          code: bareYenCurrency,
+          claimStart: firstNonSpace,
+          matchEnd: yenMatch.end,
+        );
+      }
+    }
+    if (allowContextualYuan) {
+      final yuanMatch =
+          _contextualYuanSuffixHeadRegex.matchAsPrefix(text, bodyEnd);
+      if (yuanMatch != null) {
+        int firstNonSpace = bodyEnd;
+        while (firstNonSpace < yuanMatch.end &&
+            text.codeUnitAt(firstNonSpace) == 0x20) {
+          firstNonSpace++;
+        }
+        return (
+          code: 'CNY',
+          claimStart: firstNonSpace,
+          matchEnd: yuanMatch.end,
         );
       }
     }

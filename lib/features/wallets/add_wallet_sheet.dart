@@ -22,7 +22,16 @@ class _AddWalletSheetState extends State<AddWalletSheet> {
   late String _selectedCurrency;
   bool _isSaving = false;
 
-  static const List<String> _supportedCurrencies = ['IDR', 'MYR', 'SGD', 'JPY', 'SAR', 'USD', 'EUR'];
+  static const List<String> _supportedCurrencies = [
+    'IDR',
+    'MYR',
+    'SGD',
+    'JPY',
+    'CNY',
+    'SAR',
+    'USD',
+    'EUR',
+  ];
 
   @override
   void initState() {

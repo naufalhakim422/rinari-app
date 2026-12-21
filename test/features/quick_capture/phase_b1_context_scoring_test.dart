@@ -3404,19 +3404,20 @@ void main() {
       expect(jaAlt.recommendedNextAction,
           ScoringNextAction.requestUserCandidateChoice);
 
-      // Simplified Chinese (ZH): neutral CJK currency stays null
+      // Simplified Chinese (ZH): B3 contextual `元` resolves reliable Chinese wording to CNY,
+      // while `3亿元` keeps large-number non-currency interpretation (null).
       final ContextScoringResult zhSpent = AmountContextScorer.extractAndScore(
         '今天午饭花了 35元',
         languageHint: QuickCaptureLanguage.zh,
       );
-      expect(zhSpent.selectedCandidate?.candidate.currencyCode, isNull);
+      expect(zhSpent.selectedCandidate?.candidate.currencyCode, 'CNY');
       expect(zhSpent.selectedCandidate?.candidate.normalizedValue, 35.0);
       expect(zhSpent.confidence, 0.85);
 
       final ContextScoringResult zhTotal =
           AmountContextScorer.extractAndScore('一共 500元');
       expect(zhTotal.selectedCandidate?.role, CandidateRole.explicitTotal);
-      expect(zhTotal.selectedCandidate?.candidate.currencyCode, isNull);
+      expect(zhTotal.selectedCandidate?.candidate.currencyCode, 'CNY');
       expect(zhTotal.confidence, 1.0);
 
       final ContextScoringResult zhYi =

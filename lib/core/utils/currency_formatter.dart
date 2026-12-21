@@ -45,6 +45,13 @@ class CurrencyFormatter {
           decimalDigits: decimalDigits ?? 0,
         );
         break;
+      case 'CNY':
+        nf = NumberFormat.currency(
+          locale: 'zh_CN',
+          symbol: 'CN¥ ',
+          decimalDigits: decimalDigits ?? 0,
+        );
+        break;
       case 'SAR':
         nf = NumberFormat.currency(
           locale: 'en_SA',
@@ -79,6 +86,9 @@ class CurrencyFormatter {
     if (upper.contains('EUR')) return 'EUR';
     if (upper.contains('SGD')) return 'SGD';
     if (upper.contains('MYR')) return 'MYR';
+    if (upper.contains('CNY') || upper.contains('RMB') || upper.contains('CN¥')) {
+      return 'CNY';
+    }
     if (upper.contains('JPY')) return 'JPY';
     if (upper.contains('SAR')) return 'SAR';
     if (upper.contains('IDR')) return 'IDR';
@@ -101,6 +111,8 @@ class CurrencyFormatter {
         return 'RM';
       case 'JPY':
         return '¥';
+      case 'CNY':
+        return 'CN¥';
       case 'SAR':
         return 'SAR';
       case 'IDR':

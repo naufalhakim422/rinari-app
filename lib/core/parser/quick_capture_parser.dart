@@ -87,6 +87,8 @@ class ParsedItem {
   final QuickCaptureLanguage detectedLanguage;
   final double confidence;
   final String parserSource;
+  final bool hasCurrencyAmbiguity;
+  final String? currencyAmbiguityReason;
   final bool isAmountAmbiguous;
   final String? amountAmbiguityReason;
   final List<AmountCandidate> _candidateAmounts;
@@ -120,6 +122,8 @@ class ParsedItem {
     this.detectedLanguage = QuickCaptureLanguage.unknown,
     this.confidence = 1.0,
     this.parserSource = 'local',
+    this.hasCurrencyAmbiguity = false,
+    this.currencyAmbiguityReason,
     this.isAmountAmbiguous = false,
     this.amountAmbiguityReason,
     List<AmountCandidate> candidateAmounts = const [],
@@ -215,6 +219,9 @@ class ParsedItem {
     QuickCaptureLanguage? detectedLanguage,
     double? confidence,
     String? parserSource,
+    bool? hasCurrencyAmbiguity,
+    String? currencyAmbiguityReason,
+    bool clearCurrencyAmbiguityReason = false,
     bool? isAmountAmbiguous,
     String? amountAmbiguityReason,
     bool clearAmountAmbiguityReason = false,
@@ -272,6 +279,10 @@ class ParsedItem {
       detectedLanguage: detectedLanguage ?? this.detectedLanguage,
       confidence: confidence ?? this.confidence,
       parserSource: parserSource ?? this.parserSource,
+      hasCurrencyAmbiguity: hasCurrencyAmbiguity ?? this.hasCurrencyAmbiguity,
+      currencyAmbiguityReason: clearCurrencyAmbiguityReason
+          ? null
+          : (currencyAmbiguityReason ?? this.currencyAmbiguityReason),
       isAmountAmbiguous: isAmountAmbiguous ?? this.isAmountAmbiguous,
       amountAmbiguityReason: clearAmountAmbiguityReason
           ? null
@@ -519,6 +530,12 @@ class QuickCaptureParser {
           amountResult.currencySource == CurrencySource.none ? 0.76 : 0.80;
     }
 
+    final bool hasCurrencyAmbiguity = amountResult.detectedCurrency == null &&
+        AmountCandidateExtractor.hasAmbiguousCurrencySymbol(text);
+    final String? currencyAmbiguityReason = hasCurrencyAmbiguity
+        ? 'Simbol ¥/￥ ambigu (JPY / CNY). Pilih dompet bermata uang yang sesuai secara manual.'
+        : null;
+
     return ParsedItem(
       description: cleanDesc,
       amount: amount,
@@ -534,6 +551,8 @@ class QuickCaptureParser {
       validationError: amountResult.validationError,
       detectedCurrency: amountResult.detectedCurrency,
       currencySource: amountResult.currencySource,
+      hasCurrencyAmbiguity: hasCurrencyAmbiguity,
+      currencyAmbiguityReason: currencyAmbiguityReason,
       paymentMethod: paymentMethod,
       paymentProviderCue: paymentAnalysis.providerCue,
       hasPaymentMethodConflict: paymentAnalysis.hasConflict,
@@ -2132,6 +2151,7 @@ class QuickCaptureParser {
   static String _cleanDescription(String text) {
     var result = text
         .replaceAll(RegExp(r'[\u200E\u200F\u202A-\u202E\u2066-\u2069]'), '')
+        .replaceAll(RegExp(r'(?:^|\s)[¥￥]+(?=\s|$)'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     result = result.replaceAll(RegExp(r'[.,;。、؛،]+$'), '').trim();

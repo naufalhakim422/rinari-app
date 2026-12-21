@@ -782,21 +782,24 @@ void main() {
           CandidateScaleKind.ribu,
           NumericGroupingStyle.none,
         ),
+        // B3 decision (Step B1.3): bare `¥3000` and `￥3000` must NOT blindly
+        // default to JPY without Japanese disambiguating context; covered below
+        // via contextual `¥`/`￥` & ambiguity assertions.
         (
-          '¥3000',
+          'CN¥3000',
           0,
-          5,
-          '¥3000',
+          7,
+          'CN¥3000',
           3000.0,
-          'JPY',
+          'CNY',
           CandidateScaleKind.none,
           NumericGroupingStyle.none,
         ),
         (
-          '￥3000',
+          'JPY 3000',
           0,
-          5,
-          '￥3000',
+          8,
+          'JPY 3000',
           3000.0,
           'JPY',
           CandidateScaleKind.none,
@@ -820,6 +823,24 @@ void main() {
         expect(c.groupingStyle, tc.$8);
         expect(c.isValid, isTrue);
       }
+
+      // B3 contextual bare ¥/￥ disambiguation vs explicit ambiguity:
+      for (final bare in const ['¥3000', '￥3000']) {
+        final bareRes = AmountCandidateExtractor.extract(bare);
+        _expectSpanAndOrderIntegrity(bare, bareRes);
+        expect(bareRes.single.currencyCode, isNull, reason: 'Input: $bare');
+        expect(bareRes.single.currencySource, ExtractedCurrencySource.none);
+        expect(AmountCandidateExtractor.hasAmbiguousCurrencySymbol(bare),
+            isTrue);
+      }
+
+      final jaCtx = AmountCandidateExtractor.extract('ランチ ¥900');
+      expect(jaCtx.single.currencyCode, 'JPY');
+      expect(jaCtx.single.normalizedValue, 900.0);
+
+      final zhCtx = AmountCandidateExtractor.extract('支付 ¥50');
+      expect(zhCtx.single.currencyCode, 'CNY');
+      expect(zhCtx.single.normalizedValue, 50.0);
     });
 
     test(

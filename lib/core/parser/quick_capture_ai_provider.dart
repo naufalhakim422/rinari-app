@@ -274,6 +274,7 @@ class HybridQuickCaptureEngine {
         .where((code) => code.isNotEmpty)
         .toSet();
     return item.isAmountAmbiguous ||
+        item.hasCurrencyAmbiguity ||
         item.requiresAmountConfirmation ||
         item.hasUnsupportedFraction ||
         item.hasPercentageDiscount ||
@@ -413,6 +414,8 @@ class HybridQuickCaptureEngine {
           : localItem.isDebtRepayment,
       confidence: resolvedConfidence,
       parserSource: 'local_protected_hybrid',
+      hasCurrencyAmbiguity: localItem.hasCurrencyAmbiguity,
+      currencyAmbiguityReason: localItem.currencyAmbiguityReason,
       isAmountAmbiguous: keepLocalAmountDispute || localItem.isAmountAmbiguous,
       amountAmbiguityReason: disagreementReason,
       clearAmountAmbiguityReason:

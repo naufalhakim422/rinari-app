@@ -117,7 +117,10 @@ class MultilingualNormalizer {
     // so e.g. "今天午餐花了15 SGD" stays Chinese (`zh`) instead of being misclassified as `mixed`.
     final latinProbeText = text
         .replaceAll(
-          RegExp(r'\b(?:SGD|MYR|JPY|SAR|USD|EUR|IDR|RM|RP)\b', caseSensitive: false),
+          RegExp(
+            r'CN¥|\b(?:SGD|MYR|JPY|CNY|RMB|SAR|USD|EUR|IDR|RM|RP)\b',
+            caseSensitive: false,
+          ),
           ' ',
         )
         .toLowerCase();

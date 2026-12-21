@@ -334,6 +334,16 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       );
     }
 
+    if (item.hasCurrencyAmbiguity) {
+      return (
+        autoSelectedId: null,
+        eligibleWallets: journalWallets,
+        targetCurrency: null,
+        warningMessage: item.currencyAmbiguityReason ??
+            'Simbol ¥/￥ ambigu (JPY / CNY). Pilih dompet bermata uang yang sesuai secara manual:',
+      );
+    }
+
     String? targetCurrency = item.detectedCurrency?.toUpperCase();
     if (targetCurrency == null) {
       final distinctCurrencies =
@@ -1628,11 +1638,14 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                 (w) => w.id == selectedWalletId && !w.isPendingReconciliation)
             .firstOrNull
         : null;
-    final previewCurrency = item.detectedCurrency ??
+    final String? effectivePreviewCurrency = item.detectedCurrency ??
         selectedWallet?.currency ??
-        (widget.state.activeCurrencies.length == 1
-            ? widget.state.activeCurrencies.first
-            : widget.state.currencyCode);
+        (item.hasCurrencyAmbiguity
+            ? null
+            : (widget.state.activeCurrencies.length == 1
+                ? widget.state.activeCurrencies.first
+                : widget.state.currencyCode));
+    final previewCurrency = effectivePreviewCurrency ?? '¥ / CN¥';
     final bool needsDirectionConfirm = item.requiresDirectionConfirmation;
     final bool needsAmountConfirm = !item.isNote &&
         (item.requiresAmountConfirmation ||
@@ -1818,14 +1831,16 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                   alignment: Alignment.centerRight,
                   child: Text(
                     item.amount.isFinite
-                        ? (item.amount < 0
-                            ? '-${CurrencyFormatter.format(item.amount.abs(), currency: previewCurrency, decimalDigits: item.hasUnsupportedFraction ? 2 : null)}'
-                            : CurrencyFormatter.format(
-                                item.amount,
-                                currency: previewCurrency,
-                                decimalDigits:
-                                    item.hasUnsupportedFraction ? 2 : null,
-                              ))
+                        ? (effectivePreviewCurrency == null
+                            ? '¥ / CN¥ ${item.amount < 0 ? '-' : ''}${item.amount.abs() == item.amount.abs().roundToDouble() ? item.amount.abs().toInt() : item.amount.abs()}'
+                            : (item.amount < 0
+                                ? '-${CurrencyFormatter.format(item.amount.abs(), currency: effectivePreviewCurrency, decimalDigits: item.hasUnsupportedFraction ? 2 : null)}'
+                                : CurrencyFormatter.format(
+                                    item.amount,
+                                    currency: effectivePreviewCurrency,
+                                    decimalDigits:
+                                        item.hasUnsupportedFraction ? 2 : null,
+                                  )))
                         : '0',
                     style: RinariTypography.financialAmount.copyWith(
                       color: item.type == TransactionType.expense
