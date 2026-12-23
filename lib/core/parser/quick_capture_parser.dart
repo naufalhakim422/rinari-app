@@ -1,9 +1,12 @@
 import '../models/category_item.dart';
 import '../models/wallet.dart';
+import '../utils/transaction_calendar.dart';
 import 'amount_candidate_extractor.dart';
 import 'amount_context_scorer.dart';
 import 'multilingual_normalizer.dart';
 import 'quick_capture_nlu.dart';
+import 'relative_date_resolver.dart';
+export 'relative_date_resolver.dart' show DateSource, DatePrecision;
 
 enum CurrencySource {
   none,
@@ -97,6 +100,17 @@ class ParsedItem {
   final double? grossAmount;
   final double? discountAmount;
   final bool hasPercentageDiscount;
+  final DateTime? resolvedDate;
+  final DateSource dateSource;
+  final DatePrecision datePrecision;
+  final bool hasDateAmbiguity;
+  final bool isFutureDate;
+  final String? dateAmbiguityReason;
+  final String? detectedDateExpression;
+  final String? detectedTimeExpression;
+  final int? referenceTimezoneOffsetMinutes;
+  final String? referenceTimezoneName;
+  final DateTime? suggestedDate;
 
   ParsedItem({
     required this.description,
@@ -132,6 +146,17 @@ class ParsedItem {
     this.grossAmount,
     this.discountAmount,
     this.hasPercentageDiscount = false,
+    this.resolvedDate,
+    this.dateSource = DateSource.defaultToday,
+    this.datePrecision = DatePrecision.timestamp,
+    this.hasDateAmbiguity = false,
+    this.isFutureDate = false,
+    this.dateAmbiguityReason,
+    this.detectedDateExpression,
+    this.detectedTimeExpression,
+    this.referenceTimezoneOffsetMinutes,
+    this.referenceTimezoneName,
+    this.suggestedDate,
   }) : _candidateAmounts = candidateAmounts.isEmpty
             ? const <AmountCandidate>[]
             : List<AmountCandidate>.unmodifiable(candidateAmounts);
@@ -157,6 +182,12 @@ class ParsedItem {
           hasPercentageDiscount ||
           !amount.isFinite ||
           amount <= 0);
+
+  /// True apabila tanggal transaksi belum pasti (ambigu), tanggal masa depan yang belum
+  /// dikonfirmasi pengguna, atau belum memiliki [resolvedDate].
+  bool get requiresDateConfirmation =>
+      !_isNoteItem &&
+      (hasDateAmbiguity || isFutureDate || resolvedDate == null);
 
   /// Memperbarui arah transaksi (Expense/Income) tanpa menghapus metadata
   /// maupun status konfirmasi nominal (Amount Gate).
@@ -236,6 +267,22 @@ class ParsedItem {
     double? discountAmount,
     bool clearDiscountAmount = false,
     bool? hasPercentageDiscount,
+    DateTime? resolvedDate,
+    bool clearResolvedDate = false,
+    DateSource? dateSource,
+    DatePrecision? datePrecision,
+    bool? hasDateAmbiguity,
+    bool? isFutureDate,
+    String? dateAmbiguityReason,
+    bool clearDateAmbiguityReason = false,
+    String? detectedDateExpression,
+    bool clearDetectedDateExpression = false,
+    String? detectedTimeExpression,
+    bool clearDetectedTimeExpression = false,
+    int? referenceTimezoneOffsetMinutes,
+    String? referenceTimezoneName,
+    DateTime? suggestedDate,
+    bool clearSuggestedDate = false,
   }) {
     final nextCandidates = clearCandidateAmounts
         ? const <AmountCandidate>[]
@@ -295,6 +342,27 @@ class ParsedItem {
           clearDiscountAmount ? null : (discountAmount ?? this.discountAmount),
       hasPercentageDiscount:
           hasPercentageDiscount ?? this.hasPercentageDiscount,
+      resolvedDate:
+          clearResolvedDate ? null : (resolvedDate ?? this.resolvedDate),
+      dateSource: dateSource ?? this.dateSource,
+      datePrecision: datePrecision ?? this.datePrecision,
+      hasDateAmbiguity: hasDateAmbiguity ?? this.hasDateAmbiguity,
+      isFutureDate: isFutureDate ?? this.isFutureDate,
+      dateAmbiguityReason: clearDateAmbiguityReason
+          ? null
+          : (dateAmbiguityReason ?? this.dateAmbiguityReason),
+      detectedDateExpression: clearDetectedDateExpression
+          ? null
+          : (detectedDateExpression ?? this.detectedDateExpression),
+      detectedTimeExpression: clearDetectedTimeExpression
+          ? null
+          : (detectedTimeExpression ?? this.detectedTimeExpression),
+      referenceTimezoneOffsetMinutes:
+          referenceTimezoneOffsetMinutes ?? this.referenceTimezoneOffsetMinutes,
+      referenceTimezoneName:
+          referenceTimezoneName ?? this.referenceTimezoneName,
+      suggestedDate:
+          clearSuggestedDate ? null : (suggestedDate ?? this.suggestedDate),
     );
   }
 }
@@ -330,18 +398,56 @@ class QuickCaptureParser {
   }
 
   /// Ekstraksi teks menjadi satu atau beberapa parsed item secara independen per segmen (multilingual + offline deterministik)
-  static List<ParsedItem> parse(String text) {
+  static List<ParsedItem> parse(
+    String text, {
+    DateTime? referenceNow,
+    int? referenceTimezoneOffsetMinutes,
+    String? referenceTimezoneName,
+  }) {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return [];
     if (MultilingualNormalizer.normalizeForParsing(trimmed).isEmpty) return [];
+
+    final DateTime effectiveNow = referenceNow ?? DateTime.now();
+    final int effectiveOffsetMin = (referenceTimezoneOffsetMinutes ??
+            effectiveNow.timeZoneOffset.inMinutes)
+        .clamp(-720, 840);
+    final String effectiveTzName = (referenceTimezoneName != null &&
+            referenceTimezoneName.trim().isNotEmpty)
+        ? referenceTimezoneName.trim()
+        : resolveDeviceTimezoneName(
+            offsetMinutes: effectiveOffsetMin,
+            referenceNow: effectiveNow,
+          );
 
     // Pertahankan teks segmen asli (sebelum normalisasi global) agar span UTF-16
     // dari AmountCandidateExtractor & AmountContextScorer menunjuk ke string yang sama persis.
     final segments = _splitSegments(trimmed);
     final results = <ParsedItem>[];
+    RelativeDateResolution? inheritedContext;
 
     for (final segment in segments) {
-      final parsed = _parseSingleSegment(segment);
+      final RelativeDateResolution clauseDate =
+          RelativeDateResolver.resolveClause(
+        segment,
+        referenceNow: effectiveNow,
+        referenceTimezoneOffsetMinutes: effectiveOffsetMin,
+        referenceTimezoneName: effectiveTzName,
+      );
+      final RelativeDateResolution effectiveDateResolution;
+      if (clauseDate.hasExplicitExpression) {
+        effectiveDateResolution = clauseDate;
+        inheritedContext = clauseDate;
+      } else if (inheritedContext != null) {
+        effectiveDateResolution = inheritedContext.asInheritedFromClause();
+      } else {
+        effectiveDateResolution = clauseDate;
+      }
+
+      final parsed = _parseSingleSegment(
+        segment,
+        dateResolution: effectiveDateResolution,
+      );
       results.add(parsed);
     }
 
@@ -365,7 +471,7 @@ class QuickCaptureParser {
     // 2. Di dalam setiap klausa, pisahkan pada koma non-angka (ASCII `,`, Arab `،`, CJK `、`) atau konjungsi naratif lintas bahasa
     // HANYA jika kedua sisi memuat sinyal nominal transaksi nyata (guard OQ-1 mencegah "2 roti dan 3 susu 10000" terpecah).
     final softDelimiterRegex = RegExp(
-      '(?<!$_multiScriptDigitClass)[,，](?!$_multiScriptDigitClass)|[،、]|(?:(?<=^)|(?<=\\s))(?:habis itu|abis itu|setelah itu|selepas itu|and then|after that|kemudian|lalu|terus|serta|sama|dan|then|plus|and|&)(?=\\s|\$)|(?:それから|そして|あと|然后|接着|还有|并且)|(?:^|[\\s،])وبعدها(?=\\s|\$)|(?:^|[\\s،])ثم(?=\\s|\$)|(?<=[\\s،])و(?=\\s*$_multiScriptDigitClass)',
+      '(?<!$_multiScriptDigitClass)[,，](?!$_multiScriptDigitClass)|[،、]|(?:(?<=^)|(?<=\\s))(?:habis itu|abis itu|setelah itu|selepas itu|and then|after that|kemudian|(?<!(?:hari|minggu|pekan|bulan|tahun|senin|selasa|rabu|kamis|jumat|sabtu|yang)\\s+)lalu|terus|serta|sama|dan|then|plus|and|&)(?=\\s|\$)|(?:それから|そして|あと|然后|接着|还有|并且)|(?:^|[\\s،])وبعدها(?=\\s|\$)|(?:^|[\\s،])ثم(?=\\s|\$)|(?<=[\\s،])و(?=\\s*$_multiScriptDigitClass)',
       caseSensitive: false,
     );
 
@@ -423,7 +529,10 @@ class QuickCaptureParser {
     return segments;
   }
 
-  static ParsedItem _parseSingleSegment(String rawText) {
+  static ParsedItem _parseSingleSegment(
+    String rawText, {
+    required RelativeDateResolution dateResolution,
+  }) {
     final text = rawText.trim();
     final segmentLang = MultilingualNormalizer.detectLanguage(text);
 
@@ -450,6 +559,18 @@ class QuickCaptureParser {
         currencySource: CurrencySource.none,
         detectedLanguage: segmentLang,
         confidence: 0.9,
+        resolvedDate: dateResolution.resolvedDate,
+        dateSource: dateResolution.dateSource,
+        datePrecision: dateResolution.datePrecision,
+        hasDateAmbiguity: dateResolution.hasDateAmbiguity,
+        isFutureDate: dateResolution.isFutureDate,
+        dateAmbiguityReason: dateResolution.dateAmbiguityReason,
+        detectedDateExpression: dateResolution.detectedDateExpression,
+        detectedTimeExpression: dateResolution.detectedTimeExpression,
+        referenceTimezoneOffsetMinutes:
+            dateResolution.referenceTimezoneOffsetMinutes,
+        referenceTimezoneName: dateResolution.referenceTimezoneName,
+        suggestedDate: dateResolution.suggestedDate,
       );
     }
 
@@ -569,6 +690,18 @@ class QuickCaptureParser {
       grossAmount: amountResult.grossAmount,
       discountAmount: amountResult.discountAmount,
       hasPercentageDiscount: amountResult.hasPercentageDiscount,
+      resolvedDate: dateResolution.resolvedDate,
+      dateSource: dateResolution.dateSource,
+      datePrecision: dateResolution.datePrecision,
+      hasDateAmbiguity: dateResolution.hasDateAmbiguity,
+      isFutureDate: dateResolution.isFutureDate,
+      dateAmbiguityReason: dateResolution.dateAmbiguityReason,
+      detectedDateExpression: dateResolution.detectedDateExpression,
+      detectedTimeExpression: dateResolution.detectedTimeExpression,
+      referenceTimezoneOffsetMinutes:
+          dateResolution.referenceTimezoneOffsetMinutes,
+      referenceTimezoneName: dateResolution.referenceTimezoneName,
+      suggestedDate: dateResolution.suggestedDate,
     );
   }
 

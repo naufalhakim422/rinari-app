@@ -155,24 +155,62 @@ class CurrencyFormatter {
     return formatted;
   }
 
-  static String formatDate(DateTime date, {String? pattern, String? locale}) {
-    final loc = locale ?? 'id_ID';
-    if (pattern != null && pattern.isNotEmpty) {
-      return DateFormat(pattern, loc).format(date);
+  static DateTime _resolveCalendarDate(
+    DateTime date, {
+    int? timezoneOffsetMinutes,
+  }) {
+    if (timezoneOffsetMinutes != null) {
+      return DateTime.fromMillisecondsSinceEpoch(
+        date.millisecondsSinceEpoch + timezoneOffsetMinutes * 60000,
+        isUtc: true,
+      );
     }
-    return DateFormat('EEEE, d MMMM yyyy', loc).format(date);
+    return date.isUtc ? date.toLocal() : date;
   }
 
-  static String formatShortDate(DateTime date, {String? pattern, String? locale}) {
+  static String formatDate(
+    DateTime date, {
+    String? pattern,
+    String? locale,
+    int? timezoneOffsetMinutes,
+  }) {
+    final resolved = _resolveCalendarDate(
+      date,
+      timezoneOffsetMinutes: timezoneOffsetMinutes,
+    );
     final loc = locale ?? 'id_ID';
     if (pattern != null && pattern.isNotEmpty) {
-      return DateFormat(pattern, loc).format(date);
+      return DateFormat(pattern, loc).format(resolved);
     }
-    return DateFormat('d MMM yyyy', loc).format(date);
+    return DateFormat('EEEE, d MMMM yyyy', loc).format(resolved);
   }
 
-  static String formatTime(DateTime date) {
-    return DateFormat('HH:mm').format(date);
+  static String formatShortDate(
+    DateTime date, {
+    String? pattern,
+    String? locale,
+    int? timezoneOffsetMinutes,
+  }) {
+    final resolved = _resolveCalendarDate(
+      date,
+      timezoneOffsetMinutes: timezoneOffsetMinutes,
+    );
+    final loc = locale ?? 'id_ID';
+    if (pattern != null && pattern.isNotEmpty) {
+      return DateFormat(pattern, loc).format(resolved);
+    }
+    return DateFormat('d MMM yyyy', loc).format(resolved);
+  }
+
+  static String formatTime(
+    DateTime date, {
+    int? timezoneOffsetMinutes,
+  }) {
+    final resolved = _resolveCalendarDate(
+      date,
+      timezoneOffsetMinutes: timezoneOffsetMinutes,
+    );
+    return DateFormat('HH:mm').format(resolved);
   }
 
   static String formatRelativeDay(
@@ -181,10 +219,16 @@ class CurrencyFormatter {
     String? locale,
     String? todayLabel,
     String? yesterdayLabel,
+    int? timezoneOffsetMinutes,
+    DateTime? referenceNow,
   }) {
-    final now = DateTime.now();
+    final resolved = _resolveCalendarDate(
+      date,
+      timezoneOffsetMinutes: timezoneOffsetMinutes,
+    );
+    final now = referenceNow ?? DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final target = DateTime(date.year, date.month, date.day);
+    final target = DateTime(resolved.year, resolved.month, resolved.day);
 
     final difference = today.difference(target).inDays;
     final isEn = (locale != null && locale.toLowerCase().startsWith('en'));
@@ -192,8 +236,8 @@ class CurrencyFormatter {
     if (difference == 1) return yesterdayLabel ?? (isEn ? 'Yesterday' : 'Kemarin');
     final loc = locale ?? 'id_ID';
     if (pattern != null && pattern.isNotEmpty) {
-      return DateFormat(pattern, loc).format(date);
+      return DateFormat(pattern, loc).format(resolved);
     }
-    return DateFormat('d MMMM yyyy', loc).format(date);
+    return DateFormat('d MMMM yyyy', loc).format(resolved);
   }
 }

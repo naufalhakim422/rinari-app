@@ -5,21 +5,25 @@ import '../../core/models/wallet.dart';
 import '../../core/parser/multilingual_normalizer.dart';
 import '../../core/parser/quick_capture_ai_provider.dart';
 import '../../core/parser/quick_capture_parser.dart';
+import '../../core/parser/relative_date_resolver.dart';
 import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
 import '../../core/utils/currency_formatter.dart';
+import '../../core/utils/transaction_calendar.dart';
 import '../../l10n/app_localizations.dart';
 import 'manual_entry_sheet.dart';
 
 class QuickCaptureSheet extends StatefulWidget {
   final RinariState state;
   final HybridQuickCaptureEngine? engine;
+  final DateTime Function()? nowProvider;
 
   const QuickCaptureSheet({
     super.key,
     required this.state,
     this.engine,
+    this.nowProvider,
   });
 
   @override
@@ -40,6 +44,10 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
   List<bool> _showManualAmountEditor = [];
   List<TextEditingController> _amountEditControllers = [];
   List<String?> _amountEditErrors = [];
+  final Set<int> _confirmedDateItemIds = <int>{};
+  DateTime? _parseReferenceNow;
+  int? _parseReferenceOffsetMinutes;
+  String? _parseReferenceTimezoneName;
   bool _isParsed = false;
   bool _isProcessing = false;
   bool _isSaving = false;
@@ -208,6 +216,15 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
     );
   }
 
+  bool _needsDateConfirmation(int itemUiId, ParsedItem item) {
+    if (item.isNote) return false;
+    if (item.hasDateAmbiguity || item.resolvedDate == null) return true;
+    if (item.isFutureDate && !_confirmedDateItemIds.contains(itemUiId)) {
+      return true;
+    }
+    return false;
+  }
+
   void _triggerParse() async {
     final text = _inputController.text.trim();
     if (text.isEmpty) return;
@@ -219,6 +236,14 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
     // Simulasi proses parsing lokal mikro (< 100ms)
     await Future.delayed(const Duration(milliseconds: 60));
 
+    final DateTime frozenNow = widget.nowProvider?.call() ?? DateTime.now();
+    final int frozenOffsetMin =
+        frozenNow.timeZoneOffset.inMinutes.clamp(-720, 840);
+    final String frozenTzName = resolveDeviceTimezoneName(
+      offsetMinutes: frozenOffsetMin,
+      referenceNow: frozenNow,
+    );
+
     final engine = widget.engine;
     final List<ParsedItem> results;
     if (engine != null && engine.aiProvider.isConfigured) {
@@ -228,10 +253,18 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       final hybridResult = await engine.parse(
         text,
         activeCurrencyHint: hintCurrency,
+        referenceNow: frozenNow,
+        referenceTimezoneOffsetMinutes: frozenOffsetMin,
+        referenceTimezoneName: frozenTzName,
       );
       results = hybridResult.items;
     } else {
-      results = QuickCaptureParser.parse(text);
+      results = QuickCaptureParser.parse(
+        text,
+        referenceNow: frozenNow,
+        referenceTimezoneOffsetMinutes: frozenOffsetMin,
+        referenceTimezoneName: frozenTzName,
+      );
     }
 
     final nextItemUiIds = List<int>.generate(
@@ -277,6 +310,10 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
     setState(() {
       _isProcessing = false;
       _isParsed = true;
+      _parseReferenceNow = frozenNow;
+      _parseReferenceOffsetMinutes = frozenOffsetMin;
+      _parseReferenceTimezoneName = frozenTzName;
+      _confirmedDateItemIds.clear();
       _parsedResults = results;
       _itemUiIds = nextItemUiIds;
       _selectedWalletIds = resolvedWallets;
@@ -718,6 +755,45 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
         );
         return;
       }
+
+      if (p.hasDateAmbiguity || p.resolvedDate == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              p.dateAmbiguityReason ??
+                  'Tanggal transaksi "${p.description}" masih ambigu. Pilih tanggal yang sesuai terlebih dahulu.',
+            ),
+            backgroundColor: RinariColors.expense,
+          ),
+        );
+        return;
+      }
+
+      final int itemUiId =
+          i < _itemUiIds.length ? _itemUiIds[i] : i;
+      if (_needsDateConfirmation(itemUiId, p)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Konfirmasi tanggal masa depan untuk "${p.description}" sebelum menyimpan.',
+            ),
+            backgroundColor: RinariColors.expense,
+          ),
+        );
+        return;
+      }
+
+      if (!RelativeDateResolver.isWithinDatabaseEpochBounds(p.resolvedDate!)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Tanggal transaksi "${p.description}" di luar rentang tahun penyimpanan yang didukung (2024–2050).',
+            ),
+            backgroundColor: RinariColors.expense,
+          ),
+        );
+        return;
+      }
     }
 
     final activeJId = widget.state.activeJournalIdOrNull;
@@ -761,11 +837,37 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       return;
     }
 
-    final now = DateTime.now();
+    final saveNow = DateTime.now();
     final itemsToSave = <TransactionItem>[];
 
     for (int i = 0; i < _parsedResults.length; i++) {
       final p = _parsedResults[i];
+      final DateTime txTimestamp = p.resolvedDate ??
+          _parseReferenceNow ??
+          saveNow;
+      final int txOffsetMin = (p.referenceTimezoneOffsetMinutes ??
+              _parseReferenceOffsetMinutes ??
+              txTimestamp.timeZoneOffset.inMinutes)
+          .clamp(-720, 840);
+      final String txTzName = (p.referenceTimezoneName != null &&
+              p.referenceTimezoneName!.trim().isNotEmpty)
+          ? p.referenceTimezoneName!.trim()
+          : (_parseReferenceTimezoneName ??
+              resolveDeviceTimezoneName(
+                offsetMinutes: txOffsetMin,
+                referenceNow: txTimestamp,
+              ));
+      if (!RelativeDateResolver.isWithinDatabaseEpochBounds(txTimestamp)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Tanggal transaksi "${p.description}" di luar rentang tahun penyimpanan yang didukung (2024–2050).',
+            ),
+            backgroundColor: RinariColors.expense,
+          ),
+        );
+        return;
+      }
       final resolvedCatId = _resolveCategoryIdForItem(p, activeJId);
 
       if (!p.isNote && (resolvedCatId == null || resolvedCatId.isEmpty)) {
@@ -826,14 +928,16 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
 
       itemsToSave.add(
         TransactionItem(
-          id: 'tx_qc_${now.millisecondsSinceEpoch}_$i',
+          id: 'tx_qc_${saveNow.millisecondsSinceEpoch}_$i',
           description: p.description,
           amount: p.amount,
           type: p.type,
           categoryId: resolvedCatId ?? '',
           walletId: resolvedWalletId,
           journalId: activeJId,
-          timestamp: now,
+          timestamp: txTimestamp,
+          timezoneName: txTzName,
+          timezoneOffsetMinutes: txOffsetMin,
           rawInputText: p.rawSegment,
           isNote: p.isNote,
         ),
@@ -1110,6 +1214,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                       onPressed: () {
                         setState(() {
                           _isParsed = false;
+                          _confirmedDateItemIds.clear();
                         });
                       },
                       child: Text(l10n?.rewriteInput ?? 'Ketik Ulang'),
@@ -1323,11 +1428,76 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
     });
   }
 
+  Future<void> _pickItemDate(int index, int itemUiId, ParsedItem item) async {
+    final DateTime baseNow = _parseReferenceNow ?? DateTime.now();
+    final int offsetMin = (item.referenceTimezoneOffsetMinutes ??
+            _parseReferenceOffsetMinutes ??
+            baseNow.timeZoneOffset.inMinutes)
+        .clamp(-720, 840);
+    final DateTime refWall =
+        RelativeDateResolver.toReferenceWallClock(baseNow, offsetMin);
+    final DateTime refDay = DateTime(refWall.year, refWall.month, refWall.day);
+
+    final DateTime? sourceInstant = item.resolvedDate ?? item.suggestedDate;
+    final DateTime initialCal = sourceInstant != null
+        ? RelativeDateResolver.toReferenceWallClock(sourceInstant, offsetMin)
+        : refWall;
+    DateTime initialDate =
+        DateTime(initialCal.year, initialCal.month, initialCal.day);
+    final DateTime minDate = DateTime(2024, 1, 1);
+    final DateTime maxDate = DateTime(2049, 12, 31);
+    if (initialDate.isBefore(minDate)) initialDate = minDate;
+    if (initialDate.isAfter(maxDate)) initialDate = maxDate;
+
+    final DateTime? picked = await showDatePicker(
+      context: context,
+      initialDate: initialDate,
+      firstDate: minDate,
+      lastDate: maxDate,
+    );
+    if (picked == null || !mounted || index >= _parsedResults.length) return;
+
+    final DateTime pickedDay = DateTime(picked.year, picked.month, picked.day);
+    final bool pickedIsFuture = pickedDay.isAfter(refDay);
+    final DateTime anchored = RelativeDateResolver.anchorPickedDate(
+      pickedDate: pickedDay,
+      offsetMinutes: offsetMin,
+    );
+
+    setState(() {
+      _parsedResults[index] = item.copyWith(
+        resolvedDate: anchored,
+        dateSource: DateSource.userConfirmed,
+        datePrecision: DatePrecision.dateOnly,
+        hasDateAmbiguity: false,
+        clearDateAmbiguityReason: true,
+        isFutureDate: pickedIsFuture,
+        clearSuggestedDate: true,
+      );
+      if (pickedIsFuture) {
+        _confirmedDateItemIds.remove(itemUiId);
+      } else {
+        _confirmedDateItemIds.add(itemUiId);
+      }
+    });
+  }
+
+  void _confirmFutureDate(int index, int itemUiId, ParsedItem item) {
+    if (item.resolvedDate == null || item.hasDateAmbiguity) return;
+    setState(() {
+      _confirmedDateItemIds.add(itemUiId);
+      _parsedResults[index] = item.copyWith(
+        dateSource: DateSource.userConfirmed,
+      );
+    });
+  }
+
   void _removeParsedItemAt(int index) {
     setState(() {
       _parsedResults.removeAt(index);
       if (index < _itemUiIds.length) {
-        _itemUiIds.removeAt(index);
+        final int removedId = _itemUiIds.removeAt(index);
+        _confirmedDateItemIds.remove(removedId);
       }
       if (index < _selectedWalletIds.length) {
         _selectedWalletIds.removeAt(index);
@@ -1647,6 +1817,18 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                 : widget.state.currencyCode));
     final previewCurrency = effectivePreviewCurrency ?? '¥ / CN¥';
     final bool needsDirectionConfirm = item.requiresDirectionConfirmation;
+    final bool needsDateConfirm = _needsDateConfirmation(itemUiId, item);
+    final bool isDateConfirmedByUser = _confirmedDateItemIds.contains(itemUiId);
+    final int? displayTzOffset =
+        item.referenceTimezoneOffsetMinutes ?? _parseReferenceOffsetMinutes;
+    final String dateLabel = item.resolvedDate != null
+        ? CurrencyFormatter.formatShortDate(
+            item.resolvedDate!,
+            pattern: widget.state.dateFormat,
+            locale: widget.state.currentLocale.languageCode,
+            timezoneOffsetMinutes: displayTzOffset,
+          )
+        : 'Pilih Tanggal';
     final bool needsAmountConfirm = !item.isNote &&
         (item.requiresAmountConfirmation ||
             item.isAmountAmbiguous ||
@@ -1683,11 +1865,13 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
         border: Border.all(
           color: (needsDirectionConfirm ||
                   needsAmountConfirm ||
+                  needsDateConfirm ||
                   (!item.isNote && selectedWallet == null))
               ? RinariColors.expense
               : RinariColors.borderOf(context),
           width: (needsDirectionConfirm ||
                   needsAmountConfirm ||
+                  needsDateConfirm ||
                   (!item.isNote && selectedWallet == null))
               ? 1.5
               : 1.0,
@@ -1976,6 +2160,141 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
           if (showAmountGateBanner)
             _buildAmountConfirmationBanner(
                 index, item, previewCurrency, isDark),
+
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              InkWell(
+                key: ValueKey('qc_date_chip_$itemUiId'),
+                onTap: () => _pickItemDate(index, itemUiId, item),
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: needsDateConfirm
+                        ? (isDark
+                            ? RinariColors.warning.withOpacity(0.16)
+                            : const Color(0xFFFFF8E1))
+                        : RinariColors.surfaceOf(context),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: needsDateConfirm
+                          ? RinariColors.warning
+                          : RinariColors.borderOf(context),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.calendar_today_outlined,
+                        size: 13,
+                        color: needsDateConfirm
+                            ? RinariColors.warning
+                            : RinariColors.textSecondaryOf(context),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        dateLabel,
+                        style: RinariTypography.labelSmallOf(context).copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: needsDateConfirm
+                              ? RinariColors.expense
+                              : RinariColors.textPrimaryOf(context),
+                        ),
+                      ),
+                      if (item.detectedDateExpression != null) ...[
+                        const SizedBox(width: 4),
+                        Text(
+                          item.dateSource == DateSource.inheritedFromClause
+                              ? '(warisan: ${item.detectedDateExpression})'
+                              : '(${item.detectedDateExpression})',
+                          style: RinariTypography.labelSmallOf(context)
+                              .copyWith(fontSize: 10),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              if (item.isFutureDate && !item.hasDateAmbiguity && isDateConfirmedByUser)
+                Text(
+                  'Tanggal masa depan dikonfirmasi',
+                  style: RinariTypography.labelSmallOf(context).copyWith(
+                    color: RinariColors.income,
+                    fontSize: 11,
+                  ),
+                ),
+            ],
+          ),
+
+          if (needsDateConfirm)
+            Container(
+              key: ValueKey('qc_date_gate_banner_$itemUiId'),
+              width: double.infinity,
+              margin: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? RinariColors.warning.withOpacity(0.14)
+                    : const Color(0xFFFFF8E1),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: RinariColors.warning.withOpacity(0.5)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.dateAmbiguityReason ??
+                        (item.isFutureDate
+                            ? 'Tanggal transaksi berada di masa depan ($dateLabel). Konfirmasi atau ubah tanggal sebelum menyimpan.'
+                            : 'Tanggal transaksi perlu dipilih secara manual.'),
+                    style: RinariTypography.labelSmallOf(context).copyWith(
+                      color: RinariColors.expense,
+                      fontSize: 11,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      OutlinedButton.icon(
+                        key: ValueKey('qc_pick_date_$itemUiId'),
+                        onPressed: () => _pickItemDate(index, itemUiId, item),
+                        icon: const Icon(Icons.edit_calendar_outlined, size: 14),
+                        label: const Text('Pilih Tanggal',
+                            style: TextStyle(fontSize: 11)),
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                      if (item.resolvedDate != null &&
+                          item.isFutureDate &&
+                          !item.hasDateAmbiguity)
+                        OutlinedButton.icon(
+                          key: ValueKey('qc_confirm_date_$itemUiId'),
+                          onPressed: () =>
+                              _confirmFutureDate(index, itemUiId, item),
+                          icon: const Icon(Icons.check, size: 14),
+                          label: const Text('Konfirmasi Tanggal',
+                              style: TextStyle(fontSize: 11)),
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            foregroundColor: RinariColors.income,
+                            side: const BorderSide(color: RinariColors.income),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );

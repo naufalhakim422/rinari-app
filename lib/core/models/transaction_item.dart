@@ -10,6 +10,8 @@ class TransactionItem {
   final String walletId;
   final String journalId;
   final DateTime timestamp;
+  final String? timezoneName;
+  final int? timezoneOffsetMinutes;
   final String? rawInputText;
   final bool isNote;
 
@@ -22,9 +24,24 @@ class TransactionItem {
     required this.walletId,
     required this.journalId,
     required this.timestamp,
+    this.timezoneName,
+    this.timezoneOffsetMinutes,
     this.rawInputText,
     this.isNote = false,
   });
+
+  /// Mengembalikan komponen tanggal-jam kalender pada zona waktu saat transaksi dibuat
+  /// tanpa bergeser oleh perubahan zona waktu perangkat.
+  DateTime get wallClockDateTime {
+    final int? offset = timezoneOffsetMinutes;
+    if (offset != null) {
+      return DateTime.fromMillisecondsSinceEpoch(
+        timestamp.millisecondsSinceEpoch + offset * 60000,
+        isUtc: true,
+      );
+    }
+    return timestamp.isUtc ? timestamp.toLocal() : timestamp;
+  }
 
   TransactionItem copyWith({
     String? id,
@@ -35,6 +52,8 @@ class TransactionItem {
     String? walletId,
     String? journalId,
     DateTime? timestamp,
+    String? timezoneName,
+    int? timezoneOffsetMinutes,
     String? rawInputText,
     bool? isNote,
   }) {
@@ -47,6 +66,9 @@ class TransactionItem {
       walletId: walletId ?? this.walletId,
       journalId: journalId ?? this.journalId,
       timestamp: timestamp ?? this.timestamp,
+      timezoneName: timezoneName ?? this.timezoneName,
+      timezoneOffsetMinutes:
+          timezoneOffsetMinutes ?? this.timezoneOffsetMinutes,
       rawInputText: rawInputText ?? this.rawInputText,
       isNote: isNote ?? this.isNote,
     );

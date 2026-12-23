@@ -326,7 +326,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
               _buildMetaRow(
                 context,
                 l10n?.timeCreated ?? 'Waktu Dicatat',
-                '${CurrencyFormatter.formatDate(widget.item.timestamp, pattern: widget.state.dateFormat, locale: widget.state.currentLocale.languageCode)} • ${CurrencyFormatter.formatTime(widget.item.timestamp)}',
+                '${CurrencyFormatter.formatDate(widget.item.timestamp, pattern: widget.state.dateFormat, locale: widget.state.currentLocale.languageCode, timezoneOffsetMinutes: widget.item.timezoneOffsetMinutes)} • ${CurrencyFormatter.formatTime(widget.item.timestamp, timezoneOffsetMinutes: widget.item.timezoneOffsetMinutes)}',
               ),
               if (widget.item.rawInputText != null)
                 _buildMetaRow(context, l10n?.rawInputTextLabel ?? 'Teks Input Asli', '"${widget.item.rawInputText}"'),

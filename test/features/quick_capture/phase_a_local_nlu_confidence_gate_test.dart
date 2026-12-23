@@ -230,7 +230,11 @@ void main() {
   });
 
   group('5. Widget & SQLite Persistence Confirmation Gate Tests', () {
-    Future<void> openQuickCapture(WidgetTester tester, RinariState state) async {
+    Future<void> openQuickCapture(
+      WidgetTester tester,
+      RinariState state, {
+      DateTime Function()? nowProvider,
+    }) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: RinariTheme.lightTheme,
@@ -240,7 +244,10 @@ void main() {
                 onPressed: () => showModalBottomSheet<void>(
                   context: context,
                   isScrollControlled: true,
-                  builder: (_) => QuickCaptureSheet(state: state),
+                  builder: (_) => QuickCaptureSheet(
+                    state: state,
+                    nowProvider: nowProvider,
+                  ),
                 ),
                 child: const Text('Buka Quick Capture'),
               ),
@@ -285,7 +292,11 @@ void main() {
         ),
       );
 
-      await openQuickCapture(tester, state);
+      await openQuickCapture(
+        tester,
+        state,
+        nowProvider: () => DateTime(2026, 6, 15, 14, 0),
+      );
       await tester.enterText(
         find.byType(TextField),
         'Mama saya kasih uang tadi malam 20 ribu',

@@ -9,6 +9,7 @@ import '../repositories/rinari_repositories.dart';
 import '../services/preferences_service.dart';
 import '../services/notification_service.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/transaction_calendar.dart';
 
 enum StateStatus {
   initial,
@@ -568,7 +569,8 @@ class RinariState extends ChangeNotifier {
     final map = <String, int>{};
     for (final t in activeJournalTransactions) {
       if (t.isNote || t.type != TransactionType.income) continue;
-      if (t.timestamp.year == now.year && t.timestamp.month == now.month) {
+      final txCal = effectiveWallClockDateTime(t);
+      if (txCal.year == now.year && txCal.month == now.month) {
         final cur = getWalletCurrency(t.walletId);
         map[cur] = (map[cur] ?? 0) + t.amount.round();
       }
@@ -582,7 +584,8 @@ class RinariState extends ChangeNotifier {
     final map = <String, int>{};
     for (final t in activeJournalTransactions) {
       if (t.isNote || t.type != TransactionType.expense) continue;
-      if (t.timestamp.year == now.year && t.timestamp.month == now.month) {
+      final txCal = effectiveWallClockDateTime(t);
+      if (txCal.year == now.year && txCal.month == now.month) {
         final cur = getWalletCurrency(t.walletId);
         map[cur] = (map[cur] ?? 0) + t.amount.round();
       }
@@ -661,7 +664,8 @@ class RinariState extends ChangeNotifier {
       }
       if (_selectedPeriodFilter != JournalPeriodFilter.allTime) {
         final now = DateTime.now();
-        final txTime = t.timestamp.toLocal();
+        final txCal = effectiveWallClockDateTime(t);
+        final txTime = DateTime(txCal.year, txCal.month, txCal.day);
         switch (_selectedPeriodFilter) {
           case JournalPeriodFilter.today:
             final startOfToday = DateTime(now.year, now.month, now.day);
@@ -706,7 +710,8 @@ class RinariState extends ChangeNotifier {
   Map<DateTime, List<TransactionItem>> get groupedTransactions {
     final map = <DateTime, List<TransactionItem>>{};
     for (final tx in filteredTransactions) {
-      final dayKey = DateTime(tx.timestamp.year, tx.timestamp.month, tx.timestamp.day);
+      final txCal = effectiveWallClockDateTime(tx);
+      final dayKey = DateTime(txCal.year, txCal.month, txCal.day);
       map.putIfAbsent(dayKey, () => []).add(tx);
     }
     return map;
@@ -716,7 +721,8 @@ class RinariState extends ChangeNotifier {
   Map<String, ({int income, int expense})> getDailySubtotalsByCurrency(DateTime date) {
     final dayKey = DateTime(date.year, date.month, date.day);
     final items = activeJournalTransactions.where((t) {
-      final tDay = DateTime(t.timestamp.year, t.timestamp.month, t.timestamp.day);
+      final tCal = effectiveWallClockDateTime(t);
+      final tDay = DateTime(tCal.year, tCal.month, tCal.day);
       return tDay == dayKey && !t.isNote && t.type != TransactionType.note;
     });
 
@@ -753,7 +759,8 @@ class RinariState extends ChangeNotifier {
     final result = <String, Map<String, int>>{};
     for (final tx in activeJournalTransactions) {
       if (tx.isNote || tx.type != TransactionType.expense) continue;
-      if (tx.timestamp.year == now.year && tx.timestamp.month == now.month) {
+      final txCal = effectiveWallClockDateTime(tx);
+      if (txCal.year == now.year && txCal.month == now.month) {
         final cur = getWalletCurrency(tx.walletId);
         final catMap = result.putIfAbsent(cur, () => <String, int>{});
         catMap[tx.categoryId] = (catMap[tx.categoryId] ?? 0) + tx.amount.round();
@@ -1795,8 +1802,9 @@ class RinariState extends ChangeNotifier {
       final category = getCategoryName(tx.categoryId).replaceAll('"', '""');
       final wallet = getWalletName(tx.walletId).replaceAll('"', '""');
       final journal = getJournalName(tx.journalId).replaceAll('"', '""');
-      final dateStr = DateFormat('yyyy-MM-dd').format(tx.timestamp);
-      final timeStr = DateFormat('HH:mm:ss').format(tx.timestamp);
+      final txCal = effectiveWallClockDateTime(tx);
+      final dateStr = DateFormat('yyyy-MM-dd').format(txCal);
+      final timeStr = DateFormat('HH:mm:ss').format(txCal);
       final typeStr = tx.isNote
           ? (isEn ? 'Note' : 'Catatan')
           : (tx.type == TransactionType.expense

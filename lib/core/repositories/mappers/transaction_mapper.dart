@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import '../../database/rinari_database.dart';
 import '../../models/category_item.dart';
 import '../../models/transaction_item.dart';
+import '../../utils/transaction_calendar.dart';
 import 'category_mapper.dart';
 
 class TransactionMapper {
@@ -15,6 +16,8 @@ class TransactionMapper {
       walletId: entry.walletId ?? '',
       journalId: entry.journalId,
       timestamp: DateTime.fromMillisecondsSinceEpoch(entry.timestamp, isUtc: true),
+      timezoneName: entry.timezoneName,
+      timezoneOffsetMinutes: entry.timezoneOffsetMinutes,
       rawInputText: entry.rawInputText,
       isNote: entry.isNote == 1,
     );
@@ -39,12 +42,26 @@ class TransactionMapper {
     DateTime? updatedAt,
   }) {
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
-    final createdMs = createdAt?.toUtc().millisecondsSinceEpoch ?? domain.timestamp.millisecondsSinceEpoch;
-    final updatedMs = updatedAt?.toUtc().millisecondsSinceEpoch ?? nowMs;
+    final createdMs = createdAt?.toUtc().millisecondsSinceEpoch ?? nowMs;
+    final int rawUpdatedMs = updatedAt?.toUtc().millisecondsSinceEpoch ?? nowMs;
+    final updatedMs = rawUpdatedMs >= createdMs ? rawUpdatedMs : createdMs;
     final isNoteFlag = domain.isNote || domain.type == TransactionType.note;
 
     final origCurrency = (originalCurrencyCode ?? 'IDR').toUpperCase();
     final convCurrency = (convertedCurrencyCode ?? origCurrency).toUpperCase();
+    final int resolvedOffset = (timezoneOffsetMinutes ??
+            domain.timezoneOffsetMinutes ??
+            (domain.timestamp.isUtc
+                ? 0
+                : domain.timestamp.timeZoneOffset.inMinutes))
+        .clamp(-720, 840);
+    final String resolvedTimezoneName =
+        (timezoneName != null && timezoneName.trim().isNotEmpty)
+            ? timezoneName.trim()
+            : ((domain.timezoneName != null &&
+                    domain.timezoneName!.trim().isNotEmpty)
+                ? domain.timezoneName!.trim()
+                : formatOffsetTimezoneName(resolvedOffset));
 
     if (isNoteFlag) {
       return TransactionEntriesCompanion(
@@ -59,8 +76,8 @@ class TransactionMapper {
         convertedCurrencyCode: Value(origCurrency), // Identical for NOTE contract
         exchangeRateScaled: const Value(100000000),
         timestamp: Value(domain.timestamp.millisecondsSinceEpoch),
-        timezoneName: Value(timezoneName ?? 'Asia/Jakarta'),
-        timezoneOffsetMinutes: Value((timezoneOffsetMinutes ?? domain.timestamp.timeZoneOffset.inMinutes).clamp(-720, 840)),
+        timezoneName: Value(resolvedTimezoneName),
+        timezoneOffsetMinutes: Value(resolvedOffset),
         description: Value(domain.description),
         rawInputText: Value(domain.rawInputText),
         syncStatus: Value(syncStatus ?? 'PENDING'),
@@ -98,8 +115,8 @@ class TransactionMapper {
       convertedCurrencyCode: Value(convCurrency),
       exchangeRateScaled: Value(rateScaled),
       timestamp: Value(domain.timestamp.millisecondsSinceEpoch),
-      timezoneName: Value(timezoneName ?? 'Asia/Jakarta'),
-      timezoneOffsetMinutes: Value((timezoneOffsetMinutes ?? domain.timestamp.timeZoneOffset.inMinutes).clamp(-720, 840)),
+      timezoneName: Value(resolvedTimezoneName),
+      timezoneOffsetMinutes: Value(resolvedOffset),
       description: Value(domain.description),
       rawInputText: Value(domain.rawInputText),
       syncStatus: Value(syncStatus ?? 'PENDING'),

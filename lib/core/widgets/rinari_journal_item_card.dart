@@ -96,7 +96,10 @@ class RinariJournalItemCard extends StatelessWidget {
                       const SizedBox(width: 4),
                       Flexible(
                         child: Text(
-                          CurrencyFormatter.formatTime(item.timestamp),
+                          CurrencyFormatter.formatTime(
+                            item.timestamp,
+                            timezoneOffsetMinutes: item.timezoneOffsetMinutes,
+                          ),
                           style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 12),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -170,7 +173,10 @@ class RinariJournalItemCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  CurrencyFormatter.formatTime(item.timestamp),
+                  CurrencyFormatter.formatTime(
+                    item.timestamp,
+                    timezoneOffsetMinutes: item.timezoneOffsetMinutes,
+                  ),
                   style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 11),
                 ),
               ],

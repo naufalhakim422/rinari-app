@@ -6,6 +6,7 @@ import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/monetary_input_validator.dart';
+import '../../core/utils/transaction_calendar.dart';
 import '../../l10n/app_localizations.dart';
 
 class ManualEntrySheet extends StatefulWidget {
@@ -126,6 +127,11 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
     }
 
     final now = DateTime.now();
+    final int tzOffsetMinutes = now.timeZoneOffset.inMinutes.clamp(-720, 840);
+    final String tzName = resolveDeviceTimezoneName(
+      offsetMinutes: tzOffsetMinutes,
+      referenceNow: now,
+    );
     final item = TransactionItem(
       id: 'tx_manual_${now.millisecondsSinceEpoch}',
       description: desc,
@@ -135,6 +141,8 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
       walletId: _selectedWalletId ?? '',
       journalId: activeJId,
       timestamp: now,
+      timezoneName: tzName,
+      timezoneOffsetMinutes: tzOffsetMinutes,
       isNote: !isFinancial,
     );
 

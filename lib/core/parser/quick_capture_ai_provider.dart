@@ -1,5 +1,6 @@
 import '../models/category_item.dart';
 import '../models/wallet.dart';
+import '../utils/transaction_calendar.dart';
 import 'multilingual_normalizer.dart';
 import 'quick_capture_parser.dart';
 
@@ -276,6 +277,8 @@ class HybridQuickCaptureEngine {
     return item.isAmountAmbiguous ||
         item.hasCurrencyAmbiguity ||
         item.requiresAmountConfirmation ||
+        item.requiresDateConfirmation ||
+        item.dateSource != DateSource.defaultToday ||
         item.hasUnsupportedFraction ||
         item.hasPercentageDiscount ||
         item.grossAmount != null ||
@@ -416,6 +419,17 @@ class HybridQuickCaptureEngine {
       parserSource: 'local_protected_hybrid',
       hasCurrencyAmbiguity: localItem.hasCurrencyAmbiguity,
       currencyAmbiguityReason: localItem.currencyAmbiguityReason,
+      resolvedDate: localItem.resolvedDate,
+      dateSource: localItem.dateSource,
+      datePrecision: localItem.datePrecision,
+      hasDateAmbiguity: localItem.hasDateAmbiguity,
+      isFutureDate: localItem.isFutureDate,
+      dateAmbiguityReason: localItem.dateAmbiguityReason,
+      detectedDateExpression: localItem.detectedDateExpression,
+      detectedTimeExpression: localItem.detectedTimeExpression,
+      referenceTimezoneOffsetMinutes: localItem.referenceTimezoneOffsetMinutes,
+      referenceTimezoneName: localItem.referenceTimezoneName,
+      suggestedDate: localItem.suggestedDate,
       isAmountAmbiguous: keepLocalAmountDispute || localItem.isAmountAmbiguous,
       amountAmbiguityReason: disagreementReason,
       clearAmountAmbiguityReason:
@@ -428,8 +442,27 @@ class HybridQuickCaptureEngine {
     String rawText, {
     String? activeCurrencyHint,
     bool allowAiFallback = true,
+    DateTime? referenceNow,
+    int? referenceTimezoneOffsetMinutes,
+    String? referenceTimezoneName,
   }) async {
-    final localItems = QuickCaptureParser.parse(rawText);
+    final DateTime effectiveNow = referenceNow ?? DateTime.now();
+    final int effectiveOffsetMin = (referenceTimezoneOffsetMinutes ??
+            effectiveNow.timeZoneOffset.inMinutes)
+        .clamp(-720, 840);
+    final String effectiveTzName = (referenceTimezoneName != null &&
+            referenceTimezoneName.trim().isNotEmpty)
+        ? referenceTimezoneName.trim()
+        : resolveDeviceTimezoneName(
+            offsetMinutes: effectiveOffsetMin,
+            referenceNow: effectiveNow,
+          );
+    final localItems = QuickCaptureParser.parse(
+      rawText,
+      referenceNow: effectiveNow,
+      referenceTimezoneOffsetMinutes: effectiveOffsetMin,
+      referenceTimezoneName: effectiveTzName,
+    );
     if (rawText.trim().isEmpty) {
       return const HybridParseResult(
         items: [],
@@ -551,13 +584,30 @@ class HybridQuickCaptureEngine {
             final String? preservedCue =
                 localItem.paymentProviderCue ?? aiItem.paymentProviderCue;
             guardedItems.add(
-              (preservedMethod != aiItem.paymentMethod ||
-                      preservedCue != aiItem.paymentProviderCue)
-                  ? aiItem.copyWith(
-                      paymentMethod: preservedMethod,
-                      paymentProviderCue: preservedCue,
-                    )
-                  : aiItem,
+              aiItem.copyWith(
+                paymentMethod: preservedMethod,
+                paymentProviderCue: preservedCue,
+                resolvedDate: localItem.resolvedDate,
+                clearResolvedDate: localItem.resolvedDate == null,
+                dateSource: localItem.dateSource,
+                datePrecision: localItem.datePrecision,
+                hasDateAmbiguity: localItem.hasDateAmbiguity,
+                isFutureDate: localItem.isFutureDate,
+                dateAmbiguityReason: localItem.dateAmbiguityReason,
+                clearDateAmbiguityReason:
+                    localItem.dateAmbiguityReason == null,
+                detectedDateExpression: localItem.detectedDateExpression,
+                clearDetectedDateExpression:
+                    localItem.detectedDateExpression == null,
+                detectedTimeExpression: localItem.detectedTimeExpression,
+                clearDetectedTimeExpression:
+                    localItem.detectedTimeExpression == null,
+                referenceTimezoneOffsetMinutes:
+                    localItem.referenceTimezoneOffsetMinutes,
+                referenceTimezoneName: localItem.referenceTimezoneName,
+                suggestedDate: localItem.suggestedDate,
+                clearSuggestedDate: localItem.suggestedDate == null,
+              ),
             );
           }
         }
@@ -575,7 +625,17 @@ class HybridQuickCaptureEngine {
       }
 
       return HybridParseResult(
-        items: validatedItems,
+        items: validatedItems
+            .map(
+              (v) => v.copyWith(
+                resolvedDate: v.resolvedDate ?? effectiveNow,
+                referenceTimezoneOffsetMinutes:
+                    v.referenceTimezoneOffsetMinutes ?? effectiveOffsetMin,
+                referenceTimezoneName:
+                    v.referenceTimezoneName ?? effectiveTzName,
+              ),
+            )
+            .toList(growable: false),
         usedRemoteAi: true,
         providerName: response.providerName,
       );

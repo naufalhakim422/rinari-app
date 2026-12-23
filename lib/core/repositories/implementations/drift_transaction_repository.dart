@@ -94,7 +94,15 @@ class DriftTransactionRepository implements TransactionRepository {
           ? Value(convertedCurrencyCode.toUpperCase())
           : const Value.absent(),
       timestamp: Value(item.timestamp.millisecondsSinceEpoch),
-      timezoneOffsetMinutes: Value(item.timestamp.timeZoneOffset.inMinutes.clamp(-720, 840)),
+      timezoneName:
+          item.timezoneName != null && item.timezoneName!.trim().isNotEmpty
+              ? Value(item.timezoneName!.trim())
+              : const Value.absent(),
+      timezoneOffsetMinutes: Value((item.timezoneOffsetMinutes ??
+              (item.timestamp.isUtc
+                  ? 0
+                  : item.timestamp.timeZoneOffset.inMinutes))
+          .clamp(-720, 840)),
       description: Value(item.description),
       rawInputText: Value(item.rawInputText),
       syncStatus: Value(syncStatus ?? 'PENDING'),

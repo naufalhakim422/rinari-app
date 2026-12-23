@@ -59,11 +59,11 @@ class DriftQuarantineRepository implements QuarantineRepository {
           resolvedTransactionId: Value(recoveredTx.id),
           resolvedBy: Value(resolvedBy),
           resolvedAt: Value(nowMs),
-          resolvedTimestamp: Value(recoveredTx.timestamp.millisecondsSinceEpoch),
-          resolvedTimezoneName: const Value('Asia/Jakarta'),
-          resolvedTimezoneOffsetMinutes: Value(recoveredTx.timestamp.timeZoneOffset.inMinutes.clamp(-720, 840)),
-          resolvedConvertedAmount: Value(recoveredTx.amount.round()),
-          resolvedExchangeRateScaled: const Value(100000000),
+          resolvedTimestamp: txCompanion.timestamp,
+          resolvedTimezoneName: txCompanion.timezoneName,
+          resolvedTimezoneOffsetMinutes: txCompanion.timezoneOffsetMinutes,
+          resolvedConvertedAmount: txCompanion.convertedAmount,
+          resolvedExchangeRateScaled: txCompanion.exchangeRateScaled,
         ),
       );
     });
