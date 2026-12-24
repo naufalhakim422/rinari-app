@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -695,6 +696,152 @@ void main() {
         expect(find.text('Proyek Selesai'), findsOneWidget);
         expect(find.text('DIARSIPKAN'), findsOneWidget);
         expect(find.text('Aktifkan'), findsOneWidget);
+      });
+    });
+
+    group('5. H-B-02: Soft-Deleted Transactions Stay Excluded After Wallet Reconciliation', () {
+      test('reconcileWallet keeps soft-deleted rows excluded across state metrics, CSV, and disk reopen', () async {
+        final tempDir = Directory.systemTemp.createTempSync('rinari_hb02_recon_');
+        addTearDown(() {
+          if (tempDir.existsSync()) {
+            tempDir.deleteSync(recursive: true);
+          }
+        });
+        final dbFile = File('${tempDir.path}/recon_soft_delete.sqlite');
+
+        // 1. Seed disk database with an ambiguous wallet, 1 active tx, and 1 soft-deleted tx
+        final diskDb1 = RinariDatabase(NativeDatabase(dbFile));
+        var db1Closed = false;
+        addTearDown(() async {
+          if (!db1Closed) await diskDb1.close();
+        });
+        final diskState1 = RinariState(repositories: RinariRepositories.fromDatabase(diskDb1));
+        await diskState1.initialize();
+
+        await diskState1.createJournal(
+          const JournalContext(
+            id: 'j_side_hb02',
+            name: 'Side Hustle',
+            description: 'Sampingan',
+            icon: Icons.work_outline,
+          ),
+          activate: false,
+        );
+        await diskState1.addWallet(
+          const Wallet(
+            id: 'w_hb02_pending',
+            journalId: 'journal_default',
+            name: 'Dompet Gabungan',
+            type: WalletType.bank,
+            balance: 1000000,
+            currency: 'IDR',
+            reconciliationStatus: 'PENDING_USER_RESOLUTION',
+          ),
+        );
+
+        final now = DateTime.now().toUtc();
+        await diskState1.addTransaction(
+          TransactionItem(
+            id: 'tx_hb02_active_exp',
+            description: 'Kopi Aktif',
+            amount: 50000,
+            type: TransactionType.expense,
+            categoryId: 'food',
+            walletId: 'w_hb02_pending',
+            journalId: 'journal_default',
+            timestamp: now,
+          ),
+        );
+        await diskState1.addTransaction(
+          TransactionItem(
+            id: 'tx_hb02_deleted_inc',
+            description: 'Bonus Terhapus',
+            amount: 300000,
+            type: TransactionType.income,
+            categoryId: 'salary',
+            walletId: 'w_hb02_pending',
+            journalId: 'journal_default',
+            timestamp: now.add(const Duration(seconds: 1)),
+          ),
+        );
+        await diskState1.addTransaction(
+          TransactionItem(
+            id: 'tx_hb02_deleted_exp',
+            description: 'Belanja Terhapus',
+            amount: 120000,
+            type: TransactionType.expense,
+            categoryId: 'shopping',
+            walletId: 'w_hb02_pending',
+            journalId: 'journal_default',
+            timestamp: now.add(const Duration(seconds: 2)),
+          ),
+        );
+
+        // Soft-delete two transactions before reconciliation
+        await diskState1.deleteTransaction('tx_hb02_deleted_inc');
+        await diskState1.deleteTransaction('tx_hb02_deleted_exp');
+
+        expect(diskState1.transactions.map((t) => t.id).toList(), ['tx_hb02_active_exp']);
+        expect(diskState1.monthlyIncome, 0.0);
+        expect(diskState1.monthlyExpense, 50000.0);
+        expect(
+          await diskState1.repositories!.transactions.calculateWalletBalance('w_hb02_pending'),
+          950000,
+        );
+
+        // 2. Execute split reconciliation via RinariState
+        await diskState1.reconcileWallet(
+          walletId: 'w_hb02_pending',
+          initialBalanceByJournal: {
+            'journal_default': 700000,
+            'j_side_hb02': 300000,
+          },
+        );
+
+        // Soft-deleted rows MUST NOT reappear in active state, metrics, or CSV
+        expect(diskState1.transactions.map((t) => t.id).toList(), ['tx_hb02_active_exp']);
+        expect(diskState1.allTransactionsGlobal.map((t) => t.id).toList(), ['tx_hb02_active_exp']);
+        expect(diskState1.monthlyIncome, 0.0);
+        expect(diskState1.monthlyExpense, 50000.0);
+        expect(diskState1.recentTransactions.map((t) => t.id).toList(), ['tx_hb02_active_exp']);
+        expect(diskState1.categoryExpenses, {'food': 50000.0});
+        final csvAfterRecon = diskState1.exportTransactionsAsCsv(activeJournalOnly: false);
+        expect(csvAfterRecon, contains('tx_hb02_active_exp'));
+        expect(csvAfterRecon, isNot(contains('tx_hb02_deleted_inc')));
+        expect(csvAfterRecon, isNot(contains('tx_hb02_deleted_exp')));
+
+        // State balances must match SQLite balances exactly
+        final sqlBalMain = await diskState1.repositories!.transactions.calculateWalletBalance('w_hb02_pending');
+        final sqlBalSide = await diskState1.repositories!.transactions.calculateWalletBalance('w_hb02_pending_j_side_hb02');
+        expect(sqlBalMain, 650000); // 700,000 - 50,000
+        expect(sqlBalSide, 300000);
+        expect(diskState1.totalBalance, 650000.0);
+        expect(
+          diskState1.allWalletsGlobal.firstWhere((w) => w.id == 'w_hb02_pending_j_side_hb02').balance,
+          300000.0,
+        );
+
+        // 3. Close DB and reopen from disk -> verify identical consistency
+        diskState1.dispose();
+        await diskDb1.close();
+        db1Closed = true;
+
+        final diskDb2 = RinariDatabase(NativeDatabase(dbFile));
+        addTearDown(() async => await diskDb2.close());
+        final diskState2 = RinariState(repositories: RinariRepositories.fromDatabase(diskDb2));
+        await diskState2.initialize();
+        addTearDown(diskState2.dispose);
+
+        expect(diskState2.transactions.map((t) => t.id).toList(), ['tx_hb02_active_exp']);
+        expect(diskState2.monthlyIncome, 0.0);
+        expect(diskState2.monthlyExpense, 50000.0);
+        expect(diskState2.recentTransactions.map((t) => t.id).toList(), ['tx_hb02_active_exp']);
+        expect(diskState2.categoryExpenses, {'food': 50000.0});
+        expect(diskState2.totalBalance, 650000.0);
+        expect(
+          diskState2.allWalletsGlobal.firstWhere((w) => w.id == 'w_hb02_pending_j_side_hb02').balance,
+          300000.0,
+        );
       });
     });
   });
