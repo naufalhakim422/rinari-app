@@ -1,11 +1,14 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MissingPluginException;
 import 'package:intl/intl.dart';
 import 'package:drift/drift.dart' show QueryExecutor;
+import 'package:drift/native.dart' show NativeDatabase;
 import '../database/rinari_database.dart';
 import '../models/rinari_tier.dart';
 import '../models/reminder_item.dart';
 import '../repositories/rinari_repositories.dart';
+import '../services/backup_restore_service.dart';
 import '../services/preferences_service.dart';
 import '../services/notification_service.dart';
 import '../utils/currency_formatter.dart';
@@ -51,17 +54,22 @@ class RinariState extends ChangeNotifier {
   Future<void>? _prefsInitFuture;
   RinariRepositories? _repos;
   final QueryExecutor? _databaseExecutor;
+  final QueryExecutor Function()? _databaseExecutorFactory;
+  final Future<File> Function()? _databaseFileProvider;
+  final BackupRestoreService _backupService;
   final bool _ownsRepositories;
   bool _isDisposed = false;
 
   // Lifecycle State Status
   StateStatus _status = StateStatus.initial;
   Object? _initializationError;
+  StartupRecoveryResult? _lastStartupRecoveryResult;
   Future<void>? _initFuture;
   Future<void>? _disposeFuture;
   final Set<String> _archivingWalletIds = <String>{};
   final Set<String> _mutatingJournalIds = <String>{};
   bool _isResetting = false;
+  bool _isRestoring = false;
   bool _persistenceRequired = false;
 
   bool get _isHeadlessMemoryOnlyHarness =>
@@ -135,17 +143,25 @@ class RinariState extends ChangeNotifier {
     PreferencesService? preferencesService,
     RinariRepositories? repositories,
     QueryExecutor? databaseExecutor,
+    QueryExecutor Function()? databaseExecutorFactory,
+    Future<File> Function()? databaseFileProvider,
+    BackupRestoreService? backupRestoreService,
     NotificationService? notificationService,
     bool autoInitialize = false,
   })  : _prefs = preferencesService ?? PreferencesService(),
         _ownsPreferences = preferencesService == null,
         _repos = repositories,
         _databaseExecutor = databaseExecutor,
+        _databaseExecutorFactory = databaseExecutorFactory,
+        _databaseFileProvider = databaseFileProvider,
+        _backupService = backupRestoreService ?? BackupRestoreService(),
         _notificationService =
             notificationService ?? LocalNotificationService(),
         _ownsRepositories = repositories == null,
-        _persistenceRequired =
-            repositories != null || databaseExecutor != null || autoInitialize {
+        _persistenceRequired = repositories != null ||
+            databaseExecutor != null ||
+            databaseExecutorFactory != null ||
+            autoInitialize {
     if (autoInitialize) {
       _activeJournalId = null;
       _defaultWalletId = null;
@@ -182,7 +198,15 @@ class RinariState extends ChangeNotifier {
         return;
       }
 
-      _repos ??= await RinariRepositories.createAsync(executor: _databaseExecutor);
+      final preOpenDbFile = await _resolvePreOpenDatabaseFile();
+      if (preOpenDbFile != null && preOpenDbFile.parent.existsSync()) {
+        _lastStartupRecoveryResult =
+            await _backupService.recoverPendingRestoreIfNeeded(preOpenDbFile);
+      }
+
+      _repos ??= await RinariRepositories.createAsync(
+        executor: _databaseExecutorFactory?.call() ?? _databaseExecutor,
+      );
       await _repos!.validateSchema();
 
       if (_isDisposed) {
@@ -2080,6 +2104,238 @@ class RinariState extends ChangeNotifier {
       buffer.writeln('${tx.id},$dateStr,$timeStr,$typeStr,$descEscaped,"$category",$nominalStr,"$wallet","$journal",$noteFlag,$currency');
     }
     return buffer.toString();
+  }
+
+  StartupRecoveryResult? get lastStartupRecoveryResult => _lastStartupRecoveryResult;
+
+  Future<File?> _resolvePreOpenDatabaseFile() async {
+    if (_databaseFileProvider != null) {
+      return _databaseFileProvider();
+    }
+    if (_repos == null &&
+        _databaseExecutor == null &&
+        _databaseExecutorFactory == null) {
+      try {
+        return await BackupRestoreService.defaultProductionDatabaseFile();
+      } on MissingPluginException {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /// Membuat file cadangan SQLite terenkripsi dan terverifikasi checksum.
+  Future<BackupCreationResult> createEncryptedBackup({
+    required File outputFile,
+    required String passphrase,
+    Directory? workingRootDir,
+    int? kdfIterations,
+  }) async {
+    _assertPersistenceReadyForMutation('createEncryptedBackup');
+    if (_repos == null) {
+      throw const BackupRestoreException(
+        BackupErrorCode.inMemoryDatabaseUnsupported,
+        'Cadangan terenkripsi memerlukan penyimpanan SQLite persisten yang aktif.',
+      );
+    }
+    BackupRestoreService.validatePassphrase(passphrase);
+    return _backupService.createEncryptedBackup(
+      db: _repos!.db,
+      outputFile: outputFile,
+      passphrase: passphrase,
+      workingRootDir: workingRootDir,
+      kdfIterations: kdfIterations,
+    );
+  }
+
+  /// Mendekripsi, memverifikasi integritas/checksum/skema cadangan di file staging terisolasi
+  /// tanpa memodifikasi basis data aktif.
+  Future<BackupInspectionResult> inspectEncryptedBackup({
+    required File backupFile,
+    required String passphrase,
+    Directory? workingRootDir,
+  }) {
+    BackupRestoreService.validatePassphrase(passphrase);
+    return _backupService.inspectBackupFile(
+      backupFile: backupFile,
+      passphrase: passphrase,
+      workingRootDir: workingRootDir,
+    );
+  }
+
+  /// Memulihkan seluruh basis data SQLite dari hasil inspeksi tervalidasi dengan
+  /// persetujuan eksplisit [userConfirmedOverwrite] dan rollback atomik bila gagal.
+  Future<void> restoreFromVerifiedBackup({
+    required BackupInspectionResult inspection,
+    required bool userConfirmedOverwrite,
+    Future<void> Function()? onBeforeSwapCommit,
+    Future<void> Function()? onAfterSwapBeforeVerify,
+    RestoreCrashPoint? simulateCrashAt,
+    Future<void> Function(RestoreCrashPoint point)? beforeSimulatedCrash,
+  }) async {
+    if (!userConfirmedOverwrite) {
+      throw const BackupRestoreException(
+        BackupErrorCode.restoreConfirmationRequired,
+        'Persetujuan eksplisit pengguna wajib diberikan sebelum menimpa data aktif.',
+      );
+    }
+    _assertPersistenceReadyForMutation('restoreFromVerifiedBackup');
+    if (_isRestoring || _isResetting || _isDisposed) {
+      throw StateError('Operasi pemulihan atau reset data sedang berjalan.');
+    }
+    if (_repos == null) {
+      throw const BackupRestoreException(
+        BackupErrorCode.inMemoryDatabaseUnsupported,
+        'Pemulihan cadangan memerlukan penyimpanan SQLite persisten yang aktif.',
+      );
+    }
+
+    _isRestoring = true;
+    try {
+      final activeDbFile = await _backupService.resolveActiveDatabaseFile(_repos!.db);
+      if (activeDbFile == null) {
+        throw const BackupRestoreException(
+          BackupErrorCode.inMemoryDatabaseUnsupported,
+          'Pemulihan file cadangan tidak didukung untuk basis data in-memory.',
+        );
+      }
+
+      // Verify staging integrity BEFORE touching WAL or closing active database connection
+      await _backupService.verifyStagingIntegrity(inspection);
+
+      // Flush WAL before closing active connection cleanly
+      try {
+        await _repos!.db.customSelect('PRAGMA wal_checkpoint(TRUNCATE);').get();
+      } catch (_) {}
+
+      final oldRepos = _repos!;
+      _repos = null;
+      await oldRepos.dispose();
+      if (!oldRepos.ownsDatabase) {
+        await oldRepos.db.close();
+      }
+
+      Future<RinariRepositories> openRepositoriesForActiveFile() async {
+        final executorFactory = _databaseExecutorFactory;
+        final QueryExecutor? nextExecutor = executorFactory != null
+            ? executorFactory()
+            : (_databaseExecutor != null ? NativeDatabase(activeDbFile) : null);
+        final opened = await RinariRepositories.createAsync(executor: nextExecutor);
+        try {
+          await opened.validateSchema();
+          final integrityRows = await opened.db.customSelect('PRAGMA integrity_check;').get();
+          final integrityValues = integrityRows.map((r) => r.data.values.first?.toString() ?? '').toList();
+          if (integrityValues.length != 1 || integrityValues.first.toLowerCase() != 'ok') {
+            throw StateError('PRAGMA integrity_check gagal pasca-restore: ${integrityValues.join("; ")}');
+          }
+          final fkRows = await opened.db.customSelect('PRAGMA foreign_key_check;').get();
+          if (fkRows.isNotEmpty) {
+            throw StateError('PRAGMA foreign_key_check gagal pasca-restore: ${fkRows.length} pelanggaran.');
+          }
+          return opened;
+        } catch (_) {
+          await opened.dispose();
+          if (!opened.ownsDatabase) {
+            await opened.db.close();
+          }
+          rethrow;
+        }
+      }
+
+      Future<void> hydrateOpenedRepositories(RinariRepositories opened) async {
+        await opened.db.backfillMissingDefaultCategories();
+        late final List<Wallet> loadedWallets;
+        late final List<JournalContext> loadedJournals;
+        late final List<CategoryItem> loadedCategories;
+        late final List<TransactionItem> loadedTransactions;
+        late final JournalContext? defaultJournal;
+
+        await opened.db.transaction(() async {
+          loadedWallets = await opened.wallets.getAllWallets(includeArchived: true);
+          loadedJournals = await opened.journals.getAllJournals(includeArchived: true);
+          loadedCategories = await opened.categories.getAllCategories();
+          loadedTransactions = await opened.transactions.getTransactions(includeDeleted: false);
+          defaultJournal = await opened.journals.getDefaultJournal();
+        });
+
+        final activeLoadedJournals = loadedJournals.where((j) => !j.isArchived).toList();
+        String? resolvedJournalId;
+        if (activeLoadedJournals.isNotEmpty) {
+          if (defaultJournal != null && !defaultJournal!.isArchived) {
+            resolvedJournalId = defaultJournal!.id;
+          } else {
+            resolvedJournalId = activeLoadedJournals.first.id;
+          }
+        }
+
+        String? resolvedWalletId;
+        if (loadedWallets.isNotEmpty) {
+          final journalWallets = resolvedJournalId != null
+              ? loadedWallets.where((w) => !w.isArchived && w.journalId == resolvedJournalId).toList()
+              : loadedWallets.where((w) => !w.isArchived).toList();
+          if (journalWallets.isNotEmpty) {
+            resolvedWalletId = journalWallets.first.id;
+          }
+        }
+
+        _repos = opened;
+        _wallets = List<Wallet>.from(loadedWallets);
+        _journals = List<JournalContext>.from(loadedJournals);
+        _categories = List<CategoryItem>.from(loadedCategories);
+        _transactions = List<TransactionItem>.from(loadedTransactions);
+        _activeJournalId = resolvedJournalId;
+        _defaultWalletId = resolvedWalletId;
+        _searchQuery = '';
+        _selectedTypeFilter = null;
+        _selectedCategoryFilter = null;
+        _selectedWalletFilter = null;
+        _selectedJournalFilter = null;
+        _selectedPeriodFilter = JournalPeriodFilter.allTime;
+        _customDateRange = null;
+        _status = StateStatus.ready;
+        _initializationError = null;
+        if (!_isDisposed) notifyListeners();
+      }
+
+      await _backupService.performVerifiedAtomicFileSwap(
+        activeDbFile: activeDbFile,
+        inspection: inspection,
+        beforeSwapCommit: onBeforeSwapCommit,
+        afterSwapBeforeVerify: onAfterSwapBeforeVerify,
+        simulateCrashAt: simulateCrashAt,
+        beforeSimulatedCrash: beforeSimulatedCrash,
+        reopenAndValidate: () async {
+          final opened = await openRepositoriesForActiveFile();
+          await hydrateOpenedRepositories(opened);
+        },
+        closeFailedAttempt: () async {
+          final current = _repos;
+          _repos = null;
+          if (current != null) {
+            await current.dispose();
+            if (!current.ownsDatabase) {
+              await current.db.close();
+            }
+          }
+        },
+        reopenAfterRollback: () async {
+          final rolledBack = await openRepositoriesForActiveFile();
+          await hydrateOpenedRepositories(rolledBack);
+        },
+      );
+    } on SimulatedRestoreCrashError {
+      rethrow;
+    } catch (e) {
+      if (_repos == null && !_isDisposed) {
+        _clearFinancialCollectionsOnPersistenceFailure();
+        _status = StateStatus.error;
+        _initializationError = e;
+        notifyListeners();
+      }
+      rethrow;
+    } finally {
+      _isRestoring = false;
+    }
   }
 
   /// Hapus seluruh data finansial secara atomik (SQLite + cache RAM + profil & pengingat)

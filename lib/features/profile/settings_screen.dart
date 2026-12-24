@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../core/services/backup_restore_service.dart';
 import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
@@ -14,8 +16,17 @@ import 'reminder_setting_sheet.dart';
 
 class SettingsScreen extends StatefulWidget {
   final RinariState state;
+  final Future<File?> Function()? backupFilePicker;
+  final Future<void> Function(File backupFile)? onShareBackupFile;
+  final Future<Directory> Function()? backupTempDirProvider;
 
-  const SettingsScreen({super.key, required this.state});
+  const SettingsScreen({
+    super.key,
+    required this.state,
+    @visibleForTesting this.backupFilePicker,
+    @visibleForTesting this.onShareBackupFile,
+    @visibleForTesting this.backupTempDirProvider,
+  });
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -615,6 +626,439 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _showEncryptedBackupDialog() async {
+    if (!widget.state.isPersistenceMode || !widget.state.isReady) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Cadangan terenkripsi hanya tersedia saat basis data lokal aktif.'),
+          backgroundColor: RinariColors.expense,
+        ),
+      );
+      return;
+    }
+
+    final passCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    final messenger = ScaffoldMessenger.of(context);
+    bool obscure = true;
+    bool isWorking = false;
+    String? inlineError;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => PopScope(
+          canPop: !isWorking,
+          child: AlertDialog(
+            backgroundColor: RinariColors.surfaceOf(context),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: const Row(
+              children: [
+                Icon(Icons.enhanced_encryption_outlined, color: RinariColors.emerald, size: 22),
+                SizedBox(width: 8),
+                Expanded(child: Text('Cadangkan Data Terenkripsi', style: RinariTypography.titleMedium)),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Buat cadangan penuh basis data SQLite dengan enkripsi AES-256-GCM dan verifikasi checksum SHA-256.\n\n'
+                    'Passphrase tidak disimpan di perangkat dan tidak dapat dipulihkan jika lupa.',
+                    style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 13),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: passCtrl,
+                    obscureText: obscure,
+                    enabled: !isWorking,
+                    decoration: InputDecoration(
+                      labelText: 'Passphrase Cadangan (min. ${BackupRestoreService.kMinPassphraseLength} karakter)',
+                      suffixIcon: IconButton(
+                        icon: Icon(obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                        onPressed: () => setDialogState(() => obscure = !obscure),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: confirmCtrl,
+                    obscureText: obscure,
+                    enabled: !isWorking,
+                    decoration: const InputDecoration(
+                      labelText: 'Konfirmasi Passphrase',
+                    ),
+                  ),
+                  if (inlineError != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      inlineError!,
+                      style: const TextStyle(color: RinariColors.expense, fontSize: 12),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isWorking ? null : () => Navigator.pop(ctx),
+                child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
+              ),
+              ElevatedButton.icon(
+                onPressed: isWorking
+                    ? null
+                    : () async {
+                        final pass = passCtrl.text;
+                        final confirm = confirmCtrl.text;
+                        if (pass.length < BackupRestoreService.kMinPassphraseLength) {
+                          setDialogState(() {
+                            inlineError =
+                                'Passphrase minimal ${BackupRestoreService.kMinPassphraseLength} karakter.';
+                          });
+                          return;
+                        }
+                        if (pass != confirm) {
+                          setDialogState(() {
+                            inlineError = 'Konfirmasi passphrase tidak cocok.';
+                          });
+                          return;
+                        }
+
+                        setDialogState(() {
+                          inlineError = null;
+                          isWorking = true;
+                        });
+                        try {
+                          final dateStr = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+                          final fileName = 'rinari_backup_$dateStr.rinari';
+                          final tempDir = widget.backupTempDirProvider != null
+                              ? await widget.backupTempDirProvider!()
+                              : await getTemporaryDirectory();
+                          final outFile = File('${tempDir.path}/$fileName');
+
+                          final result = await widget.state.createEncryptedBackup(
+                            outputFile: outFile,
+                            passphrase: pass,
+                            workingRootDir: tempDir,
+                          );
+
+                          if (widget.onShareBackupFile != null) {
+                            await widget.onShareBackupFile!(result.backupFile);
+                          } else {
+                            await SharePlus.instance.share(
+                              ShareParams(
+                                files: [
+                                  XFile(
+                                    result.backupFile.path,
+                                    mimeType: 'application/octet-stream',
+                                    name: fileName,
+                                  ),
+                                ],
+                                subject: 'RINARI Encrypted Backup ($fileName)',
+                                text: 'RINARI Encrypted Backup — SHA-256: ${result.payloadSha256}',
+                              ),
+                            );
+                          }
+
+                          if (!ctx.mounted) return;
+                          Navigator.pop(ctx);
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Cadangan terenkripsi siap (${result.transactionCount} transaksi, ${result.walletCount} dompet).',
+                              ),
+                              backgroundColor: RinariColors.emerald,
+                              duration: const Duration(seconds: 3),
+                            ),
+                          );
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            setDialogState(() {
+                              isWorking = false;
+                              inlineError = 'Gagal membuat cadangan: $e';
+                            });
+                          }
+                        }
+                      },
+                icon: isWorking
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.lock_outline, size: 16),
+                label: const Text('Buat Cadangan'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    passCtrl.dispose();
+    confirmCtrl.dispose();
+  }
+
+  Future<void> _startEncryptedRestoreFlow() async {
+    if (!widget.state.isPersistenceMode || !widget.state.isReady) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Pemulihan cadangan hanya tersedia saat basis data lokal aktif.'),
+          backgroundColor: RinariColors.expense,
+        ),
+      );
+      return;
+    }
+
+    final messenger = ScaffoldMessenger.of(context);
+    File? pickedFile;
+    try {
+      if (widget.backupFilePicker != null) {
+        pickedFile = await widget.backupFilePicker!();
+      } else {
+        final picked = await FilePicker.pickFile(
+          type: FileType.any,
+        );
+        final path = picked?.path;
+        if (path != null && path.trim().isNotEmpty) {
+          pickedFile = File(path);
+        }
+      }
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Gagal memilih file cadangan: $e'),
+          backgroundColor: RinariColors.expense,
+        ),
+      );
+      return;
+    }
+
+    if (pickedFile == null || !mounted) return;
+
+    final passCtrl = TextEditingController();
+    bool obscure = true;
+    bool isInspecting = false;
+    String? inlineError;
+    BackupInspectionResult? inspection;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => PopScope(
+          canPop: !isInspecting,
+          child: AlertDialog(
+            backgroundColor: RinariColors.surfaceOf(context),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: const Text('Masukkan Passphrase Cadangan', style: RinariTypography.titleMedium),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'File akan didekripsi dan diverifikasi terlebih dahulu di staging terisolasi sebelum mengubah data Anda.',
+                  style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: passCtrl,
+                  obscureText: obscure,
+                  enabled: !isInspecting,
+                  decoration: InputDecoration(
+                    labelText: 'Passphrase Cadangan',
+                    suffixIcon: IconButton(
+                      icon: Icon(obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                      onPressed: () => setDialogState(() => obscure = !obscure),
+                    ),
+                  ),
+                ),
+                if (inlineError != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    inlineError!,
+                    style: const TextStyle(color: RinariColors.expense, fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: isInspecting ? null : () => Navigator.pop(ctx),
+                child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
+              ),
+              ElevatedButton(
+                onPressed: isInspecting
+                    ? null
+                    : () async {
+                        final pass = passCtrl.text;
+                        if (pass.length < BackupRestoreService.kMinPassphraseLength) {
+                          setDialogState(() {
+                            inlineError =
+                                'Passphrase minimal ${BackupRestoreService.kMinPassphraseLength} karakter.';
+                          });
+                          return;
+                        }
+                        setDialogState(() {
+                          inlineError = null;
+                          isInspecting = true;
+                        });
+                        try {
+                          final tempDir = widget.backupTempDirProvider != null
+                              ? await widget.backupTempDirProvider!()
+                              : null;
+                          inspection = await widget.state.inspectEncryptedBackup(
+                            backupFile: pickedFile!,
+                            passphrase: pass,
+                            workingRootDir: tempDir,
+                          );
+                          if (!ctx.mounted) return;
+                          Navigator.pop(ctx);
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            setDialogState(() {
+                              isInspecting = false;
+                              inlineError = 'Verifikasi cadangan gagal: $e';
+                            });
+                          }
+                        }
+                      },
+                child: isInspecting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Text('Verifikasi File'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    passCtrl.dispose();
+
+    final verifiedInspection = inspection;
+    if (verifiedInspection == null) return;
+
+    try {
+      if (!mounted) return;
+      bool consentChecked = false;
+      bool isRestoring = false;
+      String? restoreError;
+
+      final localTimeStr = DateFormat('dd MMM yyyy HH:mm').format(
+        verifiedInspection.createdAtUtc.toLocal(),
+      );
+
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => PopScope(
+            canPop: !isRestoring,
+            child: AlertDialog(
+              backgroundColor: RinariColors.surfaceOf(context),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: const Row(
+                children: [
+                  Icon(Icons.warning_amber_rounded, color: RinariColors.warning, size: 22),
+                  SizedBox(width: 8),
+                  Expanded(child: Text('Konfirmasi Pulihkan Data', style: RinariTypography.titleMedium)),
+                ],
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Cadangan tervalidasi (integrity & SHA-256 cocok):',
+                      style: RinariTypography.bodyMediumOf(context).copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '• Dibuat: $localTimeStr\n'
+                      '• Skema: V${verifiedInspection.schemaVersion}\n'
+                      '• Isi: ${verifiedInspection.journalCount} jurnal, ${verifiedInspection.walletCount} dompet, ${verifiedInspection.transactionCount} transaksi',
+                      style: RinariTypography.bodyMediumOf(context).copyWith(fontSize: 13),
+                    ),
+                    const SizedBox(height: 12),
+                    CheckboxListTile(
+                      value: consentChecked,
+                      enabled: !isRestoring,
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: const Text(
+                        'Saya menyetujui data lokal saat ini diganti dengan cadangan di atas.',
+                        style: TextStyle(fontSize: 13),
+                      ),
+                      onChanged: (val) => setDialogState(() => consentChecked = val ?? false),
+                    ),
+                    if (restoreError != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        restoreError!,
+                        style: const TextStyle(color: RinariColors.expense, fontSize: 12),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isRestoring ? null : () => Navigator.pop(ctx),
+                  child: Text('Batal', style: TextStyle(color: RinariColors.textSecondaryOf(context))),
+                ),
+                ElevatedButton(
+                  onPressed: (!consentChecked || isRestoring)
+                      ? null
+                      : () async {
+                          setDialogState(() {
+                            restoreError = null;
+                            isRestoring = true;
+                          });
+                          try {
+                            await widget.state.restoreFromVerifiedBackup(
+                              inspection: verifiedInspection,
+                              userConfirmedOverwrite: consentChecked,
+                            );
+                            if (!ctx.mounted) return;
+                            Navigator.pop(ctx);
+                            messenger.showSnackBar(
+                              const SnackBar(
+                                content: Text('Data keuangan berhasil dipulihkan dari cadangan terenkripsi.'),
+                                backgroundColor: RinariColors.emerald,
+                                duration: Duration(seconds: 3),
+                              ),
+                            );
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              setDialogState(() {
+                                isRestoring = false;
+                                restoreError = 'Gagal memulihkan data: $e';
+                              });
+                            }
+                          }
+                        },
+                  style: ElevatedButton.styleFrom(backgroundColor: RinariColors.brandPrimary),
+                  child: isRestoring
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Text('Timpa & Pulihkan'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } finally {
+      await verifiedInspection.disposeStaging();
+    }
+  }
+
   void _showLocalStorageInfo() {
     final l10n = AppLocalizations.of(context);
     showModalBottomSheet(
@@ -1076,6 +1520,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               // 4. DATA & PRIVASI
               _buildSectionHeader(l10n?.dataAndPrivacySection ?? 'DATA & PRIVASI'),
+              _buildSettingTile(
+                title: 'Cadangkan Data Terenkripsi',
+                subtitle: 'Simpan cadangan penuh SQLite berpassword (AES-256 + SHA-256)',
+                icon: Icons.enhanced_encryption_outlined,
+                onTap: _showEncryptedBackupDialog,
+              ),
+              _buildSettingTile(
+                title: 'Pulihkan Data dari Cadangan',
+                subtitle: 'Impor cadangan terenkripsi dengan verifikasi integritas',
+                icon: Icons.restore_page_outlined,
+                onTap: _startEncryptedRestoreFlow,
+              ),
               _buildSettingTile(
                 title: l10n?.exportJournalCsvTitle ?? 'Ekspor Data Jurnal (CSV)',
                 subtitle: l10n?.exportJournalCsvSubtitle ?? 'Salin seluruh riwayat pembukuan format CSV',
