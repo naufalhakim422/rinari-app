@@ -906,5 +906,53 @@ void main() {
       expect(b3BareYen.single.hasCurrencyAmbiguity, isTrue);
       expect(calWall(b3BareYen.single).day, 14);
     });
+
+    test(
+        'Stage A: Handles 3 minggu lalu and 1 bulan lalu consistently with B2 ambiguity while inheriting yesterday across bare-amount commas',
+        () {
+      final ref = makeInstantAtOffset(2026, 6, 15, 14, 0, offsetMinutes: 420);
+
+      for (final ambCase in const <({String input, String expr, double amt})>[
+        (
+          input: '3 minggu lalu bayar listrik 250000',
+          expr: '3 minggu lalu',
+          amt: 250000.0,
+        ),
+        (
+          input: '1 bulan lalu beli makan 35000',
+          expr: '1 bulan lalu',
+          amt: 35000.0,
+        ),
+      ]) {
+        final items = QuickCaptureParser.parse(
+          ambCase.input,
+          referenceNow: ref,
+          referenceTimezoneOffsetMinutes: 420,
+        );
+        expect(items.length, 1, reason: ambCase.input);
+        expect(items.single.amount, ambCase.amt, reason: ambCase.input);
+        expect(items.single.isAmountAmbiguous, isFalse, reason: ambCase.input);
+        expect(items.single.hasDateAmbiguity, isTrue, reason: ambCase.input);
+        expect(items.single.resolvedDate, isNull, reason: ambCase.input);
+        expect(items.single.requiresDateConfirmation, isTrue,
+            reason: ambCase.input);
+        expect(items.single.detectedDateExpression, ambCase.expr,
+            reason: ambCase.input);
+      }
+
+      // BUG-C: comma directly after bare integer splits cleanly and inherits yesterday.
+      final commaPair = QuickCaptureParser.parse(
+        'Kemarin beli kopi 15000, beli roti 12000',
+        referenceNow: ref,
+        referenceTimezoneOffsetMinutes: 420,
+      );
+      expect(commaPair.length, 2);
+      expect(commaPair[0].amount, 15000.0);
+      expect(commaPair[0].dateSource, DateSource.relativeDeterministic);
+      expect(calWall(commaPair[0]).day, 14);
+      expect(commaPair[1].amount, 12000.0);
+      expect(commaPair[1].dateSource, DateSource.inheritedFromClause);
+      expect(calWall(commaPair[1]).day, 14);
+    });
   });
 }

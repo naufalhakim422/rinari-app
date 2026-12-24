@@ -74,6 +74,7 @@ enum _MatchedDateKind {
   lastNightCutoff,
   alwaysAmbiguousSemalam,
   alwaysAmbiguousPastWeek,
+  alwaysAmbiguousPastPeriod,
   alwaysAmbiguousFutureWeek,
   alwaysAmbiguousWeekday,
   alwaysAmbiguousMonthDayLastMonth,
@@ -165,7 +166,11 @@ class RelativeDateResolver {
     ),
     _DatePatternSpec(
       _MatchedDateKind.alwaysAmbiguousPastWeek,
-      r'(?:minggu|pekan)\s+(?:lalu|lepas)|last\s+week',
+      r'(?:\d+\s+|satu\s+|dua\s+|tiga\s+|empat\s+)?(?:minggu|pekan)\s+(?:yang\s+)?(?:lalu|lepas)|(?:\d+|one|two|three|a)\s+weeks?\s+ago|last\s+week',
+    ),
+    _DatePatternSpec(
+      _MatchedDateKind.alwaysAmbiguousPastPeriod,
+      r'(?:\d+\s+|satu\s+|dua\s+|tiga\s+|empat\s+)?(?:bulan|tahun)\s+(?:yang\s+)?(?:lalu|lepas|kemarin)|(?:\d+|one|two|three|a)\s+(?:month|year)s?\s+ago|last\s+(?:month|year)',
     ),
     _DatePatternSpec(
       _MatchedDateKind.alwaysAmbiguousWeekday,
@@ -510,6 +515,12 @@ class RelativeDateResolver {
         return _SingleTokenOutcome.ambiguous(
           reason:
               'Ekspresi "${span.expression}" merujuk rentang pekan lalu dan tidak spesifik ke satu hari. Pilih tanggal secara manual.',
+        );
+
+      case _MatchedDateKind.alwaysAmbiguousPastPeriod:
+        return _SingleTokenOutcome.ambiguous(
+          reason:
+              'Ekspresi "${span.expression}" merujuk rentang waktu lampau dan tidak spesifik ke satu hari. Pilih tanggal secara manual.',
         );
 
       case _MatchedDateKind.alwaysAmbiguousFutureWeek:
