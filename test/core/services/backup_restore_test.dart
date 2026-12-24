@@ -1200,5 +1200,276 @@ void main() {
       );
       expect(deadJournal.existsSync(), isTrue);
     });
+
+    Future<File> writeSyntheticContainerFile(
+      String name,
+      Map<String, dynamic> headerMap, {
+      int fakeCipherLen = 32,
+      int? spoofedHeaderLen,
+    }) async {
+      final headerBytes = utf8.encode(jsonEncode(headerMap));
+      final magicBytes = utf8.encode(BackupRestoreService.kMagic);
+      final lenData = ByteData(4)
+        ..setUint32(0, spoofedHeaderLen ?? headerBytes.length, Endian.big);
+      final builder = BytesBuilder(copy: false)
+        ..add(magicBytes)
+        ..add(lenData.buffer.asUint8List())
+        ..add(headerBytes)
+        ..add(Uint8List(fakeCipherLen + BackupRestoreService.kMacLength));
+      final f = File(p.join(tempRoot.path, name));
+      await f.writeAsBytes(builder.toBytes(), flush: true);
+      return f;
+    }
+
+    Map<String, dynamic> validSyntheticHeader({int? kdfIterations}) => {
+          'formatVersion': BackupRestoreService.kFormatVersion,
+          'kdf': BackupRestoreService.kKdfAlgorithm,
+          'kdfIterations': kdfIterations ?? BackupRestoreService.kDefaultKdfIterations,
+          'saltB64': base64Encode(Uint8List(BackupRestoreService.kSaltLength)),
+          'cipher': BackupRestoreService.kCipherAlgorithm,
+          'nonceB64': base64Encode(Uint8List(BackupRestoreService.kNonceLength)),
+          'payloadSha256': List.filled(64, 'a').join(),
+          'schemaVersion': 3,
+          'createdAtUtc': DateTime.now().toUtc().toIso8601String(),
+          'journalCount': 1,
+          'walletCount': 1,
+          'transactionCount': 0,
+        };
+
+    test('15. SEC-H-03: Rejects KDF iterations below min, above max, and extreme values immediately without running PBKDF2', () async {
+      final service = BackupRestoreService();
+      const pass = 'StrongSecurityPass12!';
+      final fakePayload = Uint8List.fromList(utf8.encode('SQLite format 3\u0000stub'));
+      final fakeSha = await service.computeSha256Hex(fakePayload);
+
+      // Below minimum in encryptSnapshotBytes
+      await expectLater(
+        () => service.encryptSnapshotBytes(
+          sqliteBytes: fakePayload,
+          passphrase: pass,
+          payloadSha256: fakeSha,
+          schemaVersion: 3,
+          createdAtUtc: DateTime.now().toUtc(),
+          journalCount: 1,
+          walletCount: 1,
+          transactionCount: 0,
+          kdfIterations: BackupRestoreService.kMinKdfIterations - 1,
+        ),
+        throwsA(
+          isA<BackupRestoreException>().having(
+            (e) => e.code,
+            'code',
+            BackupErrorCode.invalidBackupFormat,
+          ),
+        ),
+      );
+
+      // Above maximum in encryptSnapshotBytes
+      await expectLater(
+        () => service.encryptSnapshotBytes(
+          sqliteBytes: fakePayload,
+          passphrase: pass,
+          payloadSha256: fakeSha,
+          schemaVersion: 3,
+          createdAtUtc: DateTime.now().toUtc(),
+          journalCount: 1,
+          walletCount: 1,
+          transactionCount: 0,
+          kdfIterations: BackupRestoreService.kMaxKdfIterations + 1,
+        ),
+        throwsA(
+          isA<BackupRestoreException>().having(
+            (e) => e.code,
+            'code',
+            BackupErrorCode.invalidBackupFormat,
+          ),
+        ),
+      );
+
+      // Crafted backup headers for below-min, above-max, and extreme 2^31-1 iterations
+      for (final badIter in [
+        BackupRestoreService.kMinKdfIterations - 1,
+        BackupRestoreService.kMaxKdfIterations + 1,
+        2147483647,
+      ]) {
+        final badFile = await writeSyntheticContainerFile(
+          'bad_iter_$badIter.rinari',
+          validSyntheticHeader(kdfIterations: badIter),
+        );
+        final sw = Stopwatch()..start();
+        await expectLater(
+          () => service.inspectBackupFile(
+            backupFile: badFile,
+            passphrase: pass,
+            workingRootDir: tempRoot,
+          ),
+          throwsA(
+            isA<BackupRestoreException>().having(
+              (e) => e.code,
+              'code',
+              BackupErrorCode.invalidBackupFormat,
+            ),
+          ),
+        );
+        sw.stop();
+        // Proof that PBKDF2 was never invoked for invalid/extreme header iteration counts
+        expect(sw.elapsedMilliseconds, lessThan(500));
+      }
+    });
+
+    test('16. SEC-H-03: Rejects oversized, empty, tiny, bad-magic, huge-header, and truncated backup files before full read', () async {
+      final service = BackupRestoreService();
+      const pass = 'StrongSecurityPass12!';
+
+      // A. Oversized file (> kMaxBackupFileBytes) rejected immediately without readAsBytes/OOM
+      final giantFile = File(p.join(tempRoot.path, 'giant.rinari'));
+      final raf = await giantFile.open(mode: FileMode.write);
+      await raf.truncate(BackupRestoreService.kMaxBackupFileBytes + 1);
+      await raf.close();
+
+      final sw = Stopwatch()..start();
+      await expectLater(
+        () => service.inspectBackupFile(
+          backupFile: giantFile,
+          passphrase: pass,
+          workingRootDir: tempRoot,
+        ),
+        throwsA(
+          isA<BackupRestoreException>().having(
+            (e) => e.code,
+            'code',
+            BackupErrorCode.invalidBackupFormat,
+          ),
+        ),
+      );
+      sw.stop();
+      expect(sw.elapsedMilliseconds, lessThan(500));
+
+      // B. Empty file
+      final emptyFile = File(p.join(tempRoot.path, 'empty.rinari'));
+      await emptyFile.writeAsBytes(const [], flush: true);
+      await expectLater(
+        () => service.inspectBackupFile(
+          backupFile: emptyFile,
+          passphrase: pass,
+          workingRootDir: tempRoot,
+        ),
+        throwsA(isA<BackupRestoreException>().having((e) => e.code, 'code', BackupErrorCode.invalidBackupFormat)),
+      );
+
+      // C. Too small file
+      final tinyFile = File(p.join(tempRoot.path, 'tiny.rinari'));
+      await tinyFile.writeAsBytes(utf8.encode('RINARIBAK001'), flush: true);
+      await expectLater(
+        () => service.inspectBackupFile(
+          backupFile: tinyFile,
+          passphrase: pass,
+          workingRootDir: tempRoot,
+        ),
+        throwsA(isA<BackupRestoreException>().having((e) => e.code, 'code', BackupErrorCode.invalidBackupFormat)),
+      );
+
+      // D. Invalid magic prefix (even if large enough)
+      final badMagicFile = File(p.join(tempRoot.path, 'bad_magic.rinari'));
+      await badMagicFile.writeAsBytes(Uint8List(512)..setAll(0, utf8.encode('NOTRINARIBAK')), flush: true);
+      await expectLater(
+        () => service.inspectBackupFile(
+          backupFile: badMagicFile,
+          passphrase: pass,
+          workingRootDir: tempRoot,
+        ),
+        throwsA(isA<BackupRestoreException>().having((e) => e.code, 'code', BackupErrorCode.invalidBackupFormat)),
+      );
+
+      // E. Oversized headerLen (> kMaxHeaderLength) & inconsistent headerLen (> file payload bounds)
+      final hugeHeaderFile = await writeSyntheticContainerFile(
+        'huge_header.rinari',
+        validSyntheticHeader(),
+        spoofedHeaderLen: BackupRestoreService.kMaxHeaderLength + 1,
+      );
+      await expectLater(
+        () => service.inspectBackupFile(
+          backupFile: hugeHeaderFile,
+          passphrase: pass,
+          workingRootDir: tempRoot,
+        ),
+        throwsA(isA<BackupRestoreException>().having((e) => e.code, 'code', BackupErrorCode.invalidBackupFormat)),
+      );
+
+      final inconsistentLenFile = await writeSyntheticContainerFile(
+        'inconsistent_len.rinari',
+        validSyntheticHeader(),
+        fakeCipherLen: 16,
+        spoofedHeaderLen: 5000,
+      );
+      await expectLater(
+        () => service.inspectBackupFile(
+          backupFile: inconsistentLenFile,
+          passphrase: pass,
+          workingRootDir: tempRoot,
+        ),
+        throwsA(isA<BackupRestoreException>().having((e) => e.code, 'code', BackupErrorCode.invalidBackupFormat)),
+      );
+    });
+
+    test('17. SEC-H-03: Truncated valid backup is rejected cleanly while intact backup and active DB remain unaffected', () async {
+      const pass = 'StrongSecurityPass12!';
+      final dbFile = File(p.join(tempRoot.path, 'sec_h03_live.sqlite'));
+      final state = await createOldLiveState(dbFile);
+      addTearDown(state.disposeAsync);
+
+      final validFile = await buildEncryptedSourceBackup(
+        tempRoot,
+        passphrase: pass,
+        walletId: 'w_sec_valid',
+        walletName: 'Dompet Valid Security',
+        balance: 400000,
+        txId: 'tx_sec_valid',
+        txAmount: 100000,
+      );
+
+      // Truncate valid container to cut off ciphertext/MAC
+      final fullBytes = await validFile.readAsBytes();
+      final truncatedFile = File(p.join(tempRoot.path, 'truncated_valid.rinari'));
+      await truncatedFile.writeAsBytes(
+        fullBytes.sublist(0, fullBytes.length - BackupRestoreService.kMacLength - 8),
+        flush: true,
+      );
+
+      await expectLater(
+        () => state.inspectEncryptedBackup(
+          backupFile: truncatedFile,
+          passphrase: pass,
+          workingRootDir: tempRoot,
+        ),
+        throwsA(
+          isA<BackupRestoreException>().having(
+            (e) => e.code,
+            'code',
+            anyOf(
+              BackupErrorCode.invalidBackupFormat,
+              BackupErrorCode.decryptionOrTamperFailed,
+            ),
+          ),
+        ),
+      );
+
+      // Active DB remains 100% untouched
+      expect(state.wallets.firstWhere((w) => w.id == 'w_old_live').balance, 1000000.0);
+
+      // Valid backup still restores cleanly via isolate PBKDF2
+      final validInspection = await state.inspectEncryptedBackup(
+        backupFile: validFile,
+        passphrase: pass,
+        workingRootDir: tempRoot,
+      );
+      addTearDown(validInspection.disposeStaging);
+
+      await state.restoreFromVerifiedBackup(
+        inspection: validInspection,
+        userConfirmedOverwrite: true,
+      );
+      expect(state.wallets.firstWhere((w) => w.id == 'w_sec_valid').balance, 500000.0);
+    });
   });
 }

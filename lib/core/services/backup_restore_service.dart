@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -407,12 +408,16 @@ class BackupRestoreService {
   static const String kCipherAlgorithm = 'AES-256-GCM';
   static const int kDefaultKdfIterations = 100000;
   static const int kMinKdfIterations = 100000;
+  static const int kMaxKdfIterations = 600000;
   static const int kSaltLength = 16;
   static const int kNonceLength = 12;
   static const int kMacLength = 16;
   static const int kMinPassphraseLength = 12;
   static const int kMaxHeaderLength = 65536;
+  static const int kMaxBackupFileBytes = 64 * 1024 * 1024;
+  static const int kMinBackupFileBytes = 12 + 4 + 2 + kMacLength + 1;
   static const String kSqliteMagicPrefix = 'SQLite format 3\u0000';
+  static final RegExp _sha256HexRegex = RegExp(r'^[0-9a-fA-F]{64}$');
 
   static final Set<String> _expectedTables = {
     'categories',
@@ -572,7 +577,7 @@ class BackupRestoreService {
       );
     }
 
-    final encryptedBytes = await backupFile.readAsBytes();
+    final encryptedBytes = await _readAndPrevalidateBackupFile(backupFile);
     final decrypted = await decryptBackupBytes(
       encryptedBytes: encryptedBytes,
       passphrase: passphrase,
@@ -1285,10 +1290,16 @@ class BackupRestoreService {
     int kdfIterations = kDefaultKdfIterations,
   }) async {
     validatePassphrase(passphrase);
-    if (kdfIterations < kMinKdfIterations) {
+    if (kdfIterations < kMinKdfIterations || kdfIterations > kMaxKdfIterations) {
       throw const BackupRestoreException(
         BackupErrorCode.invalidBackupFormat,
-        'Iterasi KDF di bawah batas aman minimum.',
+        'Iterasi KDF berada di luar batas aman yang diizinkan.',
+      );
+    }
+    if (sqliteBytes.length > kMaxBackupFileBytes - kMaxHeaderLength - 64) {
+      throw const BackupRestoreException(
+        BackupErrorCode.invalidBackupFormat,
+        'Ukuran basis data melebihi batas maksimum cadangan.',
       );
     }
 
@@ -1348,47 +1359,90 @@ class BackupRestoreService {
     return out.toBytes();
   }
 
-  Future<({BackupMetadata metadata, Uint8List sqliteBytes})> decryptBackupBytes({
-    required Uint8List encryptedBytes,
-    required String passphrase,
-  }) async {
-    validatePassphrase(passphrase);
-
-    final magicBytes = utf8.encode(kMagic);
-    if (encryptedBytes.length < magicBytes.length + 4 + kMacLength) {
-      throw const BackupRestoreException(
-        BackupErrorCode.invalidBackupFormat,
-        'Ukuran file cadangan terlalu kecil atau bukan format RINARI yang valid.',
-      );
-    }
-
-    for (int i = 0; i < magicBytes.length; i++) {
-      if (encryptedBytes[i] != magicBytes[i]) {
+  Future<Uint8List> _readAndPrevalidateBackupFile(File backupFile) async {
+    final raf = await backupFile.open(mode: FileMode.read);
+    try {
+      final fileLength = await raf.length();
+      if (fileLength < kMinBackupFileBytes) {
         throw const BackupRestoreException(
           BackupErrorCode.invalidBackupFormat,
-          'Header file bukan cadangan terenkripsi RINARI yang valid.',
+          'Ukuran file cadangan kosong, terlalu kecil, atau terpotong.',
         );
       }
+      if (fileLength > kMaxBackupFileBytes) {
+        throw const BackupRestoreException(
+          BackupErrorCode.invalidBackupFormat,
+          'Ukuran file cadangan melebihi batas aman maksimum.',
+        );
+      }
+
+      final magicBytes = utf8.encode(kMagic);
+      final prefixLen = magicBytes.length + 4;
+      final prefix = await raf.read(prefixLen);
+      if (prefix.length != prefixLen) {
+        throw const BackupRestoreException(
+          BackupErrorCode.invalidBackupFormat,
+          'Header file cadangan tidak lengkap.',
+        );
+      }
+      for (int i = 0; i < magicBytes.length; i++) {
+        if (prefix[i] != magicBytes[i]) {
+          throw const BackupRestoreException(
+            BackupErrorCode.invalidBackupFormat,
+            'Header file bukan cadangan terenkripsi RINARI yang valid.',
+          );
+        }
+      }
+
+      final headerLen = ByteData.sublistView(
+        prefix,
+        magicBytes.length,
+        prefixLen,
+      ).getUint32(0, Endian.big);
+
+      final maxAllowedHeader = fileLength - prefixLen - kMacLength - 1;
+      if (headerLen <= 0 ||
+          headerLen > kMaxHeaderLength ||
+          headerLen > maxAllowedHeader) {
+        throw const BackupRestoreException(
+          BackupErrorCode.invalidBackupFormat,
+          'Panjang header cadangan tidak valid, melebihi batas, atau payload terpotong.',
+        );
+      }
+
+      final headerBytes = await raf.read(headerLen);
+      if (headerBytes.length != headerLen) {
+        throw const BackupRestoreException(
+          BackupErrorCode.invalidBackupFormat,
+          'Metadata header cadangan terpotong.',
+        );
+      }
+
+      // Validate metadata & KDF bounds BEFORE allocating or reading full ciphertext payload
+      _parseAndValidateHeader(headerBytes);
+
+      final remainingLen = fileLength - prefixLen - headerLen;
+      final remainingBytes = await raf.read(remainingLen);
+      if (remainingBytes.length != remainingLen) {
+        throw const BackupRestoreException(
+          BackupErrorCode.invalidBackupFormat,
+          'Payload file cadangan terpotong saat pembacaan.',
+        );
+      }
+
+      final out = BytesBuilder(copy: false)
+        ..add(prefix)
+        ..add(headerBytes)
+        ..add(remainingBytes);
+      return out.toBytes();
+    } finally {
+      await raf.close();
     }
+  }
 
-    final lenOffset = magicBytes.length;
-    final headerLen = ByteData.sublistView(
-      encryptedBytes,
-      lenOffset,
-      lenOffset + 4,
-    ).getUint32(0, Endian.big);
-
-    final payloadOffset = lenOffset + 4 + headerLen;
-    if (headerLen <= 0 ||
-        headerLen > kMaxHeaderLength ||
-        encryptedBytes.length < payloadOffset + kMacLength) {
-      throw const BackupRestoreException(
-        BackupErrorCode.invalidBackupFormat,
-        'Panjang header cadangan tidak valid atau terpotong.',
-      );
-    }
-
-    final headerBytes = encryptedBytes.sublist(lenOffset + 4, payloadOffset);
+  ({BackupMetadata metadata, List<int> salt, List<int> nonce}) _parseAndValidateHeader(
+    Uint8List headerBytes,
+  ) {
     final BackupMetadata metadata;
     try {
       final decoded = jsonDecode(utf8.decode(headerBytes));
@@ -1413,10 +1467,15 @@ class BackupRestoreService {
         metadata.kdf != kKdfAlgorithm ||
         metadata.cipher != kCipherAlgorithm ||
         metadata.kdfIterations < kMinKdfIterations ||
-        metadata.schemaVersion != 3) {
+        metadata.kdfIterations > kMaxKdfIterations ||
+        metadata.schemaVersion != 3 ||
+        metadata.journalCount < 0 ||
+        metadata.walletCount < 0 ||
+        metadata.transactionCount < 0 ||
+        !_sha256HexRegex.hasMatch(metadata.payloadSha256)) {
       throw const BackupRestoreException(
         BackupErrorCode.invalidBackupFormat,
-        'Versi format, algoritma kriptografi, atau versi skema cadangan tidak didukung.',
+        'Versi format, parameter KDF, algoritma, atau metadata skema cadangan tidak valid/didukung.',
       );
     }
 
@@ -1438,6 +1497,58 @@ class BackupRestoreService {
         'Panjang salt atau nonce cadangan tidak valid.',
       );
     }
+
+    return (metadata: metadata, salt: salt, nonce: nonce);
+  }
+
+  Future<({BackupMetadata metadata, Uint8List sqliteBytes})> decryptBackupBytes({
+    required Uint8List encryptedBytes,
+    required String passphrase,
+  }) async {
+    validatePassphrase(passphrase);
+
+    final magicBytes = utf8.encode(kMagic);
+    if (encryptedBytes.length < kMinBackupFileBytes ||
+        encryptedBytes.length > kMaxBackupFileBytes) {
+      throw const BackupRestoreException(
+        BackupErrorCode.invalidBackupFormat,
+        'Ukuran file cadangan tidak valid, terlalu kecil, atau melebihi batas aman.',
+      );
+    }
+
+    for (int i = 0; i < magicBytes.length; i++) {
+      if (encryptedBytes[i] != magicBytes[i]) {
+        throw const BackupRestoreException(
+          BackupErrorCode.invalidBackupFormat,
+          'Header file bukan cadangan terenkripsi RINARI yang valid.',
+        );
+      }
+    }
+
+    final lenOffset = magicBytes.length;
+    final headerLen = ByteData.sublistView(
+      encryptedBytes,
+      lenOffset,
+      lenOffset + 4,
+    ).getUint32(0, Endian.big);
+
+    final prefixLen = lenOffset + 4;
+    final maxAllowedHeader = encryptedBytes.length - prefixLen - kMacLength - 1;
+    if (headerLen <= 0 ||
+        headerLen > kMaxHeaderLength ||
+        headerLen > maxAllowedHeader) {
+      throw const BackupRestoreException(
+        BackupErrorCode.invalidBackupFormat,
+        'Panjang header cadangan tidak valid atau terpotong.',
+      );
+    }
+
+    final payloadOffset = prefixLen + headerLen;
+    final headerBytes = encryptedBytes.sublist(prefixLen, payloadOffset);
+    final parsedHeader = _parseAndValidateHeader(headerBytes);
+    final metadata = parsedHeader.metadata;
+    final salt = parsedHeader.salt;
+    final nonce = parsedHeader.nonce;
 
     final aadBytes = encryptedBytes.sublist(0, payloadOffset);
     final cipherText = encryptedBytes.sublist(
@@ -1489,16 +1600,22 @@ class BackupRestoreService {
     required String passphrase,
     required List<int> salt,
     required int iterations,
-  }) {
-    final pbkdf2 = Pbkdf2(
-      macAlgorithm: Hmac.sha256(),
-      iterations: iterations,
-      bits: 256,
-    );
-    return pbkdf2.deriveKey(
-      secretKey: SecretKey(utf8.encode(passphrase)),
-      nonce: salt,
-    );
+  }) async {
+    final secretBytes = Uint8List.fromList(utf8.encode(passphrase));
+    final saltCopy = Uint8List.fromList(salt);
+    final derivedBytes = await Isolate.run(() async {
+      final pbkdf2 = Pbkdf2(
+        macAlgorithm: Hmac.sha256(),
+        iterations: iterations,
+        bits: 256,
+      );
+      final key = await pbkdf2.deriveKey(
+        secretKey: SecretKey(secretBytes),
+        nonce: saltCopy,
+      );
+      return Uint8List.fromList(await key.extractBytes());
+    });
+    return SecretKey(derivedBytes);
   }
 
   Uint8List _randomBytes(int length) {
