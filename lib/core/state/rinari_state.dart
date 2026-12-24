@@ -62,9 +62,14 @@ class RinariState extends ChangeNotifier {
   final Set<String> _archivingWalletIds = <String>{};
   final Set<String> _mutatingJournalIds = <String>{};
   bool _isResetting = false;
+  bool _persistenceRequired = false;
 
   bool get _isHeadlessMemoryOnlyHarness =>
-      _ownsPreferences && _repos == null && !_prefs.isInitialized && !_prefsLoaded;
+      _ownsPreferences &&
+      !_persistenceRequired &&
+      _repos == null &&
+      !_prefs.isInitialized &&
+      !_prefsLoaded;
 
   // Data Koleksi
   List<TransactionItem> _transactions = [];
@@ -138,10 +143,15 @@ class RinariState extends ChangeNotifier {
         _databaseExecutor = databaseExecutor,
         _notificationService =
             notificationService ?? LocalNotificationService(),
-        _ownsRepositories = repositories == null {
-    _initializeMockData();
+        _ownsRepositories = repositories == null,
+        _persistenceRequired =
+            repositories != null || databaseExecutor != null || autoInitialize {
     if (autoInitialize) {
+      _activeJournalId = null;
+      _defaultWalletId = null;
       initialize();
+    } else {
+      _initializeMockData();
     }
   }
 
@@ -155,6 +165,7 @@ class RinariState extends ChangeNotifier {
       return _initFuture!;
     }
 
+    _persistenceRequired = true;
     _initFuture = _performInitialize();
     return _initFuture!;
   }
@@ -264,6 +275,7 @@ class RinariState extends ChangeNotifier {
       notifyListeners();
     } catch (e) {
       if (!_isDisposed) {
+        _clearFinancialCollectionsOnPersistenceFailure();
         _status = StateStatus.error;
         _initializationError = e;
         await _cleanupOwnedRepositoriesOnAbort();
@@ -273,6 +285,28 @@ class RinariState extends ChangeNotifier {
       }
     } finally {
       _initFuture = null;
+    }
+  }
+
+  void _clearFinancialCollectionsOnPersistenceFailure() {
+    _wallets = [];
+    _transactions = [];
+    _journals = [];
+    _categories = [];
+    _activeJournalId = null;
+    _defaultWalletId = null;
+  }
+
+  void _assertPersistenceReadyForMutation(String operation) {
+    if (!_persistenceRequired) return;
+    if (_status == StateStatus.error ||
+        _status != StateStatus.ready ||
+        _repos == null) {
+      final errDetail =
+          _initializationError != null ? ' ($_initializationError)' : '';
+      throw StateError(
+        'PERSISTENCE_UNAVAILABLE: Operasi $operation diblokir karena penyimpanan basis data belum siap atau gagal diinisialisasi$errDetail.',
+      );
     }
   }
 
@@ -355,6 +389,7 @@ class RinariState extends ChangeNotifier {
   bool get isLoading => _status == StateStatus.loading;
   bool get hasError => _status == StateStatus.error;
   bool get isDisposed => _isDisposed;
+  bool get isPersistenceMode => _persistenceRequired;
   Object? get initializationError => _initializationError;
   String? get errorMessage => _initializationError?.toString();
   RinariRepositories? get repositories => _repos;
@@ -1345,6 +1380,7 @@ class RinariState extends ChangeNotifier {
 
   /// Tambah satu transaksi baru (persisten ke SQLite jika repository aktif)
   Future<void> addTransaction(TransactionItem item) async {
+    _assertPersistenceReadyForMutation('addTransaction');
     _validateTransactionJournalOwnership(item, forNewTransaction: true);
     _validateTransactionAmount(item);
 
@@ -1365,6 +1401,7 @@ class RinariState extends ChangeNotifier {
 
   /// Tambah batch transaksi dari multi-item Quick Capture secara atomik
   Future<void> addTransactions(List<TransactionItem> items) async {
+    _assertPersistenceReadyForMutation('addTransactions');
     if (items.isEmpty) return;
     for (final item in items) {
       _validateTransactionJournalOwnership(item, forNewTransaction: true);
@@ -1394,6 +1431,7 @@ class RinariState extends ChangeNotifier {
 
   /// Update / Edit transaksi (persisten ke SQLite jika repository aktif)
   Future<void> updateTransaction(TransactionItem updated) async {
+    _assertPersistenceReadyForMutation('updateTransaction');
     _validateTransactionJournalOwnership(updated, forNewTransaction: false);
     _validateTransactionAmount(updated);
     final index = _transactions.indexWhere((t) => t.id == updated.id);
@@ -1417,6 +1455,7 @@ class RinariState extends ChangeNotifier {
 
   /// Hapus transaksi secara soft-delete (persisten ke SQLite jika repository aktif)
   Future<void> deleteTransaction(String id) async {
+    _assertPersistenceReadyForMutation('deleteTransaction');
     final index = _transactions.indexWhere((t) => t.id == id);
     if (index != -1) {
       if (_repos != null) {
@@ -1453,6 +1492,7 @@ class RinariState extends ChangeNotifier {
   }
 
   Future<void> addWallet(Wallet wallet) async {
+    _assertPersistenceReadyForMutation('addWallet');
     if (wallet.balance != wallet.balance.roundToDouble()) {
       throw ArgumentError(
         'FRACTIONAL_BALANCE_NOT_SUPPORTED: Saldo dompet pecahan (${wallet.balance}) tidak didukung pada skema penyimpanan whole-unit integer RINARI.',
@@ -1480,6 +1520,7 @@ class RinariState extends ChangeNotifier {
   }
 
   Future<void> archiveWallet(String id) async {
+    _assertPersistenceReadyForMutation('archiveWallet');
     final idx = _wallets.indexWhere((w) => w.id == id);
     if (idx == -1) return;
 
@@ -1545,6 +1586,7 @@ class RinariState extends ChangeNotifier {
   Future<void> addJournal(JournalContext journal) => createJournal(journal);
 
   Future<void> createJournal(JournalContext journal, {bool activate = true}) async {
+    _assertPersistenceReadyForMutation('createJournal');
     List<CategoryItem> seededCategories = const [];
     if (_repos != null) {
       await _repos!.journals.createJournal(journal);
@@ -1570,6 +1612,7 @@ class RinariState extends ChangeNotifier {
   Future<void> addCategory(CategoryItem category) => createCategory(category);
 
   Future<void> createCategory(CategoryItem category) async {
+    _assertPersistenceReadyForMutation('createCategory');
     final assignedJournalId = category.journalId.isNotEmpty
         ? category.journalId
         : (_activeJournalId ?? 'journal_default');
@@ -1586,6 +1629,7 @@ class RinariState extends ChangeNotifier {
   }
 
   Future<void> renameJournal(String id, String newName, {String? description}) async {
+    _assertPersistenceReadyForMutation('renameJournal');
     final idx = _journals.indexWhere((j) => j.id == id);
     if (idx == -1 || _mutatingJournalIds.contains(id)) return;
 
@@ -1617,6 +1661,7 @@ class RinariState extends ChangeNotifier {
   }
 
   Future<void> archiveJournal(String id) async {
+    _assertPersistenceReadyForMutation('archiveJournal');
     final idx = _journals.indexWhere((j) => j.id == id);
     if (idx == -1) return;
 
@@ -1667,6 +1712,7 @@ class RinariState extends ChangeNotifier {
 
   /// Mengaktifkan kembali jurnal yang sebelumnya diarsipkan
   Future<void> unarchiveJournal(String id) async {
+    _assertPersistenceReadyForMutation('unarchiveJournal');
     final idx = _journals.indexWhere((j) => j.id == id);
     if (idx == -1) return;
 
@@ -1713,14 +1759,15 @@ class RinariState extends ChangeNotifier {
     required String walletId,
     required Map<String, int> initialBalanceByJournal,
   }) async {
+    _assertPersistenceReadyForMutation('reconcileWallet');
     if (_repos != null) {
       await _repos!.wallets.reconcileWallet(
         walletId: walletId,
         initialBalanceByJournal: initialBalanceByJournal,
       );
-      // Sinkronisasi data state pasca-rekonsiliasi
+      // Sinkronisasi data state pasca-rekonsiliasi (hanya muat transaksi aktif)
       final loadedWallets = await _repos!.wallets.getAllWallets(includeArchived: true);
-      final loadedTransactions = await _repos!.transactions.getTransactions(includeDeleted: true);
+      final loadedTransactions = await _repos!.transactions.getTransactions(includeDeleted: false);
       _wallets = List<Wallet>.from(loadedWallets);
       _transactions = List<TransactionItem>.from(loadedTransactions);
       notifyListeners();
@@ -1831,6 +1878,7 @@ class RinariState extends ChangeNotifier {
   Future<void> resetAllData({
     Future<void> Function()? onBeforeDbResetCommit,
   }) async {
+    _assertPersistenceReadyForMutation('resetAllData');
     if (_isResetting || _isDisposed) return;
     _isResetting = true;
 

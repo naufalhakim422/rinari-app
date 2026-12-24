@@ -353,15 +353,17 @@ void main() {
       await db.close();
 
       final state = RinariState(repositories: repos);
-      final initialMockWalletsCount = state.wallets.length;
+      expect(state.wallets.length, greaterThan(0));
 
       // Initialize should fail because db is closed
       await state.initialize();
 
       expect(state.status, StateStatus.error);
       expect(state.hasError, isTrue);
-      // Cache must NOT be cleared or partially published; remains mock data or prior cache
-      expect(state.wallets.length, equals(initialMockWalletsCount));
+      // H-B-01: Initialization failure must NEVER expose mock wallets or partial DB seed
+      expect(state.wallets, isEmpty);
+      expect(state.transactions, isEmpty);
+      expect(state.wallets.any((w) => w.id == 'w_seed'), isFalse);
     });
 
     // ------------------------------------------------------------------------

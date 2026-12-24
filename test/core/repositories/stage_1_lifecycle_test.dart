@@ -1,6 +1,10 @@
+import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqlite3/sqlite3.dart' as raw_sqlite;
 import 'package:rinari_app/core/database/rinari_database.dart';
 import 'package:rinari_app/core/repositories/rinari_repositories.dart';
 import 'package:rinari_app/core/state/rinari_state.dart';
@@ -492,6 +496,143 @@ void main() {
 
       await externalDb.close();
       await executor.close();
+    });
+
+    test('22. H-B-01: Initialization failure clears mock data, blocks RAM-only mutations, preserves original error, and leaves disk DB intact', () async {
+      SharedPreferences.setMockInitialValues({});
+      final tempDir = Directory.systemTemp.createTempSync('rinari_hb01_test_');
+      addTearDown(() {
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      });
+      final dbFile = File('${tempDir.path}/user_preserve.sqlite');
+
+      // 1. Seed real user wallet + transaction on disk SQLite
+      final setupDb = RinariDatabase(NativeDatabase(dbFile));
+      final setupState = RinariState(repositories: RinariRepositories.fromDatabase(setupDb));
+      await setupState.initialize();
+      await setupState.addWallet(
+        const Wallet(
+          id: 'w_user_real',
+          journalId: 'journal_default',
+          name: 'Dompet Pengguna Nyata',
+          type: WalletType.bank,
+          balance: 1500000,
+          currency: 'IDR',
+        ),
+      );
+      await setupState.addTransaction(
+        TransactionItem(
+          id: 'tx_user_real',
+          description: 'Gaji Nyata',
+          amount: 500000,
+          type: TransactionType.income,
+          categoryId: 'salary',
+          walletId: 'w_user_real',
+          journalId: 'journal_default',
+          timestamp: DateTime.utc(2026, 6, 15, 7, 0),
+        ),
+      );
+      setupState.dispose();
+      await setupDb.close();
+
+      // 2. Simulate schema corruption (missing mandatory trigger) without deleting data
+      final rawBefore = raw_sqlite.sqlite3.open(dbFile.path);
+      rawBefore.execute('DROP TRIGGER trg_apply_reversal_atomic;');
+      rawBefore.dispose();
+
+      // 3. Boot persistence state (autoInitialize) and trigger schema validation failure
+      final failingState = RinariState(
+        databaseExecutor: NativeDatabase(dbFile),
+        autoInitialize: true,
+      );
+      await failingState.initialize();
+
+      expect(failingState.status, StateStatus.error);
+      expect(failingState.hasError, isTrue);
+      expect(failingState.isPersistenceMode, isTrue);
+      expect(failingState.repositories, isNull);
+      expect(failingState.errorMessage, contains('Missing mandatory database trigger(s)'));
+      expect(failingState.errorMessage, contains('trg_apply_reversal_atomic'));
+
+      // Mock data must NEVER be exposed on failure
+      expect(failingState.wallets, isEmpty);
+      expect(failingState.allWalletsGlobal, isEmpty);
+      expect(failingState.transactions, isEmpty);
+      expect(failingState.allTransactionsGlobal, isEmpty);
+      expect(failingState.journals, isEmpty);
+      expect(failingState.categories, isEmpty);
+      expect(failingState.totalBalance, 0.0);
+      expect(failingState.activeJournal, isNull);
+      expect(failingState.defaultWallet, isNull);
+
+      // Every persistence financial mutation must be blocked (no RAM-only fallback)
+      final dummyTx = TransactionItem(
+        id: 'tx_blocked',
+        description: 'Blocked',
+        amount: 10000,
+        type: TransactionType.expense,
+        categoryId: 'food',
+        walletId: 'w_user_real',
+        journalId: 'journal_default',
+        timestamp: DateTime.utc(2026, 6, 15, 8, 0),
+      );
+      final persistenceErr = isA<StateError>().having(
+        (e) => e.message,
+        'message',
+        contains('PERSISTENCE_UNAVAILABLE'),
+      );
+
+      await expectLater(() => failingState.addTransaction(dummyTx), throwsA(persistenceErr));
+      await expectLater(() => failingState.addTransactions([dummyTx]), throwsA(persistenceErr));
+      await expectLater(() => failingState.updateTransaction(dummyTx), throwsA(persistenceErr));
+      await expectLater(() => failingState.deleteTransaction('tx_user_real'), throwsA(persistenceErr));
+      await expectLater(
+        () => failingState.addWallet(
+          const Wallet(id: 'w_blocked', name: 'Blocked', type: WalletType.cash, balance: 100),
+        ),
+        throwsA(persistenceErr),
+      );
+      await expectLater(() => failingState.archiveWallet('w_user_real'), throwsA(persistenceErr));
+      await expectLater(
+        () => failingState.createJournal(
+          const JournalContext(id: 'j_blocked', name: 'Blocked', description: '', icon: Icons.book),
+        ),
+        throwsA(persistenceErr),
+      );
+      await expectLater(
+        () => failingState.createCategory(
+          const CategoryItem(id: 'c_blocked', name: 'Blocked', icon: Icons.category, type: TransactionType.expense),
+        ),
+        throwsA(persistenceErr),
+      );
+      await expectLater(() => failingState.renameJournal('journal_default', 'X'), throwsA(persistenceErr));
+      await expectLater(() => failingState.archiveJournal('j_blocked'), throwsA(persistenceErr));
+      await expectLater(() => failingState.unarchiveJournal('j_blocked'), throwsA(persistenceErr));
+      await expectLater(
+        () => failingState.reconcileWallet(walletId: 'w_user_real', initialBalanceByJournal: {'journal_default': 1500000}),
+        throwsA(persistenceErr),
+      );
+      await expectLater(() => failingState.resetAllData(), throwsA(persistenceErr));
+
+      expect(failingState.transactions, isEmpty);
+      expect(failingState.wallets, isEmpty);
+      failingState.dispose();
+
+      // 4. Verify disk database was NOT deleted or reset automatically
+      expect(dbFile.existsSync(), isTrue);
+      final rawAfter = raw_sqlite.sqlite3.open(dbFile.path);
+      try {
+        final wRows = rawAfter.select("SELECT id, initial_balance FROM wallets WHERE id = 'w_user_real';");
+        final txRows = rawAfter.select("SELECT id, amount FROM transactions WHERE id = 'tx_user_real';");
+        expect(wRows.length, 1);
+        expect(wRows.first['initial_balance'], 1500000);
+        expect(txRows.length, 1);
+        expect(txRows.first['amount'], 500000);
+      } finally {
+        rawAfter.dispose();
+      }
     });
   });
 }
