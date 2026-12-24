@@ -47,8 +47,39 @@ class DriftQuarantineRepository implements QuarantineRepository {
     String? note,
   }) async {
     await db.transaction(() async {
+      final quarantineRow = await (db.select(db.quarantinedTransactionEntries)
+            ..where((t) => t.id.equals(quarantineId)))
+          .getSingleOrNull();
+
+      WalletEntry? targetWallet;
+      if (recoveredTx.walletId.isNotEmpty) {
+        targetWallet = await (db.select(db.walletEntries)
+              ..where((t) => t.id.equals(recoveredTx.walletId)))
+            .getSingleOrNull();
+      }
+
+      final String resolvedOrig = (recoveredTx.originalCurrencyCode ??
+              quarantineRow?.originalCurrencyCode ??
+              targetWallet?.currencyCode ??
+              'IDR')
+          .toUpperCase();
+      final String resolvedConv = (recoveredTx.convertedCurrencyCode ??
+              targetWallet?.currencyCode ??
+              resolvedOrig)
+          .toUpperCase();
+      final int? resolvedConvAmt =
+          recoveredTx.convertedAmount ?? quarantineRow?.resolvedConvertedAmount;
+      final int? resolvedRateScaled =
+          recoveredTx.exchangeRateScaled ?? quarantineRow?.resolvedExchangeRateScaled;
+
       // 1. Sisipkan transaksi hasil pemulihan ke tabel transaksi utama
-      final txCompanion = TransactionMapper.toCompanion(recoveredTx);
+      final txCompanion = TransactionMapper.toCompanion(
+        recoveredTx,
+        originalCurrencyCode: resolvedOrig,
+        convertedCurrencyCode: resolvedConv,
+        convertedAmount: resolvedConvAmt,
+        exchangeRateScaled: resolvedRateScaled,
+      );
       await db.into(db.transactionEntries).insert(txCompanion);
 
       // 2. Perbarui status rekaman karantina menjadi RECOVERED

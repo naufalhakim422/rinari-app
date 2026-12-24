@@ -28,6 +28,8 @@ abstract class TransactionRepository {
     String? syncStatus,
     String? originalCurrencyCode,
     String? convertedCurrencyCode,
+    int? exchangeRateScaled,
+    int? convertedAmount,
   });
 
   /// Menghapus transaksi secara logis (soft-delete: is_deleted = 1, deleted_at = now)
