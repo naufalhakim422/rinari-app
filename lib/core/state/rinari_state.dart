@@ -607,25 +607,73 @@ class RinariState extends ChangeNotifier {
       final txCal = effectiveWallClockDateTime(t);
       if (txCal.year == now.year && txCal.month == now.month) {
         final cur = getWalletCurrency(t.walletId);
-        map[cur] = (map[cur] ?? 0) + t.amount.round();
+        map[cur] = (map[cur] ?? 0) + t.effectiveWalletAmount;
       }
     }
     return Map.unmodifiable(map);
   }
 
   /// Pengeluaran bulan berjalan yang dikelompokkan secara independen per mata uang (jurnal aktif)
-  Map<String, int> get monthlyExpenseByCurrency {
-    final now = DateTime.now();
+  Map<String, int> get monthlyExpenseByCurrency =>
+      _computeMonthlyExpenseByCurrency(DateTime.now());
+
+  Map<String, int> _computeMonthlyExpenseByCurrency(DateTime referenceNow) {
     final map = <String, int>{};
     for (final t in activeJournalTransactions) {
       if (t.isNote || t.type != TransactionType.expense) continue;
       final txCal = effectiveWallClockDateTime(t);
-      if (txCal.year == now.year && txCal.month == now.month) {
+      if (txCal.year == referenceNow.year && txCal.month == referenceNow.month) {
         final cur = getWalletCurrency(t.walletId);
-        map[cur] = (map[cur] ?? 0) + t.amount.round();
+        map[cur] = (map[cur] ?? 0) + t.effectiveWalletAmount;
       }
     }
     return Map.unmodifiable(map);
+  }
+
+  static ({int year, int month}) _previousCalendarMonth(DateTime reference) {
+    if (reference.month == 1) {
+      return (year: reference.year - 1, month: 12);
+    }
+    return (year: reference.year, month: reference.month - 1);
+  }
+
+  /// Pengeluaran bulan kalender sebelumnya yang dikelompokkan secara independen per mata uang (jurnal aktif)
+  Map<String, int> get lastMonthExpenseByCurrency =>
+      getPreviousMonthExpenseByCurrency();
+
+  @visibleForTesting
+  Map<String, int> getPreviousMonthExpenseByCurrency([DateTime? referenceNow]) {
+    final now = referenceNow ?? DateTime.now();
+    final prev = _previousCalendarMonth(now);
+    final map = <String, int>{};
+    for (final t in activeJournalTransactions) {
+      if (t.isNote || t.type != TransactionType.expense) continue;
+      final txCal = effectiveWallClockDateTime(t);
+      if (txCal.year == prev.year && txCal.month == prev.month) {
+        final cur = getWalletCurrency(t.walletId);
+        map[cur] = (map[cur] ?? 0) + t.effectiveWalletAmount;
+      }
+    }
+    return Map.unmodifiable(map);
+  }
+
+  String _resolveExpenseComparisonCurrency(
+    Map<String, int> currentByCur,
+    Map<String, int> previousByCur,
+  ) {
+    final currs = activeCurrencies;
+    if (currs.length == 1) return currs.first;
+    if (currs.isEmpty) {
+      if (currentByCur.length == 1 &&
+          (previousByCur.isEmpty ||
+              previousByCur.containsKey(currentByCur.keys.first))) {
+        return currentByCur.keys.first;
+      }
+      if (currentByCur.isEmpty && previousByCur.length == 1) {
+        return previousByCur.keys.first;
+      }
+    }
+    return activeJournalCurrency;
   }
 
   /// Total saldo riil seluruh dompet aktif pada jurnal aktif.
@@ -646,7 +694,9 @@ class RinariState extends ChangeNotifier {
   double get monthlyIncome {
     final byCur = monthlyIncomeByCurrency;
     if (byCur.isEmpty) return 0.0;
-    if (byCur.length == 1) return byCur.values.first.toDouble();
+    if (activeCurrencies.isEmpty && byCur.length == 1) {
+      return byCur.values.first.toDouble();
+    }
     return (byCur[activeJournalCurrency] ?? 0).toDouble();
   }
 
@@ -655,17 +705,40 @@ class RinariState extends ChangeNotifier {
   double get monthlyExpense {
     final byCur = monthlyExpenseByCurrency;
     if (byCur.isEmpty) return 0.0;
-    if (byCur.length == 1) return byCur.values.first.toDouble();
+    if (activeCurrencies.isEmpty && byCur.length == 1) {
+      return byCur.values.first.toDouble();
+    }
     return (byCur[activeJournalCurrency] ?? 0).toDouble();
   }
 
-  /// Pengeluaran bulan lalu sebagai acuan perbandingan
-  double get lastMonthExpense => 3450000.0;
+  /// Pengeluaran bulan kalender sebelumnya sebagai acuan perbandingan pada mata uang yang sama.
+  double get lastMonthExpense => getLastMonthExpense();
 
-  /// Selisih pengeluaran vs bulan lalu (dalam persen)
-  double get expenseChangePercent {
-    if (lastMonthExpense == 0) return 0.0;
-    return ((monthlyExpense - lastMonthExpense) / lastMonthExpense) * 100;
+  @visibleForTesting
+  double getLastMonthExpense([DateTime? referenceNow]) {
+    final currentByCur = referenceNow == null
+        ? monthlyExpenseByCurrency
+        : _computeMonthlyExpenseByCurrency(referenceNow);
+    final previousByCur = getPreviousMonthExpenseByCurrency(referenceNow);
+    final targetCur = _resolveExpenseComparisonCurrency(currentByCur, previousByCur);
+    return (previousByCur[targetCur] ?? 0).toDouble();
+  }
+
+  /// Selisih pengeluaran vs bulan sebelumnya pada mata uang yang sama (dalam persen).
+  /// Mengembalikan 0.0 jika tidak ada data pengeluaran pada bulan sebelumnya.
+  double get expenseChangePercent => getExpenseChangePercent();
+
+  @visibleForTesting
+  double getExpenseChangePercent([DateTime? referenceNow]) {
+    final currentByCur = referenceNow == null
+        ? monthlyExpenseByCurrency
+        : _computeMonthlyExpenseByCurrency(referenceNow);
+    final previousByCur = getPreviousMonthExpenseByCurrency(referenceNow);
+    final targetCur = _resolveExpenseComparisonCurrency(currentByCur, previousByCur);
+    final prevAmt = (previousByCur[targetCur] ?? 0).toDouble();
+    if (prevAmt <= 0) return 0.0;
+    final currAmt = (currentByCur[targetCur] ?? 0).toDouble();
+    return ((currAmt - prevAmt) / prevAmt) * 100;
   }
 
   /// 5 Transaksi mutakhir untuk ditampilkan di Home (khusus jurnal aktif)
@@ -765,7 +838,7 @@ class RinariState extends ChangeNotifier {
     for (final item in items) {
       final cur = getWalletCurrency(item.walletId);
       final current = map[cur] ?? (income: 0, expense: 0);
-      final amt = item.amount.round();
+      final amt = item.effectiveWalletAmount;
       if (item.type == TransactionType.income) {
         map[cur] = (income: current.income + amt, expense: current.expense);
       } else if (item.type == TransactionType.expense) {
@@ -798,7 +871,7 @@ class RinariState extends ChangeNotifier {
       if (txCal.year == now.year && txCal.month == now.month) {
         final cur = getWalletCurrency(tx.walletId);
         final catMap = result.putIfAbsent(cur, () => <String, int>{});
-        catMap[tx.categoryId] = (catMap[tx.categoryId] ?? 0) + tx.amount.round();
+        catMap[tx.categoryId] = (catMap[tx.categoryId] ?? 0) + tx.effectiveWalletAmount;
       }
     }
     return Map.unmodifiable(result);
@@ -1378,24 +1451,89 @@ class RinariState extends ChangeNotifier {
     return 'IDR';
   }
 
+  ({
+    String originalCurrencyCode,
+    String convertedCurrencyCode,
+    int convertedAmount,
+    int exchangeRateScaled,
+  }) _resolveTransactionCurrencyMetadata(
+    TransactionItem item,
+    String walletCurrency,
+  ) {
+    final bool isNoteFlag = item.isNote || item.type == TransactionType.note;
+    final String convCur = walletCurrency.toUpperCase();
+    final String origCur =
+        (item.originalCurrencyCode ?? convCur).toUpperCase();
+
+    if (isNoteFlag) {
+      return (
+        originalCurrencyCode: origCur,
+        convertedCurrencyCode: origCur,
+        convertedAmount: 0,
+        exchangeRateScaled: 100000000,
+      );
+    }
+
+    if (item.convertedCurrencyCode != null &&
+        item.convertedCurrencyCode!.toUpperCase() != convCur) {
+      throw ArgumentError(
+        'TX_WALLET_CURRENCY_MISMATCH: convertedCurrencyCode transaksi (${item.convertedCurrencyCode!.toUpperCase()}) tidak cocok dengan mata uang dompet ($convCur).',
+      );
+    }
+
+    final int amt = item.amount.round();
+    if (origCur == convCur) {
+      return (
+        originalCurrencyCode: origCur,
+        convertedCurrencyCode: convCur,
+        convertedAmount: amt,
+        exchangeRateScaled: 100000000,
+      );
+    }
+
+    final int? convAmt = item.convertedAmount;
+    final int? rateScaled = item.exchangeRateScaled;
+    if (convAmt == null || convAmt <= 0 || rateScaled == null || rateScaled <= 0) {
+      throw ArgumentError(
+        'FX_METADATA_REQUIRED: Transaksi lintas mata uang ($origCur -> $convCur) wajib menyertakan convertedAmount dan exchangeRateScaled yang valid.',
+      );
+    }
+    return (
+      originalCurrencyCode: origCur,
+      convertedCurrencyCode: convCur,
+      convertedAmount: convAmt,
+      exchangeRateScaled: rateScaled,
+    );
+  }
+
   /// Tambah satu transaksi baru (persisten ke SQLite jika repository aktif)
   Future<void> addTransaction(TransactionItem item) async {
     _assertPersistenceReadyForMutation('addTransaction');
     _validateTransactionJournalOwnership(item, forNewTransaction: true);
     _validateTransactionAmount(item);
 
+    final walletCurrency = _resolveWalletCurrency(item);
+    final meta = _resolveTransactionCurrencyMetadata(item, walletCurrency);
+    final storedItem = item.copyWith(
+      originalCurrencyCode: meta.originalCurrencyCode,
+      convertedCurrencyCode: meta.convertedCurrencyCode,
+      convertedAmount: meta.convertedAmount,
+      exchangeRateScaled: meta.exchangeRateScaled,
+    );
+
     if (_repos != null) {
-      await _validateTransactionDatabaseReferences(item, forNewTransaction: true);
-      final walletCurrency = _resolveWalletCurrency(item);
+      await _validateTransactionDatabaseReferences(storedItem, forNewTransaction: true);
       await _repos!.transactions.createTransaction(
-        item,
-        originalCurrencyCode: walletCurrency,
-        convertedCurrencyCode: walletCurrency,
+        storedItem,
+        originalCurrencyCode: meta.originalCurrencyCode,
+        convertedCurrencyCode: meta.convertedCurrencyCode,
+        convertedAmount: meta.convertedAmount,
+        exchangeRateScaled: meta.exchangeRateScaled,
       );
     }
 
-    _transactions.insert(0, item);
-    _applyWalletImpact(item, isAddition: true);
+    _transactions.insert(0, storedItem);
+    _applyWalletImpact(storedItem, isAddition: true);
     notifyListeners();
   }
 
@@ -1403,28 +1541,40 @@ class RinariState extends ChangeNotifier {
   Future<void> addTransactions(List<TransactionItem> items) async {
     _assertPersistenceReadyForMutation('addTransactions');
     if (items.isEmpty) return;
+    final preparedItems = <TransactionItem>[];
     for (final item in items) {
       _validateTransactionJournalOwnership(item, forNewTransaction: true);
       _validateTransactionAmount(item);
+      final walletCurrency = _resolveWalletCurrency(item);
+      final meta = _resolveTransactionCurrencyMetadata(item, walletCurrency);
+      preparedItems.add(
+        item.copyWith(
+          originalCurrencyCode: meta.originalCurrencyCode,
+          convertedCurrencyCode: meta.convertedCurrencyCode,
+          convertedAmount: meta.convertedAmount,
+          exchangeRateScaled: meta.exchangeRateScaled,
+        ),
+      );
     }
 
     if (_repos != null) {
       await _repos!.db.transaction(() async {
-        for (final item in items) {
-          await _validateTransactionDatabaseReferences(item, forNewTransaction: true);
-          final walletCurrency = _resolveWalletCurrency(item);
+        for (final storedItem in preparedItems) {
+          await _validateTransactionDatabaseReferences(storedItem, forNewTransaction: true);
           await _repos!.transactions.createTransaction(
-            item,
-            originalCurrencyCode: walletCurrency,
-            convertedCurrencyCode: walletCurrency,
+            storedItem,
+            originalCurrencyCode: storedItem.originalCurrencyCode,
+            convertedCurrencyCode: storedItem.convertedCurrencyCode,
+            convertedAmount: storedItem.convertedAmount,
+            exchangeRateScaled: storedItem.exchangeRateScaled,
           );
         }
       });
     }
 
-    for (final item in items) {
-      _transactions.insert(0, item);
-      _applyWalletImpact(item, isAddition: true);
+    for (final storedItem in preparedItems) {
+      _transactions.insert(0, storedItem);
+      _applyWalletImpact(storedItem, isAddition: true);
     }
     notifyListeners();
   }
@@ -1436,19 +1586,78 @@ class RinariState extends ChangeNotifier {
     _validateTransactionAmount(updated);
     final index = _transactions.indexWhere((t) => t.id == updated.id);
     if (index != -1) {
+      final old = _transactions[index];
+
+      if (old.walletId.isNotEmpty &&
+          updated.walletId.isNotEmpty &&
+          old.walletId != updated.walletId) {
+        final oldCurrency = getWalletCurrency(old.walletId).toUpperCase();
+        final newCurrency = getWalletCurrency(updated.walletId).toUpperCase();
+        if (oldCurrency != newCurrency) {
+          throw ArgumentError(
+            'TX_WALLET_CURRENCY_MISMATCH: Transaksi tidak dapat dipindahkan antar dompet dengan mata uang berbeda ($oldCurrency -> $newCurrency).',
+          );
+        }
+      }
+
+      final targetWalletCurrency = _resolveWalletCurrency(updated);
+      final bool isNoteFlag = updated.isNote || updated.type == TransactionType.note;
+      final String resolvedOrigCurrency = (updated.originalCurrencyCode ??
+              old.originalCurrencyCode ??
+              targetWalletCurrency)
+          .toUpperCase();
+      final String resolvedConvCurrency = isNoteFlag
+          ? resolvedOrigCurrency
+          : targetWalletCurrency;
+
+      final int resolvedConvAmt;
+      final int resolvedRateScaled;
+      if (isNoteFlag) {
+        resolvedConvAmt = 0;
+        resolvedRateScaled = 100000000;
+      } else if (resolvedOrigCurrency == resolvedConvCurrency) {
+        resolvedConvAmt = updated.amount.round();
+        resolvedRateScaled = 100000000;
+      } else {
+        final bool amountChanged = updated.amount.round() != old.amount.round();
+        final bool hasExplicitNewConv = updated.convertedAmount != null &&
+            updated.convertedAmount != old.convertedAmount;
+        if (amountChanged && !hasExplicitNewConv) {
+          throw ArgumentError(
+            'CROSS_CURRENCY_AMOUNT_EDIT_REQUIRES_CONVERTED_AMOUNT: Mengubah nominal transaksi lintas mata uang ($resolvedOrigCurrency -> $resolvedConvCurrency) memerlukan convertedAmount yang eksplisit.',
+          );
+        }
+        final int? candidateConv = updated.convertedAmount ?? old.convertedAmount;
+        final int? candidateRate = updated.exchangeRateScaled ?? old.exchangeRateScaled;
+        if (candidateConv == null || candidateConv <= 0 || candidateRate == null || candidateRate <= 0) {
+          throw ArgumentError(
+            'FX_METADATA_REQUIRED: Transaksi lintas mata uang ($resolvedOrigCurrency -> $resolvedConvCurrency) wajib mempertahankan convertedAmount dan exchangeRateScaled yang valid.',
+          );
+        }
+        resolvedConvAmt = candidateConv;
+        resolvedRateScaled = candidateRate;
+      }
+
+      final storedUpdated = updated.copyWith(
+        originalCurrencyCode: resolvedOrigCurrency,
+        convertedCurrencyCode: resolvedConvCurrency,
+        convertedAmount: resolvedConvAmt,
+        exchangeRateScaled: resolvedRateScaled,
+      );
+
       if (_repos != null) {
-        await _validateTransactionDatabaseReferences(updated, forNewTransaction: false);
-        final walletCurrency = _resolveWalletCurrency(updated);
+        await _validateTransactionDatabaseReferences(storedUpdated, forNewTransaction: false);
         await _repos!.transactions.updateTransaction(
-          updated,
-          originalCurrencyCode: walletCurrency,
-          convertedCurrencyCode: walletCurrency,
+          storedUpdated,
+          originalCurrencyCode: resolvedOrigCurrency,
+          convertedCurrencyCode: resolvedConvCurrency,
+          convertedAmount: resolvedConvAmt,
+          exchangeRateScaled: resolvedRateScaled,
         );
       }
-      final old = _transactions[index];
       _applyWalletImpact(old, isAddition: false);
-      _transactions[index] = updated;
-      _applyWalletImpact(updated, isAddition: true);
+      _transactions[index] = storedUpdated;
+      _applyWalletImpact(storedUpdated, isAddition: true);
       notifyListeners();
     }
   }
@@ -1480,7 +1689,7 @@ class RinariState extends ChangeNotifier {
     if (wIndex != -1) {
       final current = _wallets[wIndex];
       final currentBalInt = current.balance.round();
-      final itemAmtInt = item.amount.round();
+      final itemAmtInt = item.effectiveWalletAmount;
       int newBalInt = currentBalInt;
       if (item.type == TransactionType.expense) {
         newBalInt = isAddition ? (currentBalInt - itemAmtInt) : (currentBalInt + itemAmtInt);

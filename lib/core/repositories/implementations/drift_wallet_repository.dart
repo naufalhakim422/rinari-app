@@ -106,7 +106,7 @@ class DriftWalletRepository implements WalletRepository {
     final query = db.select(db.walletEntries)..where((t) => t.id.equals(id));
     final row = await query.getSingleOrNull();
     if (row == null) return 0;
-    return _computeBalance(row.id, row.initialBalance);
+    return _computeBalance(row.id, row.initialBalance, journalId: row.journalId);
   }
 
   @override

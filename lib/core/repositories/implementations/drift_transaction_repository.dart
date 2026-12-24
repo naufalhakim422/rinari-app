@@ -70,6 +70,8 @@ class DriftTransactionRepository implements TransactionRepository {
     String? syncStatus,
     String? originalCurrencyCode,
     String? convertedCurrencyCode,
+    int? exchangeRateScaled,
+    int? convertedAmount,
   }) async {
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
     final isNoteFlag = item.isNote || item.type == TransactionType.note;
@@ -80,18 +82,92 @@ class DriftTransactionRepository implements TransactionRepository {
       );
     }
 
+    final existing = await (db.select(db.transactionEntries)
+          ..where((t) => t.id.equals(item.id)))
+        .getSingleOrNull();
+
+    if (existing != null &&
+        existing.walletId != null &&
+        item.walletId.isNotEmpty &&
+        existing.walletId != item.walletId) {
+      final oldWallet = await (db.select(db.walletEntries)
+            ..where((t) => t.id.equals(existing.walletId!)))
+          .getSingleOrNull();
+      final newWallet = await (db.select(db.walletEntries)
+            ..where((t) => t.id.equals(item.walletId)))
+          .getSingleOrNull();
+      if (oldWallet != null &&
+          newWallet != null &&
+          oldWallet.currencyCode.toUpperCase() != newWallet.currencyCode.toUpperCase()) {
+        throw ArgumentError(
+          'TX_WALLET_CURRENCY_MISMATCH: Transaksi tidak dapat dipindahkan antar dompet dengan mata uang berbeda (${oldWallet.currencyCode.toUpperCase()} -> ${newWallet.currencyCode.toUpperCase()}).',
+        );
+      }
+    }
+
+    final String? resolvedOrig =
+        (originalCurrencyCode ?? item.originalCurrencyCode ?? existing?.originalCurrencyCode)?.toUpperCase();
+    final String? resolvedConv =
+        (convertedCurrencyCode ?? item.convertedCurrencyCode ?? existing?.convertedCurrencyCode)?.toUpperCase();
+
+    if (existing != null && item.walletId.isNotEmpty && resolvedConv != null) {
+      final targetWallet = await (db.select(db.walletEntries)
+            ..where((t) => t.id.equals(item.walletId)))
+          .getSingleOrNull();
+      if (targetWallet != null &&
+          targetWallet.currencyCode.toUpperCase() != resolvedConv) {
+        throw ArgumentError(
+          'TX_WALLET_CURRENCY_MISMATCH: Mata uang konversi transaksi ($resolvedConv) tidak cocok dengan dompet sasaran (${targetWallet.currencyCode.toUpperCase()}).',
+        );
+      }
+    }
+
+    final int amt = isNoteFlag ? 0 : item.amount.round();
+    final int resolvedConvAmount;
+    final int? resolvedRateScaled;
+
+    if (isNoteFlag) {
+      resolvedConvAmount = 0;
+      resolvedRateScaled = 100000000;
+    } else if (resolvedOrig != null && resolvedConv != null && resolvedOrig != resolvedConv) {
+      final int? existingAmt = existing?.amount;
+      final int? existingConv = existing?.convertedAmount;
+      final bool hasExplicitConv = convertedAmount != null ||
+          (item.convertedAmount != null && item.convertedAmount != existingConv);
+      if (existingAmt != null && amt != existingAmt && !hasExplicitConv) {
+        throw ArgumentError(
+          'CROSS_CURRENCY_AMOUNT_EDIT_REQUIRES_CONVERTED_AMOUNT: Mengubah nominal transaksi lintas mata uang ($resolvedOrig -> $resolvedConv) memerlukan convertedAmount yang eksplisit.',
+        );
+      }
+      final int? candidateConv = convertedAmount ?? item.convertedAmount ?? existingConv;
+      final int? candidateRate = exchangeRateScaled ?? item.exchangeRateScaled ?? existing?.exchangeRateScaled;
+      if (candidateConv == null || candidateConv <= 0 || candidateRate == null || candidateRate <= 0) {
+        throw ArgumentError(
+          'FX_METADATA_REQUIRED: Transaksi lintas mata uang ($resolvedOrig -> $resolvedConv) wajib mempertahankan convertedAmount dan exchangeRateScaled yang valid.',
+        );
+      }
+      resolvedConvAmount = candidateConv;
+      resolvedRateScaled = candidateRate;
+    } else {
+      resolvedConvAmount = convertedAmount ?? amt;
+      resolvedRateScaled = exchangeRateScaled ?? (existing != null ? 100000000 : null);
+    }
+
     final companion = TransactionEntriesCompanion(
       walletId: Value(item.walletId.isNotEmpty ? item.walletId : null),
       journalId: Value(item.journalId),
       categoryId: Value(item.categoryId.isNotEmpty ? item.categoryId : null),
       type: Value(CategoryMapper.mapTypeToDb(item.type)),
-      amount: Value(isNoteFlag ? 0 : item.amount.round()),
-      convertedAmount: Value(isNoteFlag ? 0 : item.amount.round()),
-      originalCurrencyCode: originalCurrencyCode != null
-          ? Value(originalCurrencyCode.toUpperCase())
+      amount: Value(amt),
+      convertedAmount: Value(resolvedConvAmount),
+      originalCurrencyCode: resolvedOrig != null
+          ? Value(resolvedOrig)
           : const Value.absent(),
-      convertedCurrencyCode: convertedCurrencyCode != null
-          ? Value(convertedCurrencyCode.toUpperCase())
+      convertedCurrencyCode: resolvedConv != null
+          ? Value(isNoteFlag && resolvedOrig != null ? resolvedOrig : resolvedConv)
+          : const Value.absent(),
+      exchangeRateScaled: resolvedRateScaled != null
+          ? Value(resolvedRateScaled)
           : const Value.absent(),
       timestamp: Value(item.timestamp.millisecondsSinceEpoch),
       timezoneName:
@@ -244,13 +320,15 @@ class DriftTransactionRepository implements TransactionRepository {
       '''
       SELECT 
         ? + 
-        COALESCE((SELECT SUM(converted_amount) FROM transactions WHERE wallet_id = ? AND type = 'INCOME' AND is_deleted = 0 AND is_note = 0), 0) - 
-        COALESCE((SELECT SUM(converted_amount) FROM transactions WHERE wallet_id = ? AND type = 'EXPENSE' AND is_deleted = 0 AND is_note = 0), 0) AS current_balance;
+        COALESCE((SELECT SUM(converted_amount) FROM transactions WHERE wallet_id = ? AND journal_id = ? AND type = 'INCOME' AND is_deleted = 0 AND is_note = 0), 0) - 
+        COALESCE((SELECT SUM(converted_amount) FROM transactions WHERE wallet_id = ? AND journal_id = ? AND type = 'EXPENSE' AND is_deleted = 0 AND is_note = 0), 0) AS current_balance;
       ''',
       variables: [
         Variable.withInt(wallet.initialBalance),
         Variable.withString(walletId),
+        Variable.withString(wallet.journalId),
         Variable.withString(walletId),
+        Variable.withString(wallet.journalId),
       ],
       readsFrom: {db.transactionEntries, db.walletEntries},
     ).getSingle();

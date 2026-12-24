@@ -20,6 +20,10 @@ class TransactionMapper {
       timezoneOffsetMinutes: entry.timezoneOffsetMinutes,
       rawInputText: entry.rawInputText,
       isNote: entry.isNote == 1,
+      originalCurrencyCode: entry.originalCurrencyCode,
+      convertedCurrencyCode: entry.convertedCurrencyCode,
+      convertedAmount: entry.isNote == 1 ? 0 : entry.convertedAmount,
+      exchangeRateScaled: entry.exchangeRateScaled,
     );
   }
 
@@ -47,8 +51,8 @@ class TransactionMapper {
     final updatedMs = rawUpdatedMs >= createdMs ? rawUpdatedMs : createdMs;
     final isNoteFlag = domain.isNote || domain.type == TransactionType.note;
 
-    final origCurrency = (originalCurrencyCode ?? 'IDR').toUpperCase();
-    final convCurrency = (convertedCurrencyCode ?? origCurrency).toUpperCase();
+    final origCurrency = (originalCurrencyCode ?? domain.originalCurrencyCode ?? 'IDR').toUpperCase();
+    final convCurrency = (convertedCurrencyCode ?? domain.convertedCurrencyCode ?? origCurrency).toUpperCase();
     final int resolvedOffset = (timezoneOffsetMinutes ??
             domain.timezoneOffsetMinutes ??
             (domain.timestamp.isUtc
@@ -100,8 +104,23 @@ class TransactionMapper {
     }
 
     final amt = domain.amount.round();
-    final convAmt = convertedAmount ?? amt;
-    final rateScaled = exchangeRateScaled ?? (origCurrency == convCurrency ? 100000000 : 100000000);
+    final int? explicitConvAmt = convertedAmount ?? domain.convertedAmount;
+    final int? explicitRateScaled = exchangeRateScaled ?? domain.exchangeRateScaled;
+    final int convAmt;
+    final int rateScaled;
+
+    if (origCurrency == convCurrency) {
+      convAmt = convertedAmount ?? amt;
+      rateScaled = exchangeRateScaled ?? 100000000;
+    } else {
+      if (explicitConvAmt == null || explicitConvAmt <= 0 || explicitRateScaled == null || explicitRateScaled <= 0) {
+        throw ArgumentError(
+          'FX_METADATA_REQUIRED: Transaksi lintas mata uang ($origCurrency -> $convCurrency) wajib menyertakan convertedAmount dan exchangeRateScaled yang valid.',
+        );
+      }
+      convAmt = explicitConvAmt;
+      rateScaled = explicitRateScaled;
+    }
 
     return TransactionEntriesCompanion(
       id: Value(domain.id),

@@ -41,9 +41,23 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
 
   List<Wallet> get _availableWallets {
     final jId = widget.item.journalId;
-    final list = widget.state.allWalletsGlobal.where((w) => w.journalId == jId).toList();
-    if (list.isNotEmpty) return list;
-    return widget.state.wallets;
+    final journalWallets = widget.state.allWalletsGlobal.where((w) => w.journalId == jId).toList();
+    final baseList = journalWallets.isNotEmpty ? journalWallets : widget.state.wallets;
+
+    if (!widget.item.isNote && widget.item.walletId.isNotEmpty) {
+      final sourceCurrency = CurrencyFormatter.extractCurrencyCode(
+        widget.state.getWalletCurrency(widget.item.walletId),
+      ).toUpperCase();
+      final sameCurrencyWallets = baseList
+          .where((w) =>
+              CurrencyFormatter.extractCurrencyCode(w.currency).toUpperCase() ==
+              sourceCurrency)
+          .toList();
+      if (sameCurrencyWallets.isNotEmpty) {
+        return sameCurrencyWallets;
+      }
+    }
+    return baseList;
   }
 
   @override

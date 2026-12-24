@@ -14,6 +14,10 @@ class TransactionItem {
   final int? timezoneOffsetMinutes;
   final String? rawInputText;
   final bool isNote;
+  final String? originalCurrencyCode;
+  final String? convertedCurrencyCode;
+  final int? convertedAmount;
+  final int? exchangeRateScaled;
 
   const TransactionItem({
     required this.id,
@@ -28,7 +32,15 @@ class TransactionItem {
     this.timezoneOffsetMinutes,
     this.rawInputText,
     this.isNote = false,
+    this.originalCurrencyCode,
+    this.convertedCurrencyCode,
+    this.convertedAmount,
+    this.exchangeRateScaled,
   });
+
+  /// Nominal efektif pada mata uang dompet sasaran (satuan integer terkecil).
+  int get effectiveWalletAmount =>
+      (isNote || type == TransactionType.note) ? 0 : (convertedAmount ?? amount.round());
 
   /// Mengembalikan komponen tanggal-jam kalender pada zona waktu saat transaksi dibuat
   /// tanpa bergeser oleh perubahan zona waktu perangkat.
@@ -56,6 +68,10 @@ class TransactionItem {
     int? timezoneOffsetMinutes,
     String? rawInputText,
     bool? isNote,
+    String? originalCurrencyCode,
+    String? convertedCurrencyCode,
+    int? convertedAmount,
+    int? exchangeRateScaled,
   }) {
     return TransactionItem(
       id: id ?? this.id,
@@ -71,6 +87,10 @@ class TransactionItem {
           timezoneOffsetMinutes ?? this.timezoneOffsetMinutes,
       rawInputText: rawInputText ?? this.rawInputText,
       isNote: isNote ?? this.isNote,
+      originalCurrencyCode: originalCurrencyCode ?? this.originalCurrencyCode,
+      convertedCurrencyCode: convertedCurrencyCode ?? this.convertedCurrencyCode,
+      convertedAmount: convertedAmount ?? this.convertedAmount,
+      exchangeRateScaled: exchangeRateScaled ?? this.exchangeRateScaled,
     );
   }
 }
