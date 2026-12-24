@@ -863,7 +863,16 @@ class _ContextFeatureExtractor {
       );
 
   static final RegExp _descriptorLeftTailLatin = RegExp(
-    r'(?:^|[^a-z0-9_])(?:kamar|bilik|nomor|nombor|no|ukuran|size|saiz|kode|kod|code|pin|lantai|tingkat|floor|blok|block|rt|rw|meja|table|kursi|kerusi|chair|seat|gate|jam|pukul|hour|tanggal|tgl|tarikh|date|bulan|month|tahun|year|antrian|urut|absen|plat|seri|versi|version|ver|room|number|num|id|ref|ext)[\s:#.\-\(]*$',
+    r'(?:^|[^a-z0-9_])(?:kamar|bilik|nomor|nombor|no|ukuran|size|saiz|kode|kod|code|pin|lantai|tingkat|floor|blok|block|rt|rw|meja|table|kursi|kerusi|chair|seat|gate|tanggal|tgl|tarikh|date|bulan|month|tahun|year|antrian|urut|absen|plat|seri|versi|version|ver|room|number|num|id|ref|ext)[\s:#.\-\(]*$',
+  );
+  static final RegExp _descriptorLeftTailClockLatin = RegExp(
+    r'(?:^|[^a-z0-9_])(?:jam|pukul|hour)[\s:#.\-\(]*$',
+  );
+  static final RegExp _clockJamGapOnlyRegex = RegExp(
+    r'^\s*(?:jam|hours?)[\s:#.\-\(]*$',
+  );
+  static final RegExp _precededByDurationWordClockRegex = RegExp(
+    r'(?:^|[^a-z0-9_])(?:sejam|(?:satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|sebelas|duabelas|dua\s+belas|setengah|seperempat|beberapa|one|two|three|four|five|six|seven|eight|nine|ten|half|couple\s+of)\s+(?:jam|hours?))[\s:#.\-\(]*$',
   );
   static final RegExp _descriptorLeftTailCjk = RegExp(
     r'(?:第|番号|部屋|サイズ|コード|房间|房号|编号|号码|尺码)[\s:：#.\-]*$',
@@ -873,6 +882,15 @@ class _ContextFeatureExtractor {
   );
   static final RegExp _descriptorRightHeadCjk = RegExp(
     r'^\s*(?:号室|号楼|房间|号|階|番地|番|丁目|年|月|日|時|歳|岁|楼|层|码|点)',
+  );
+  static final RegExp _descriptorRightHeadTemporalDayLatin = RegExp(
+    r'^\s*(?:hari|days?)\s+(?:yang\s+)?(?:lalu|lepas|kemarin|lagi|depan|mendatang|kedepan|ke\s+depan|terakhir|berikutnya|ago|later|from\s+now|before|after)(?=$|[^a-z0-9_])',
+  );
+  static final RegExp _descriptorRightHeadTemporalPeriodLatin = RegExp(
+    r'^\s*(?:minggu|pekan|bulan|tahun|weeks?|months?|years?)(?!\s+ini(?=$|[^a-z0-9_]))(?:\s+(?:yang\s+)?(?:lalu|lepas|kemarin|lagi|depan|mendatang|kedepan|ke\s+depan|terakhir|berikutnya|ago|later|from\s+now|before|after))(?=$|[^a-z0-9_])|^\s*(?:jam|menit|detik|hours?|minutes?|seconds?|hrs?|mins?)(?=$|[^a-z0-9_])',
+  );
+  static final RegExp _descriptorRightHeadTemporalPeriodAr = RegExp(
+    '(?:^|\\s)(?:ايام|يوم|اسابيع|اسبوع|اشهر|شهر|سنوات|سنة|ساعات|ساعة|دقائق|دقيقة)\\s+(?:مضت|ماضية|سابقة|قادمة|قبل|بعد)(?=\$|$_arNotWord)',
   );
 
   static final RegExp _explicitTotalLeftTailLatin = RegExp(
@@ -944,17 +962,55 @@ class _ContextFeatureExtractor {
   static final RegExp _altRightQuestion = RegExp(r'^\s*[?？؟]');
 
   static final RegExp _quantityClassifierHead = RegExp(
-    '^\\s*(?:(?:botol|roti|susu|buah|biji|pcs|pc|pack|pak|dus|kardus|box|kotak|bungkus|bks|gelas|porsi|cup|cups|piring|mangkok|item|items|unit|units|barang|orang|org|lembar|ekor|ikat|kg|gr|gram|liter|ml|meter|stiker|tiket|karcis|paket|bottle|bottles|piece|pieces|boxes|packs|bag|bags|stick|sticks|sticker|stickers|ticket|tickets|book|books|glass|glasses|serving|servings|bread|milk)(?=\$|[^a-z0-9_])|(?:個|本|枚|杯|冊|台|人|つ|袋|箱|回|个|瓶|张|件|盒|双|条|位|份)|(?:زجاجة|حبة|قطعة|قطع|علبة|كيس|كوب|اكواب|كتاب|كتب|تذكرة|تذاكر|وحدة|وحدات|اشخاص|ملصق|ملصقات)(?=\$|$_arNotWord))',
+    '^\\s*(?:(?:botol|roti|susu|buah|biji|pcs|pc|pack|pak|dus|kardus|box|kotak|bungkus|bks|gelas|porsi|cup|cups|piring|mangkok|item|items|unit|units|barang|orang|org|lembar|ekor|ikat|kg|gr|gram|liter|ml|meter|stiker|tiket|karcis|paket|kopi|teh|nasi|mie|mi|bakso|soto|bubur|ayam|bebek|ikan|sate|telur|kue|donat|burger|pizza|sushi|gorengan|jus|air|es|minuman|makanan|snack|jajanan|jajan|baju|kaos|kemeja|celana|jaket|sepatu|sandal|tas|topi|buku|pulpen|pensil|sabun|shampo|sampo|pasta|odol|tisu|tissue|token|voucher|kuota|galon|tabung|lauk|sayur|mangga|apel|jeruk|pisang|bottle|bottles|piece|pieces|boxes|packs|bag|bags|stick|sticks|sticker|stickers|ticket|tickets|book|books|glass|glasses|serving|servings|bread|milk|coffee|coffees|tea|teas|drink|drinks|beverage|beverages|meal|meals|dish|dishes|noodle|noodles|egg|eggs|cake|cakes|donut|donuts|sandwich|sandwiches|shirt|shirts|pant|pants|shoe|shoes|bag|bags|pen|pens|pencil|pencils|snack|snacks|apple|apples)(?=\$|[^a-z0-9_])|(?:個|本|枚|杯|冊|台|人|つ|袋|箱|回|个|瓶|张|件|盒|双|条|位|份)|(?:زجاجة|حبة|قطعة|قطع|علبة|كيس|كوب|اكواب|كتاب|كتب|تذكرة|تذاكر|وحدة|وحدات|اشخاص|ملصق|ملصقات)(?=\$|$_arNotWord))',
   );
   static final RegExp _monetarySlotCueLatin = _latinToken(
     r'harga|price|bayar|pay|paid|total|subtotal|jumlah|diskon|discount|disc|rp|idr|usd|sgd|myr|jpy|sar|eur|rm|nominal|senilai|sebesar|cost|fee|bill|tagihan',
   );
 
-  static bool hasDescriptorCue(String leftKw, String rightKw) {
-    return _descriptorLeftTailLatin.hasMatch(leftKw) ||
+  static bool hasDescriptorCue(
+    String leftKw,
+    String rightKw, {
+    ExtractedAmountCandidate? candidate,
+    String? unboundedLeftKw,
+    bool leftNeighborIsDurationDescriptor = false,
+  }) {
+    if (_descriptorLeftTailLatin.hasMatch(leftKw) ||
         _descriptorLeftTailCjk.hasMatch(leftKw) ||
         _descriptorLeftTailAr.hasMatch(leftKw) ||
-        _descriptorRightHeadCjk.hasMatch(rightKw);
+        _descriptorRightHeadCjk.hasMatch(rightKw)) {
+      return true;
+    }
+    if (_descriptorLeftTailClockLatin.hasMatch(leftKw)) {
+      final bool leftClaimedAsDuration = leftNeighborIsDurationDescriptor &&
+          _clockJamGapOnlyRegex.hasMatch(leftKw);
+      final bool precededByWordDuration = unboundedLeftKw != null &&
+          _precededByDurationWordClockRegex.hasMatch(unboundedLeftKw);
+      if (!leftClaimedAsDuration && !precededByWordDuration) {
+        return true;
+      }
+    }
+    if (candidate != null &&
+        candidate.isValid &&
+        !candidate.isNegative &&
+        !candidate.isPercentage &&
+        candidate.currencySource == ExtractedCurrencySource.none &&
+        candidate.currencyCode == null &&
+        candidate.scale.kind == CandidateScaleKind.none) {
+      final double? val = candidate.normalizedValue;
+      if (val != null && val >= 1.0 && val == val.truncateToDouble()) {
+        if (val <= 366.0 &&
+            _descriptorRightHeadTemporalDayLatin.hasMatch(rightKw)) {
+          return true;
+        }
+        if (val <= 120.0 &&
+            (_descriptorRightHeadTemporalPeriodLatin.hasMatch(rightKw) ||
+                _descriptorRightHeadTemporalPeriodAr.hasMatch(rightKw))) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   static bool hasExplicitTotalCue(
@@ -2235,8 +2291,20 @@ class AmountContextScorer {
         flags.add(ContextFeatureFlag.explicitCurrencyOrScale);
       }
 
-      final bool hasDescriptor =
-          _ContextFeatureExtractor.hasDescriptorCue(leftKw, rightKw);
+      final int? leftPosForDesc = leftNeighborPos[pos];
+      final bool leftNeighborIsDurationDescriptor = leftPosForDesc != null &&
+          hasDescriptorFlags[leftPosForDesc] &&
+          _ContextFeatureExtractor._descriptorRightHeadTemporalPeriodLatin
+              .hasMatch(
+            windows[leftPosForDesc]?.boundedRightKeywordWindow ?? '',
+          );
+      final bool hasDescriptor = _ContextFeatureExtractor.hasDescriptorCue(
+        leftKw,
+        rightKw,
+        candidate: c,
+        unboundedLeftKw: window?.leftKeywordWindow,
+        leftNeighborIsDurationDescriptor: leftNeighborIsDurationDescriptor,
+      );
       hasDescriptorFlags[pos] = hasDescriptor;
       if (hasDescriptor) {
         flags.add(ContextFeatureFlag.descriptorPrefixCue);

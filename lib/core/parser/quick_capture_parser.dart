@@ -508,7 +508,22 @@ class QuickCaptureParser {
   );
 
   static final RegExp _softDelimiterRegex = RegExp(
-    '(?<!$_multiScriptDigitClass)[,，](?!$_multiScriptDigitClass)|[،、]|(?:(?<=^)|(?<=\\s))(?:habis itu|abis itu|setelah itu|selepas itu|and then|after that|kemudian|(?<!(?:hari|minggu|pekan|bulan|tahun|senin|selasa|rabu|kamis|jumat|sabtu|yang)\\s+)lalu|terus|serta|sama|dan|then|plus|and|&)(?=\\s|\$)|(?:それから|そして|あと|然后|接着|还有|并且)|(?:^|[\\s،])وبعدها(?=\\s|\$)|(?:^|[\\s،])ثم(?=\\s|\$)|(?<=[\\s،])و(?=\\s*$_multiScriptDigitClass)',
+    '[,，](?!$_multiScriptDigitClass)|[،、]|(?:(?<=^)|(?<=\\s))(?:habis itu|abis itu|setelah itu|selepas itu|and then|after that|kemudian|(?<!(?:hari|minggu|pekan|bulan|tahun|senin|selasa|rabu|kamis|jumat|sabtu|yang)\\s+)lalu|terus|serta|sama|dan|then|plus|and|&)(?=\\s|\$)|(?:それから|そして|あと|然后|接着|还有|并且)|(?:^|[\\s،])وبعدها(?=\\s|\$)|(?:^|[\\s،])ثم(?=\\s|\$)|(?<=[\\s،])و(?=\\s*$_multiScriptDigitClass)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _commaLeftProtectedTailRegex = RegExp(
+    r'(?:^|\s)(?:bukan|antara|sekitar|kurang\s+lebih|kira-kira)$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _commaRightProtectedHeadRegex = RegExp(
+    r'^(?:atau|or|vs|ataupun|total|grand\s+total|subtotal|jadi|jadinya|sisa|sisanya|diskon|discount|disc|potongan|cashback|hemat)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _verbOnlyCountPrefixRegex = RegExp(
+    r'^(?:(?:saya|sy|aku|gue|gua|gw|tadi|barusan|sudah|udah)\s+)*(?:beli|membeli|beliin|belikan|bayar|membayar|jajan|makan|minum|pesan|pesen|order|ordered|ambil|buy|bought|paid|pay)\s*$',
     caseSensitive: false,
   );
 
@@ -646,6 +661,19 @@ class QuickCaptureParser {
     final c0 = monetaryOrdered[0].candidate;
     final c1 = monetaryOrdered[1].candidate;
     if (c0.end >= c1.start) {
+      return [trimmed];
+    }
+
+    final beforeC0Norm = MultilingualNormalizer.normalizeForKeywordMatch(
+      MultilingualNormalizer.normalizeForParsing(trimmed.substring(0, c0.start)),
+    ).trim();
+    if (c0.currencySource == ExtractedCurrencySource.none &&
+        c0.currencyCode == null &&
+        c0.scale.kind == CandidateScaleKind.none &&
+        c0.normalizedValue != null &&
+        c0.normalizedValue! <= 1000 &&
+        (beforeC0Norm.isEmpty ||
+            _verbOnlyCountPrefixRegex.hasMatch(beforeC0Norm))) {
       return [trimmed];
     }
 
@@ -814,8 +842,23 @@ class QuickCaptureParser {
     int start = 0;
 
     for (final match in matches) {
+      final matchedToken = match.group(0) ?? '';
       final left = clause.substring(start, match.start).trim();
       final effectiveRight = clause.substring(match.end).trim();
+      final bool isCommaLike =
+          matchedToken == ',' || matchedToken == '，' || matchedToken == '،' || matchedToken == '、';
+      if (isCommaLike && left.isNotEmpty && effectiveRight.isNotEmpty) {
+        final leftNorm = MultilingualNormalizer.normalizeForKeywordMatch(
+          MultilingualNormalizer.normalizeForParsing(left),
+        ).trim();
+        final rightNorm = MultilingualNormalizer.normalizeForKeywordMatch(
+          MultilingualNormalizer.normalizeForParsing(effectiveRight),
+        ).trim();
+        if (_commaLeftProtectedTailRegex.hasMatch(leftNorm) ||
+            _commaRightProtectedHeadRegex.hasMatch(rightNorm)) {
+          continue;
+        }
+      }
 
       if (left.isNotEmpty &&
           effectiveRight.isNotEmpty &&

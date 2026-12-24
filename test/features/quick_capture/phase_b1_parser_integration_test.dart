@@ -477,4 +477,154 @@ void main() {
       expect(arParsed.rawSegment, arabicBidi.trim());
     });
   });
+
+  group('Stage A Remediation — BUG-A, BUG-B & BUG-C', () {
+    test('BUG-A: Counted purchases stay single expense without phantom Rp 2 split',
+        () {
+      final kopi = QuickCaptureParser.parse('beli 2 kopi 15000');
+      expect(kopi.length, 1);
+      expect(kopi.single.type, TransactionType.expense);
+      expect(kopi.single.amount, 15000.0);
+      expect(kopi.single.isAmountAmbiguous, isFalse);
+      expect(kopi.single.requiresAmountConfirmation, isFalse);
+      expect(kopi.single.description.toLowerCase(), contains('2 kopi'));
+
+      final bungkus = QuickCaptureParser.parse('beli kopi 2 bungkus 15000');
+      expect(bungkus.length, 1);
+      expect(bungkus.single.type, TransactionType.expense);
+      expect(bungkus.single.amount, 15000.0);
+      expect(bungkus.single.isAmountAmbiguous, isFalse);
+
+      final enCoffee = QuickCaptureParser.parse('buy 2 coffees 10 USD');
+      expect(enCoffee.length, 1);
+      expect(enCoffee.single.amount, 10.0);
+      expect(enCoffee.single.detectedCurrency, 'USD');
+      expect(enCoffee.single.isAmountAmbiguous, isFalse);
+
+      // Even with an unlisted item noun, splitter must NEVER emit a fake Rp 2 item.
+      final unlisted = QuickCaptureParser.parse('beli 2 martabak 15000');
+      expect(unlisted.length, 1);
+      expect(
+        unlisted.single.amount != 2.0 ||
+            unlisted.single.requiresAmountConfirmation,
+        isTrue,
+      );
+    });
+
+    test(
+        'BUG-B: Temporal numbers do not enter candidateAmounts while keeping descriptions & dates intact',
+        () {
+      final ref = DateTime.utc(2026, 6, 15, 7, 0);
+
+      final d2 = QuickCaptureParser.parse(
+        '2 hari lalu beli kopi 15000',
+        referenceNow: ref,
+        referenceTimezoneOffsetMinutes: 420,
+      );
+      expect(d2.length, 1);
+      expect(d2.single.type, TransactionType.expense);
+      expect(d2.single.amount, 15000.0);
+      expect(d2.single.candidateAmounts, isEmpty);
+      expect(d2.single.isAmountAmbiguous, isFalse);
+      expect(d2.single.requiresDateConfirmation, isFalse);
+      expect(d2.single.description.toLowerCase(), contains('2 hari lalu'));
+
+      final w3 = QuickCaptureParser.parse(
+        '3 minggu lalu bayar listrik 250000',
+        referenceNow: ref,
+        referenceTimezoneOffsetMinutes: 420,
+      );
+      expect(w3.length, 1);
+      expect(w3.single.type, TransactionType.expense);
+      expect(w3.single.amount, 250000.0);
+      expect(w3.single.candidateAmounts, isEmpty);
+      expect(w3.single.isAmountAmbiguous, isFalse);
+      expect(w3.single.hasDateAmbiguity, isTrue);
+      expect(w3.single.description.toLowerCase(), contains('3 minggu lalu'));
+
+      final m1 = QuickCaptureParser.parse(
+        '1 bulan lalu beli makan 35000',
+        referenceNow: ref,
+        referenceTimezoneOffsetMinutes: 420,
+      );
+      expect(m1.length, 1);
+      expect(m1.single.type, TransactionType.expense);
+      expect(m1.single.amount, 35000.0);
+      expect(m1.single.candidateAmounts, isEmpty);
+      expect(m1.single.isAmountAmbiguous, isFalse);
+      expect(m1.single.hasDateAmbiguity, isTrue);
+      expect(m1.single.description.toLowerCase(), contains('1 bulan lalu'));
+    });
+
+    test(
+        'BUG-C: Comma after bare amount splits independent items without breaking formatted numbers or B1 relations',
+        () {
+      final ref = DateTime.utc(2026, 6, 15, 7, 0);
+
+      final bareComma = QuickCaptureParser.parse(
+        'Kemarin beli kopi 15000, beli roti 12000',
+        referenceNow: ref,
+        referenceTimezoneOffsetMinutes: 420,
+      );
+      expect(bareComma.length, 2);
+      expect(bareComma.map((e) => e.amount).toList(), [15000.0, 12000.0]);
+      expect(bareComma.every((e) => e.type == TransactionType.expense), isTrue);
+
+      final formattedMulti =
+          QuickCaptureParser.parse('Beli barang 25,000, ongkir 5,000');
+      expect(formattedMulti.length, 2);
+      expect(formattedMulti.map((e) => e.amount).toList(), [25000.0, 5000.0]);
+
+      // B1 relations using optional commas must stay unified in one item.
+      final commaDiscount =
+          QuickCaptureParser.parse('Beli baju 200000, diskon 50000');
+      expect(commaDiscount.length, 1);
+      expect(commaDiscount.single.grossAmount, 200000.0);
+      expect(commaDiscount.single.discountAmount, 50000.0);
+
+      final commaAlt =
+          QuickCaptureParser.parse('Beli tas 300000, atau 350000');
+      expect(commaAlt.length, 1);
+      expect(commaAlt.single.isAmountAmbiguous, isTrue);
+      expect(commaAlt.single.candidateAmounts.map((c) => c.amount).toList(),
+          [300000.0, 350000.0]);
+
+      final commaTotal =
+          QuickCaptureParser.parse('Beli 2 kopi @ 15000, total 30000');
+      expect(commaTotal.length, 1);
+      expect(commaTotal.single.amount, 30000.0);
+    });
+
+    test(
+        'F-STGA-01: Duration jam before amount selects the monetary candidate while clock-time jam stays descriptor',
+        () {
+      final kos = QuickCaptureParser.parse('sewa kos 2 jam 10000');
+      expect(kos.length, 1);
+      expect(kos.single.type, TransactionType.expense);
+      expect(kos.single.amount, 10000.0);
+      expect(kos.single.isAmountAmbiguous, isFalse);
+      expect(kos.single.requiresAmountConfirmation, isFalse);
+
+      final parkir = QuickCaptureParser.parse('parkir 2 jam 5000');
+      expect(parkir.length, 1);
+      expect(parkir.single.type, TransactionType.expense);
+      expect(parkir.single.amount, 5000.0);
+      expect(parkir.single.isAmountAmbiguous, isFalse);
+      expect(parkir.single.requiresAmountConfirmation, isFalse);
+
+      final lapangan = QuickCaptureParser.parse('2 jam sewa lapangan 50000');
+      expect(lapangan.length, 1);
+      expect(lapangan.single.type, TransactionType.expense);
+      expect(lapangan.single.amount, 50000.0);
+      expect(lapangan.single.isAmountAmbiguous, isFalse);
+      expect(lapangan.single.requiresAmountConfirmation, isFalse);
+
+      final clock = QuickCaptureParser.parse('jam 10 beli kopi 15000');
+      expect(clock.length, 1);
+      expect(clock.single.type, TransactionType.expense);
+      expect(clock.single.amount, 15000.0);
+      expect(clock.single.isAmountAmbiguous, isFalse);
+      expect(clock.single.requiresAmountConfirmation, isFalse);
+    });
+  });
 }

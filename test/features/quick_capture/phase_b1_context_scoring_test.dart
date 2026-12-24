@@ -3716,5 +3716,90 @@ void main() {
         }
       }
     });
+
+    test(
+        'Stage A: Right-side temporal counts stay descriptors and countable items classify quantities safely',
+        () {
+      for (final String src in const [
+        '2 hari lalu beli kopi 15000',
+        '3 minggu lalu bayar listrik 250000',
+        '1 bulan lalu beli makan 35000',
+        '3 days ago bought coffee 50000',
+        '2 jam sewa lapangan 50000',
+      ]) {
+        final ContextScoringResult res = AmountContextScorer.extractAndScore(src);
+        expect(res.hasConflict, isFalse, reason: src);
+        expect(res.isAmbiguous, isFalse, reason: src);
+        expect(res.selectedCandidate?.role, CandidateRole.primaryAmount,
+            reason: src);
+        final ScoredAmountCandidate temporalDesc = res.rankedCandidates
+            .firstWhere((c) => c.role == CandidateRole.descriptor);
+        expect(temporalDesc.eligibleForSelection, isFalse, reason: src);
+        expect(temporalDesc.contextRelevance,
+            contains(ContextFeatureFlag.descriptorPrefixCue),
+            reason: src);
+      }
+
+      // Amount followed by 'hari ini' or 'bulan ini' must remain a primary amount.
+      final ContextScoringResult todayAmount =
+          AmountContextScorer.extractAndScore('bayar kopi 15000 hari ini');
+      expect(todayAmount.selectedCandidate?.candidate.normalizedValue, 15000.0);
+      expect(todayAmount.selectedCandidate?.role, CandidateRole.primaryAmount);
+
+      final ContextScoringResult thisMonthAmount =
+          AmountContextScorer.extractAndScore('bayar 50 bulan ini');
+      expect(thisMonthAmount.selectedCandidate?.candidate.normalizedValue, 50.0);
+      expect(
+          thisMonthAmount.selectedCandidate?.role, CandidateRole.primaryAmount);
+
+      // BUG-A: Countable food/drink noun ('kopi') marks quantity without conflict.
+      final ContextScoringResult kopiQty =
+          AmountContextScorer.extractAndScore('beli 2 kopi 15000');
+      expect(kopiQty.hasConflict, isFalse);
+      expect(kopiQty.selectedCandidate?.candidate.normalizedValue, 15000.0);
+      expect(kopiQty.selectedCandidate?.role, CandidateRole.primaryAmount);
+      expect(
+        kopiQty.rankedCandidates
+            .firstWhere((c) => c.candidate.normalizedValue == 2.0)
+            .role,
+        CandidateRole.quantity,
+      );
+
+      // F-STGA-01: Duration 'jam' does not turn the following amount into a clock descriptor,
+      // while genuine clock time ('jam 10') remains protected as descriptor.
+      for (final entry in const <String, double>{
+        'sewa kos 2 jam 10000': 10000.0,
+        'parkir 2 jam 5000': 5000.0,
+        '2 jam sewa lapangan 50000': 50000.0,
+        'sewa kos dua jam 10000': 10000.0,
+      }.entries) {
+        final ContextScoringResult durRes =
+            AmountContextScorer.extractAndScore(entry.key);
+        expect(durRes.hasConflict, isFalse, reason: entry.key);
+        expect(durRes.isAmbiguous, isFalse, reason: entry.key);
+        expect(durRes.selectedCandidate?.candidate.normalizedValue, entry.value,
+            reason: entry.key);
+        expect(durRes.selectedCandidate?.role, CandidateRole.primaryAmount,
+            reason: entry.key);
+      }
+
+      for (final String clockSrc in const [
+        'jam 10 beli kopi 15000',
+        'beli kopi 15000 jam 10',
+      ]) {
+        final ContextScoringResult clockRes =
+            AmountContextScorer.extractAndScore(clockSrc);
+        expect(clockRes.hasConflict, isFalse, reason: clockSrc);
+        expect(clockRes.selectedCandidate?.candidate.normalizedValue, 15000.0,
+            reason: clockSrc);
+        expect(
+          clockRes.rankedCandidates
+              .firstWhere((c) => c.candidate.normalizedValue == 10.0)
+              .role,
+          CandidateRole.descriptor,
+          reason: clockSrc,
+        );
+      }
+    });
   });
 }
