@@ -1,5 +1,12 @@
 import '../models/category_item.dart';
 
+enum NegationKind {
+  none,
+  cancelledAction,
+  notYetOccurred,
+  actorDenial,
+}
+
 /// Hasil analisis arah semantik oleh Local NLU untuk satu segmen Quick Capture.
 class NluDirectionResult {
   final TransactionType type;
@@ -9,6 +16,11 @@ class NluDirectionResult {
   final bool hasDirectionConflict;
   final bool isSelfTransferAmbiguous;
   final String? ambiguityReason;
+  final bool hasNegationSignal;
+  final NegationKind negationKind;
+  final String? negationReason;
+  final bool hasThirdPartyActor;
+  final String? thirdPartyReason;
 
   const NluDirectionResult({
     required this.type,
@@ -18,6 +30,11 @@ class NluDirectionResult {
     this.hasDirectionConflict = false,
     this.isSelfTransferAmbiguous = false,
     this.ambiguityReason,
+    this.hasNegationSignal = false,
+    this.negationKind = NegationKind.none,
+    this.negationReason,
+    this.hasThirdPartyActor = false,
+    this.thirdPartyReason,
   });
 }
 
@@ -79,6 +96,77 @@ class QuickCaptureNlu {
     return lowerText.replaceAll(_terimaKasihMaskRegex, ' ');
   }
 
+  static final RegExp _relativeUnpaidModifierRegex = RegExp(
+    r'(?:^|[^a-z0-9_])(?:yang|yg)\s+belum\s+(?:lunas|dibayar|bayar|selesai|tuntas)(?=$|[^a-z0-9_])',
+    caseSensitive: false,
+  );
+
+  static final RegExp _methodContrastNegationRegex = RegExp(
+    r'(?:^|[^a-z0-9_])bukan\s+(?:pakai\s+|pake\s+|via\s+|lewat\s+)?(?:cash|tunai|uang\s+tunai|gopay|ovo|dana|shopeepay|linkaja|qris|bank|rekening|bca|bri|bni|mandiri|bsi|seabank|jago|jenius|ewallet|e-wallet|transfer|tf|trf|debit|kredit|kartu(?:\s+kredit|\s+debit)?)(?=\s+(?:tapi|tetapi|melainkan|melainkan\s+pakai|pakai|via|lewat|,)|$|[^a-z0-9_])',
+    caseSensitive: false,
+  );
+
+  static final RegExp _cancelledActionRegex = latinTokenRegex(
+    r'batal|dibatalkan|batalkan|tidak\s+jadi|tak\s+jadi|gak\s+jadi|ga\s+jadi|nggak\s+jadi|nga\s+jadi|gajadi|urung|cancel(?:led|ed)?',
+  );
+
+  static final RegExp _notYetOccurredRegex = latinTokenRegex(
+    r'belum\s+(?:sempat\s+|pernah\s+|mau\s+|bisa\s+|jadi\s+)?(?:beli|membeli|beliin|belikan|bayar|membayar|bayarin|bayarkan|menerima|terima|nerima|dapat|dapet|masuk|cair|transfer|tf|trf|kirim|kirimin|kasih|ngasih|beri|memberi|lunasin|lunasi|cicil|balikin|ngembaliin|mengembalikan|dibayar|diterima|dikasih|diberi|dibeli|ditransfer|dikirim)|not\s+yet\s+(?:paid|bought|received|sent|transferred)|haven\x27?t\s+(?:paid|bought|received)|didn\x27?t\s+(?:pay|buy|receive)',
+  );
+
+  static final RegExp _actorDenialRegex = latinTokenRegex(
+    'bukan\\s+$_firstPersonSelfPattern(?:\\s+(?:yang|yg))?\\b|bukan\\s+(?:uang|duit|dana|saldo|milik|punya)\\s+$_firstPersonSelfPattern\\b',
+  );
+
+  static String maskNegatedPaymentMethodContrast(String lowerText) {
+    if (!RegExp(r'\b(?:tapi|tetapi|melainkan)\b', caseSensitive: false)
+        .hasMatch(lowerText)) {
+      return lowerText;
+    }
+    return lowerText
+        .replaceAll(_methodContrastNegationRegex, ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  static bool containsUnclearActorOrTransfer(String maskedLowerText) {
+    return latinTokenRegex(
+      '$_thirdPartyRelationPattern|transfer|tf|trf|kasih|ngasih|beri|memberi|kirim|kirimin|bagi|uang|duit|dana',
+    ).hasMatch(maskedLowerText);
+  }
+
+  static ({NegationKind kind, String reason})? _detectNegation(
+      String maskedText) {
+    final String probe = maskedText
+        .replaceAll(_relativeUnpaidModifierRegex, ' ')
+        .replaceAll(_methodContrastNegationRegex, ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    if (_cancelledActionRegex.hasMatch(probe)) {
+      return (
+        kind: NegationKind.cancelledAction,
+        reason:
+            'Transaksi terdeteksi dibatalkan ("batal/tidak jadi"). Hapus item atau konfirmasi bila tetap ingin dicatat.',
+      );
+    }
+    if (_actorDenialRegex.hasMatch(probe)) {
+      return (
+        kind: NegationKind.actorDenial,
+        reason:
+            'Teks menyatakan pelaku atau sumber dana bukan Anda ("bukan saya"). Hapus item atau konfirmasi kepemilikan transaksi.',
+      );
+    }
+    if (_notYetOccurredRegex.hasMatch(probe)) {
+      return (
+        kind: NegationKind.notYetOccurred,
+        reason:
+            'Transaksi terdeteksi belum terjadi ("belum ..."). Hapus item atau konfirmasi bila sudah terealisasi.',
+      );
+    }
+    return null;
+  }
+
   /// Klasifikasi arah transaksi untuk satu segmen teks yang sudah ternormalisasi.
   static NluDirectionResult classifyDirection({
     required String lowerText,
@@ -86,6 +174,38 @@ class QuickCaptureNlu {
     required bool hasConsumptionExpenseNoun,
   }) {
     final maskedText = maskPolitePhrases(lowerText);
+    final rawResult = _classifyDirectionCore(
+      maskedText: maskedText,
+      textWithoutAmountLower: textWithoutAmountLower,
+      hasConsumptionExpenseNoun: hasConsumptionExpenseNoun,
+    );
+
+    final negation = _detectNegation(maskedText);
+    if (negation != null) {
+      return NluDirectionResult(
+        type: rawResult.type,
+        isAmbiguous: true,
+        isDebtRepayment: false,
+        hasExplicitSignal: false,
+        hasDirectionConflict: rawResult.hasDirectionConflict,
+        isSelfTransferAmbiguous: rawResult.isSelfTransferAmbiguous,
+        ambiguityReason: negation.reason,
+        hasNegationSignal: true,
+        negationKind: negation.kind,
+        negationReason: negation.reason,
+        hasThirdPartyActor: rawResult.hasThirdPartyActor,
+        thirdPartyReason: rawResult.thirdPartyReason,
+      );
+    }
+
+    return rawResult;
+  }
+
+  static NluDirectionResult _classifyDirectionCore({
+    required String maskedText,
+    required String textWithoutAmountLower,
+    required bool hasConsumptionExpenseNoun,
+  }) {
 
     // 1. Cek semantik utang / piutang lintas 6 bahasa sebelum kata kerja generik.
     final hasDebtTermLatin = latinTokenRegex(
@@ -247,9 +367,8 @@ class QuickCaptureNlu {
 
     // 5. Shorthand item konsumsi/tagihan yang tidak ambigu ("Kopi 18k", "Bensin gocap", "Parkir seceng").
     // Catatan: Hanya diizinkan jika tidak mengandung kata ganti orang/relasi/transfer yang belum jelas.
-    final hasUnclearActorOrTransferWord = latinTokenRegex(
-      '$_thirdPartyRelationPattern|transfer|tf|trf|kasih|ngasih|beri|memberi|kirim|kirimin|bagi|uang|duit|dana',
-    ).hasMatch(maskedText);
+    final hasUnclearActorOrTransferWord =
+        containsUnclearActorOrTransfer(maskedText);
 
     if (hasConsumptionExpenseNoun && !hasUnclearActorOrTransferWord) {
       return const NluDirectionResult(
@@ -261,10 +380,14 @@ class QuickCaptureNlu {
     }
 
     // 6. Tidak ada sinyal arah yang dapat dipastikan -> WAJIB AMBIGU (hilangkan silent Expense fallback).
+    final bool mentionsThirdParty =
+        latinTokenRegex(_thirdPartyRelationPattern).hasMatch(maskedText);
     final cleanedProbe = textWithoutAmountLower.replaceAll(RegExp(r'[\s.,;!?。、؛،-]+'), '');
     final reason = cleanedProbe.isEmpty
         ? 'Input hanya berisi nominal tanpa keterangan. Pilih Pengeluaran atau Pemasukan.'
-        : 'Arah transaksi tidak dapat dipastikan dari teks ini. Pilih Pengeluaran atau Pemasukan.';
+        : (mentionsThirdParty
+            ? 'Transaksi menyebut pihak lain tanpa kejelasan aliran dana. Pilih Pengeluaran atau Pemasukan.'
+            : 'Arah transaksi tidak dapat dipastikan dari teks ini. Pilih Pengeluaran atau Pemasukan.');
 
     return NluDirectionResult(
       type: TransactionType.expense,
@@ -272,6 +395,8 @@ class QuickCaptureNlu {
       isDebtRepayment: false,
       hasExplicitSignal: false,
       ambiguityReason: reason,
+      hasThirdPartyActor: mentionsThirdParty,
+      thirdPartyReason: mentionsThirdParty ? reason : null,
     );
   }
 
@@ -378,13 +503,16 @@ class QuickCaptureNlu {
       ).hasMatch(maskedText);
 
       if (explicitOtherRecipientAfterVerb) {
+        const reason =
+            'Pemberian dana melibatkan dua pihak lain. Konfirmasi apakah transaksi ini memengaruhi saldo Anda.';
         return const NluDirectionResult(
           type: TransactionType.expense,
           isAmbiguous: true,
           isDebtRepayment: false,
           hasExplicitSignal: false,
-          ambiguityReason:
-              'Pemberian dana melibatkan dua pihak lain. Konfirmasi apakah transaksi ini memengaruhi saldo Anda.',
+          ambiguityReason: reason,
+          hasThirdPartyActor: true,
+          thirdPartyReason: reason,
         );
       }
 
@@ -436,6 +564,50 @@ class QuickCaptureNlu {
       );
     }
 
+    // G. Aktor pihak ke-3 menerima atau membelanjakan uang tanpa kepemilikan pengguna (D-1)
+    final bool hasExplicitUserFunding = latinTokenRegex(
+          '(?:pakai|pake|dari|menggunakan)\\s+(?:uang|duit|dana|saldo|dompet|rekening|rek|kartu)\\s+$_firstPersonSelfPattern',
+        ).hasMatch(maskedText) ||
+        RegExp(
+          '(?:^|(?:,|;|\\b(?:terus|lalu|kemudian|dan|habis\\s+itu|tadi|kemarin))\\s+)$_firstPersonSelfPattern\\s+(?:bayarin|bayarkan|beliin|belikan|traktir|nraktir)\\b',
+        ).hasMatch(maskedText);
+
+    if (!hasExplicitUserFunding) {
+      final thirdPartyReceiveRegex = RegExp(
+        '(?:^|[^a-z0-9_])(?:$_thirdPartyRelationPattern)(?:\\s+$_possessiveSelfPattern)?\\s+(?:(?:sudah|udah|baru|telah|tadi|kemarin|pagi|siang|sore|malam|juga|just|already)\\s+)*(?:menerima|terima|nerima|dapat|dapet|diterima|didapat|gajian|receive[sd]?|received|got\\s+paid|earn(?:ed)?)(?=\$|[^a-z0-9_])',
+      );
+      if (thirdPartyReceiveRegex.hasMatch(maskedText)) {
+        const reason =
+            'Penerimaan dana dilakukan oleh pihak lain. Konfirmasi apakah transaksi memengaruhi dompet Anda.';
+        return const NluDirectionResult(
+          type: TransactionType.income,
+          isAmbiguous: true,
+          isDebtRepayment: false,
+          hasExplicitSignal: false,
+          ambiguityReason: reason,
+          hasThirdPartyActor: true,
+          thirdPartyReason: reason,
+        );
+      }
+
+      final thirdPartySpendRegex = RegExp(
+        '(?:^|[^a-z0-9_])(?:$_thirdPartyRelationPattern)(?:\\s+$_possessiveSelfPattern)?\\s+(?:(?:sudah|udah|baru|telah|tadi|kemarin|pagi|siang|sore|malam|juga|just|already)\\s+)*(?:beli|membeli|bought|buy|bayar|membayar|paid|pay|jajan|belanja|shopping|makan|minum|ngopi|pesan|pesen|order(?:ed)?|sewa|rent|spent|spend|habis(?:kan)?)(?=\$|[^a-z0-9_])',
+      );
+      if (thirdPartySpendRegex.hasMatch(maskedText)) {
+        const reason =
+            'Transaksi dilakukan oleh pihak lain. Konfirmasi apakah dibayar dari dompet Anda.';
+        return const NluDirectionResult(
+          type: TransactionType.expense,
+          isAmbiguous: true,
+          isDebtRepayment: false,
+          hasExplicitSignal: false,
+          ambiguityReason: reason,
+          hasThirdPartyActor: true,
+          thirdPartyReason: reason,
+        );
+      }
+    }
+
     return null;
   }
 
@@ -470,7 +642,7 @@ class QuickCaptureNlu {
   static bool _hasExpenseToken(String maskedText) {
     final latinExpense = containsAnyLatinToken(maskedText, const [
       // ID / MS
-      r'beli', r'membeli', r'beliin', r'belikan', r'bayar', r'membayar', r'bayarin', r'jajan',
+      r'beli', r'membeli', r'beliin', r'belikan', r'bayar', r'membayar', r'bayarin', r'bayarkan', r'jajan',
       r'makan', r'minum', r'keluar', r'pengeluaran', r'belanja', r'perbelanjaan', r'nongkrong',
       r'ngopi', r'habis', r'habiskan', r'sewa', r'menyewa', r'tagihan', r'traktir', r'nraktir',
       r'kepotong', r'potongan', r'langganan', r'subscribe', r'servis', r'cicil', r'cicilan',

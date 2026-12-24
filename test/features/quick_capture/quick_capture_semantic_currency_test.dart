@@ -116,6 +116,9 @@ void main() {
       expect(items[0].detectedCurrency, 'IDR');
 
       expect(items[1].type, TransactionType.expense);
+      expect(items[1].isAmbiguous, isTrue);
+      expect(items[1].hasThirdPartyActor, isTrue);
+      expect(items[1].requiresDirectionConfirmation, isTrue);
       expect(items[1].amount, 60000.0);
       expect(items[1].detectedCurrency, 'IDR');
       expect(items[1].categoryId, 'food');
@@ -253,7 +256,21 @@ void main() {
       final titleWidget = tester.widget<Text>(find.textContaining('Temen gua').first);
       expect(titleWidget.style?.color, RinariColors.darkPrimaryInk);
 
-      // Save -> must credit +1,000,000 and debit -60,000 on Kas Cash IDR ONLY; JPY wallet untouched
+      // Decision D-1: item 2 ("istri gua beli makanan 60 ribu") requires confirmation before save
+      expect(find.textContaining('Perlu Konfirmasi Arah'), findsOneWidget);
+      await tester.tap(find.text('Simpan 2 Catatan'));
+      await tester.pumpAndSettle();
+      expect(
+        state.allWalletsGlobal.firstWhere((w) => w.id == 'w_b_idr_cash').balance,
+        5560000,
+      );
+
+      // Confirm third-party item as Pengeluaran, then save -> credits +1,000,000 and debits -60,000
+      await tester.ensureVisible(find.text('Pengeluaran').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pengeluaran').last);
+      await tester.pumpAndSettle();
+
       await tester.tap(find.text('Simpan 2 Catatan'));
       await tester.pumpAndSettle();
 

@@ -5,6 +5,7 @@ import 'amount_candidate_extractor.dart';
 import 'amount_context_scorer.dart';
 import 'multilingual_normalizer.dart';
 import 'quick_capture_nlu.dart';
+export 'quick_capture_nlu.dart' show NegationKind;
 import 'relative_date_resolver.dart';
 export 'relative_date_resolver.dart' show DateSource, DatePrecision;
 
@@ -111,6 +112,11 @@ class ParsedItem {
   final int? referenceTimezoneOffsetMinutes;
   final String? referenceTimezoneName;
   final DateTime? suggestedDate;
+  final bool hasNegationSignal;
+  final NegationKind negationKind;
+  final String? negationReason;
+  final bool hasThirdPartyActor;
+  final String? thirdPartyReason;
 
   ParsedItem({
     required this.description,
@@ -157,6 +163,11 @@ class ParsedItem {
     this.referenceTimezoneOffsetMinutes,
     this.referenceTimezoneName,
     this.suggestedDate,
+    this.hasNegationSignal = false,
+    this.negationKind = NegationKind.none,
+    this.negationReason,
+    this.hasThirdPartyActor = false,
+    this.thirdPartyReason,
   }) : _candidateAmounts = candidateAmounts.isEmpty
             ? const <AmountCandidate>[]
             : List<AmountCandidate>.unmodifiable(candidateAmounts);
@@ -188,6 +199,19 @@ class ParsedItem {
   bool get requiresDateConfirmation =>
       !_isNoteItem &&
       (hasDateAmbiguity || isFutureDate || resolvedDate == null);
+
+  /// True apabila segmen terdeteksi mengandung negasi (batal, belum terjadi, atau bukan pelaku).
+  bool get requiresNegationConfirmation =>
+      !_isNoteItem &&
+      (hasNegationSignal || negationKind != NegationKind.none);
+
+  /// True apabila item masih tertahan oleh salah satu gerbang keselamatan Quick Capture.
+  bool get hasPendingConfirmationGate =>
+      !_isNoteItem &&
+      (requiresDirectionConfirmation ||
+          requiresAmountConfirmation ||
+          requiresDateConfirmation ||
+          requiresNegationConfirmation);
 
   /// Memperbarui arah transaksi (Expense/Income) tanpa menghapus metadata
   /// maupun status konfirmasi nominal (Amount Gate).
@@ -283,6 +307,13 @@ class ParsedItem {
     String? referenceTimezoneName,
     DateTime? suggestedDate,
     bool clearSuggestedDate = false,
+    bool? hasNegationSignal,
+    NegationKind? negationKind,
+    String? negationReason,
+    bool clearNegationReason = false,
+    bool? hasThirdPartyActor,
+    String? thirdPartyReason,
+    bool clearThirdPartyReason = false,
   }) {
     final nextCandidates = clearCandidateAmounts
         ? const <AmountCandidate>[]
@@ -363,6 +394,15 @@ class ParsedItem {
           referenceTimezoneName ?? this.referenceTimezoneName,
       suggestedDate:
           clearSuggestedDate ? null : (suggestedDate ?? this.suggestedDate),
+      hasNegationSignal: hasNegationSignal ?? this.hasNegationSignal,
+      negationKind: negationKind ?? this.negationKind,
+      negationReason: clearNegationReason
+          ? null
+          : (negationReason ?? this.negationReason),
+      hasThirdPartyActor: hasThirdPartyActor ?? this.hasThirdPartyActor,
+      thirdPartyReason: clearThirdPartyReason
+          ? null
+          : (thirdPartyReason ?? this.thirdPartyReason),
     );
   }
 }
@@ -422,65 +462,329 @@ class QuickCaptureParser {
 
     // Pertahankan teks segmen asli (sebelum normalisasi global) agar span UTF-16
     // dari AmountCandidateExtractor & AmountContextScorer menunjuk ke string yang sama persis.
-    final segments = _splitSegments(trimmed);
+    final hardClauses = _splitHardClauses(trimmed);
     final results = <ParsedItem>[];
     RelativeDateResolution? inheritedContext;
 
-    for (final segment in segments) {
-      final RelativeDateResolution clauseDate =
-          RelativeDateResolver.resolveClause(
-        segment,
-        referenceNow: effectiveNow,
-        referenceTimezoneOffsetMinutes: effectiveOffsetMin,
-        referenceTimezoneName: effectiveTzName,
-      );
-      final RelativeDateResolution effectiveDateResolution;
-      if (clauseDate.hasExplicitExpression) {
-        effectiveDateResolution = clauseDate;
-        inheritedContext = clauseDate;
-      } else if (inheritedContext != null) {
-        effectiveDateResolution = inheritedContext.asInheritedFromClause();
-      } else {
-        effectiveDateResolution = clauseDate;
+    for (final hardClause in hardClauses) {
+      final softSegments = _splitSoftSegmentsInClause(hardClause);
+      final clauseItems = <ParsedItem>[];
+
+      for (final segment in softSegments) {
+        final RelativeDateResolution clauseDate =
+            RelativeDateResolver.resolveClause(
+          segment,
+          referenceNow: effectiveNow,
+          referenceTimezoneOffsetMinutes: effectiveOffsetMin,
+          referenceTimezoneName: effectiveTzName,
+        );
+        final RelativeDateResolution effectiveDateResolution;
+        if (clauseDate.hasExplicitExpression) {
+          effectiveDateResolution = clauseDate;
+          inheritedContext = clauseDate;
+        } else if (inheritedContext != null) {
+          effectiveDateResolution = inheritedContext.asInheritedFromClause();
+        } else {
+          effectiveDateResolution = clauseDate;
+        }
+
+        clauseItems.add(
+          _parseSingleSegment(
+            segment,
+            dateResolution: effectiveDateResolution,
+          ),
+        );
       }
 
-      final parsed = _parseSingleSegment(
-        segment,
-        dateResolution: effectiveDateResolution,
-      );
-      results.add(parsed);
+      results.addAll(_applySoftContextCarryover(clauseItems));
     }
 
     return results;
   }
 
-  static List<String> _splitSegments(String text) {
+  static final RegExp _hardDelimiterRegex = RegExp(
+    r'(?<!\b(?:rp|no|dr|mr|mrs))\.(?=\s+\S)|;(?=\s+\S)|[。；！؛](?=\s*\S)|\r?\n+',
+    caseSensitive: false,
+  );
+
+  static final RegExp _softDelimiterRegex = RegExp(
+    '(?<!$_multiScriptDigitClass)[,，](?!$_multiScriptDigitClass)|[،、]|(?:(?<=^)|(?<=\\s))(?:habis itu|abis itu|setelah itu|selepas itu|and then|after that|kemudian|(?<!(?:hari|minggu|pekan|bulan|tahun|senin|selasa|rabu|kamis|jumat|sabtu|yang)\\s+)lalu|terus|serta|sama|dan|then|plus|and|&)(?=\\s|\$)|(?:それから|そして|あと|然后|接着|还有|并且)|(?:^|[\\s،])وبعدها(?=\\s|\$)|(?:^|[\\s،])ثم(?=\\s|\$)|(?<=[\\s،])و(?=\\s*$_multiScriptDigitClass)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _contrastDelimiterRegex = RegExp(
+    r'(?:(?<=^)|(?<=\s))(?:tapi|tetapi|namun)(?=\s|$)',
+    caseSensitive: false,
+  );
+
+  static final RegExp _protectedB1SplitterBlockRegex = RegExp(
+    r'[@×%]|(?:^|\s)x\s*\d|\d\s*x(?:\s|$)|\b(?:masing-masing|masing\s+masing|each|apiece|harga\s+satuan|satuan|diskon|potongan|discount|disc|cashback|hemat|potong|total|grand\s+total|subtotal|sejumlah|jumlah|jadi|jadinya|sisa|sisanya|tersisa|atau|ataupun|vs|setara|sama\s+dengan)\b|\d\s*/\s*\d|(?:rb|ribu|jt|juta|k|\d)\s*[-–—]\s*\d',
+    caseSensitive: false,
+  );
+
+  static final RegExp _implicitActionStartTokenRegex = RegExp(
+    r'^(?:beli|membeli|beliin|belikan|bayar|membayar|bayarin|bayarkan|jajan|makan|minum|ngopi|pesan|pesen|belanja|sewa|terima|menerima|nerima|dapat|dapet|gaji|gajian|bonus|transfer|tf|trf|kasih|ngasih|beri|memberi|kirim|kirimin|bought|buy|paid|pay|spent|spend|received|receive|pagi|siang|sore|malam|besok|esok|kemarin|lusa|hari\s+ini|tadi|tomorrow|yesterday|today)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _implicitDistinctItemNounStartRegex = RegExp(
+    r'^(?:air|listrik|wifi|internet|pulsa|parkir|tol|bensin|bbm|ongkir|kopi|teh|roti|nasi|bakso|warteg|obat|kos|sewa)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _implicitActionOrItemCueRegex = RegExp(
+    r'\b(?:beli|membeli|bayar|membayar|jajan|makan|minum|ngopi|belanja|sewa|terima|menerima|dapat|gaji|bonus|transfer|tf|trf|listrik|air|kopi|teh|roti|nasi|bakso|bubur|warteg|bensin|parkir|tol|kos|pulsa|wifi|internet|obat|bought|buy|paid|pay|spent|spend|received|receive)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _trailingNegationAfterAmountRegex = RegExp(
+    r'^\s+(?:batal|dibatalkan|tidak\s+jadi|tak\s+jadi|nggak\s+jadi|gak\s+jadi|ga\s+jadi|gajadi|urung)\b',
+    caseSensitive: false,
+  );
+
+  static List<String> _splitHardClauses(String text) {
     // 1. Pisahkan kalimat berdasarkan pemisah struktural multi-bahasa (titik/titik koma diikuti teks baru, pemisah kalimat CJK/Arab, newline).
     // Titik akhir kalimat tunggal tetap dipertahankan agar Financial Note tidak berubah bentuk.
-    final hardDelimiter = RegExp(
-      r'(?<!\b(?:rp|no|dr|mr|mrs))\.(?=\s+\S)|;(?=\s+\S)|[。；！؛](?=\s*\S)|\r?\n+',
-      caseSensitive: false,
-    );
-    final primaryClauses = text
-        .split(hardDelimiter)
+    return text
+        .split(_hardDelimiterRegex)
         .map((c) => c.trim())
         .where((c) => c.isNotEmpty)
         .toList();
+  }
 
+  static List<String> _splitSoftSegmentsInClause(String clause) {
+    final softChunks = _splitClauseByConjunctions(clause, _softDelimiterRegex);
+    final contrastExpanded = <String>[];
+    for (final chunk in softChunks) {
+      contrastExpanded.addAll(_splitByContrastIfSeparateActions(chunk));
+    }
     final finalSegments = <String>[];
-    // 2. Di dalam setiap klausa, pisahkan pada koma non-angka (ASCII `,`, Arab `،`, CJK `、`) atau konjungsi naratif lintas bahasa
-    // HANYA jika kedua sisi memuat sinyal nominal transaksi nyata (guard OQ-1 mencegah "2 roti dan 3 susu 10000" terpecah).
-    final softDelimiterRegex = RegExp(
-      '(?<!$_multiScriptDigitClass)[,，](?!$_multiScriptDigitClass)|[،、]|(?:(?<=^)|(?<=\\s))(?:habis itu|abis itu|setelah itu|selepas itu|and then|after that|kemudian|(?<!(?:hari|minggu|pekan|bulan|tahun|senin|selasa|rabu|kamis|jumat|sabtu|yang)\\s+)lalu|terus|serta|sama|dan|then|plus|and|&)(?=\\s|\$)|(?:それから|そして|あと|然后|接着|还有|并且)|(?:^|[\\s،])وبعدها(?=\\s|\$)|(?:^|[\\s،])ثم(?=\\s|\$)|(?<=[\\s،])و(?=\\s*$_multiScriptDigitClass)',
-      caseSensitive: false,
-    );
+    for (final segment in contrastExpanded) {
+      finalSegments.addAll(_splitImplicitMultiActionSegment(segment));
+    }
+    return finalSegments.where((s) => s.trim().isNotEmpty).toList();
+  }
 
-    for (final clause in primaryClauses) {
-      finalSegments
-          .addAll(_splitClauseByConjunctions(clause, softDelimiterRegex));
+  static List<String> _splitByContrastIfSeparateActions(String clause) {
+    final matches = _contrastDelimiterRegex.allMatches(clause).toList();
+    if (matches.isEmpty) return [clause];
+
+    final segments = <String>[];
+    int start = 0;
+
+    for (final match in matches) {
+      final left = clause.substring(start, match.start).trim();
+      final right = clause.substring(match.end).trim();
+      if (left.isEmpty || right.isEmpty) continue;
+
+      final leftLower = MultilingualNormalizer.normalizeForKeywordMatch(
+        MultilingualNormalizer.normalizeForParsing(left),
+      );
+      final rightLower = MultilingualNormalizer.normalizeForKeywordMatch(
+        MultilingualNormalizer.normalizeForParsing(right),
+      );
+
+      if (RegExp(r'\b(?:bukan|diskon|potongan|off|atau)\s*$')
+              .hasMatch(leftLower) ||
+          RegExp(r'^(?:diskon|potongan|jadi|jadinya|off)\b')
+              .hasMatch(rightLower)) {
+        continue;
+      }
+
+      final rightStartsWithActionOrTime =
+          _implicitActionStartTokenRegex.hasMatch(rightLower) ||
+              _implicitDistinctItemNounStartRegex.hasMatch(rightLower);
+      if (rightStartsWithActionOrTime &&
+          _hasSelectableMonetarySignal(left) &&
+          _hasSelectableMonetarySignal(right)) {
+        segments.add(left);
+        start = match.end;
+      }
     }
 
-    return finalSegments.where((s) => s.trim().isNotEmpty).toList();
+    final tail = clause.substring(start).trim();
+    if (tail.isNotEmpty) {
+      segments.add(tail);
+    }
+    return segments;
+  }
+
+  static List<String> _splitImplicitMultiActionSegment(String segment) {
+    final trimmed = segment.trim();
+    if (trimmed.isEmpty) return const [];
+    if (_protectedB1SplitterBlockRegex.hasMatch(trimmed)) {
+      return [trimmed];
+    }
+
+    final extracted = AmountCandidateExtractor.extract(trimmed);
+    if (extracted.length < 2) return [trimmed];
+    final scoring = AmountContextScorer.score(
+      sourceText: trimmed,
+      candidates: extracted,
+    );
+    if (scoring.candidateRelations.isNotEmpty) {
+      return [trimmed];
+    }
+
+    final monetaryOrdered = scoring.rankedCandidates
+        .where(
+          (ScoredAmountCandidate s) =>
+              s.isValid &&
+              !s.candidate.isPercentage &&
+              s.role != CandidateRole.quantity &&
+              s.role != CandidateRole.descriptor &&
+              s.role != CandidateRole.discountAmount &&
+              s.role != CandidateRole.percentageDiscount,
+        )
+        .toList()
+      ..sort((a, b) => a.candidate.start.compareTo(b.candidate.start));
+
+    if (monetaryOrdered.length < 2) {
+      return [trimmed];
+    }
+
+    final c0 = monetaryOrdered[0].candidate;
+    final c1 = monetaryOrdered[1].candidate;
+    if (c0.end >= c1.start) {
+      return [trimmed];
+    }
+
+    int splitPos = c0.end;
+    final tailAfterFirst = trimmed.substring(c0.end, c1.start);
+    final trailingNeg = _trailingNegationAfterAmountRegex.firstMatch(tailAfterFirst);
+    if (trailingNeg != null) {
+      splitPos = c0.end + trailingNeg.end;
+    }
+
+    final gapRaw = trimmed.substring(splitPos, c1.start);
+    final gapNorm = MultilingualNormalizer.normalizeForKeywordMatch(
+      MultilingualNormalizer.normalizeForParsing(gapRaw),
+    ).trim();
+    if (gapNorm.isEmpty) {
+      return [trimmed];
+    }
+
+    final leftRaw = trimmed.substring(0, splitPos).trim();
+    final rightRaw = trimmed.substring(splitPos).trim();
+    final leftNorm = MultilingualNormalizer.normalizeForKeywordMatch(
+      MultilingualNormalizer.normalizeForParsing(leftRaw),
+    );
+
+    final bool leftHasActionOrItem = _implicitActionOrItemCueRegex.hasMatch(leftNorm);
+    final bool hasActionOrTimeGap =
+        leftHasActionOrItem && _implicitActionStartTokenRegex.hasMatch(gapNorm);
+    final bool hasDistinctBillPairGap = leftHasActionOrItem &&
+        _implicitDistinctItemNounStartRegex.hasMatch(gapNorm) &&
+        !RegExp(r'\b(?:dari|ke|pakai|pake|via|per|untuk)\b').hasMatch(gapNorm);
+
+    if ((hasActionOrTimeGap || hasDistinctBillPairGap) &&
+        _hasSelectableMonetarySignal(leftRaw) &&
+        _hasSelectableMonetarySignal(rightRaw)) {
+      return [
+        leftRaw,
+        ..._splitImplicitMultiActionSegment(rightRaw),
+      ];
+    }
+
+    return [trimmed];
+  }
+
+  static List<ParsedItem> _applySoftContextCarryover(List<ParsedItem> items) {
+    if (items.length <= 1) return items;
+
+    final updated = List<ParsedItem>.from(items);
+
+    // 1. Direction carryover terbatas untuk klausa elipsis tanpa sinyal aktor/negasi sendiri.
+    TransactionType? activeDirection;
+    for (int i = 0; i < updated.length; i++) {
+      final item = updated[i];
+      if (item.isNote) {
+        activeDirection = null;
+        continue;
+      }
+
+      if (item.hasNegationSignal ||
+          item.hasThirdPartyActor ||
+          item.hasDirectionConflict ||
+          item.isSelfTransferAmbiguous) {
+        activeDirection = null;
+        continue;
+      }
+
+      if (!item.isAmbiguous &&
+          item.confidence >= ParsedItem.confidenceConfirmationThreshold) {
+        activeDirection = item.type;
+        continue;
+      }
+
+      if (item.isAmbiguous &&
+          activeDirection != null &&
+          !item.isAmountAmbiguous &&
+          !item.hasCurrencyAmbiguity &&
+          item.amount.isFinite &&
+          item.amount > 0) {
+        final normMatch = MultilingualNormalizer.normalizeForKeywordMatch(
+          MultilingualNormalizer.normalizeForParsing(item.rawSegment),
+        );
+        if (QuickCaptureNlu.containsUnclearActorOrTransfer(
+            QuickCaptureNlu.maskPolitePhrases(normMatch))) {
+          activeDirection = null;
+          continue;
+        }
+        final nextCategory = reclassifyCategoryForType(
+          item.rawSegment,
+          activeDirection,
+        );
+        updated[i] = item.copyWith(
+          type: activeDirection,
+          categoryId: nextCategory,
+          isAmbiguous: false,
+          clearAmbiguityReason: true,
+          confidence: 0.80,
+        );
+      } else if (item.isAmbiguous) {
+        activeDirection = null;
+      }
+    }
+
+    // 2. Payment method & provider carryover dalam satu soft clause hanya jika tunggal & tanpa konflik.
+    final bool clauseHasPaymentConflict = updated.any(
+      (item) => item.hasPaymentMethodConflict || item.isSelfTransferAmbiguous,
+    );
+    if (!clauseHasPaymentConflict) {
+      final signatures = <({WalletType? method, String? cue})>{};
+      for (final item in updated) {
+        if (item.isNote || item.hasNegationSignal || item.hasThirdPartyActor) {
+          continue;
+        }
+        if (item.paymentMethod != null || item.paymentProviderCue != null) {
+          signatures.add(
+            (method: item.paymentMethod, cue: item.paymentProviderCue),
+          );
+        }
+      }
+
+      if (signatures.length == 1) {
+        final sig = signatures.single;
+        for (int i = 0; i < updated.length; i++) {
+          final item = updated[i];
+          if (item.isNote ||
+              item.hasNegationSignal ||
+              item.hasThirdPartyActor ||
+              item.isAmbiguous) {
+            continue;
+          }
+          if (item.paymentMethod == null && item.paymentProviderCue == null) {
+            updated[i] = item.copyWith(
+              paymentMethod: sig.method,
+              paymentProviderCue: sig.cue,
+            );
+          }
+        }
+      }
+    }
+
+    return updated;
   }
 
   static bool _hasSelectableMonetarySignal(String clause) {
@@ -702,6 +1006,11 @@ class QuickCaptureParser {
           dateResolution.referenceTimezoneOffsetMinutes,
       referenceTimezoneName: dateResolution.referenceTimezoneName,
       suggestedDate: dateResolution.suggestedDate,
+      hasNegationSignal: direction.hasNegationSignal,
+      negationKind: direction.negationKind,
+      negationReason: direction.negationReason,
+      hasThirdPartyActor: direction.hasThirdPartyActor,
+      thirdPartyReason: direction.thirdPartyReason,
     );
   }
 
@@ -1757,9 +2066,13 @@ class QuickCaptureParser {
     required String rawCasePreserved,
     required bool isSelfTransfer,
   }) {
+    final String paymentProbeLower =
+        QuickCaptureNlu.maskNegatedPaymentMethodContrast(lowerNormalized);
+    final String paymentProbeRaw =
+        QuickCaptureNlu.maskNegatedPaymentMethodContrast(rawCasePreserved);
     final signals = _scanPaymentSignals(
-      lowerNormalized,
-      rawCasePreserved: rawCasePreserved,
+      paymentProbeLower,
+      rawCasePreserved: paymentProbeRaw,
     );
 
     final bool hasBankSpecific =

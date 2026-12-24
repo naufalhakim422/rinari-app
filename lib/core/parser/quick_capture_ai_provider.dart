@@ -278,6 +278,8 @@ class HybridQuickCaptureEngine {
         item.hasCurrencyAmbiguity ||
         item.requiresAmountConfirmation ||
         item.requiresDateConfirmation ||
+        item.hasNegationSignal ||
+        item.hasThirdPartyActor ||
         item.dateSource != DateSource.defaultToday ||
         item.hasUnsupportedFraction ||
         item.hasPercentageDiscount ||
@@ -365,6 +367,8 @@ class HybridQuickCaptureEngine {
     // Also preserve local payment conflicts, provider cues, and self-transfer ambiguity.
     final bool allowAiDirectionContext = !forceMonetaryClarification &&
         !localItem.isSelfTransferAmbiguous &&
+        !localItem.hasNegationSignal &&
+        !localItem.hasThirdPartyActor &&
         localItem.isAmbiguous &&
         !aiItem.isAmbiguous &&
         !aiItem.isNote;
@@ -430,6 +434,11 @@ class HybridQuickCaptureEngine {
       referenceTimezoneOffsetMinutes: localItem.referenceTimezoneOffsetMinutes,
       referenceTimezoneName: localItem.referenceTimezoneName,
       suggestedDate: localItem.suggestedDate,
+      hasNegationSignal: localItem.hasNegationSignal,
+      negationKind: localItem.negationKind,
+      negationReason: localItem.negationReason,
+      hasThirdPartyActor: localItem.hasThirdPartyActor,
+      thirdPartyReason: localItem.thirdPartyReason,
       isAmountAmbiguous: keepLocalAmountDispute || localItem.isAmountAmbiguous,
       amountAmbiguityReason: disagreementReason,
       clearAmountAmbiguityReason:
@@ -607,6 +616,13 @@ class HybridQuickCaptureEngine {
                 referenceTimezoneName: localItem.referenceTimezoneName,
                 suggestedDate: localItem.suggestedDate,
                 clearSuggestedDate: localItem.suggestedDate == null,
+                hasNegationSignal: localItem.hasNegationSignal,
+                negationKind: localItem.negationKind,
+                negationReason: localItem.negationReason,
+                clearNegationReason: localItem.negationReason == null,
+                hasThirdPartyActor: localItem.hasThirdPartyActor,
+                thirdPartyReason: localItem.thirdPartyReason,
+                clearThirdPartyReason: localItem.thirdPartyReason == null,
               ),
             );
           }

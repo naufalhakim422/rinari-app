@@ -45,6 +45,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
   List<TextEditingController> _amountEditControllers = [];
   List<String?> _amountEditErrors = [];
   final Set<int> _confirmedDateItemIds = <int>{};
+  final Set<int> _confirmedNegationItemIds = <int>{};
+  final Set<int> _expandedNegationConfirmItemIds = <int>{};
   DateTime? _parseReferenceNow;
   int? _parseReferenceOffsetMinutes;
   String? _parseReferenceTimezoneName;
@@ -216,13 +218,21 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
     );
   }
 
-  bool _needsDateConfirmation(int itemUiId, ParsedItem item) {
+  bool _needsDateConfirmation(int? itemUiId, ParsedItem item) {
     if (item.isNote) return false;
     if (item.hasDateAmbiguity || item.resolvedDate == null) return true;
-    if (item.isFutureDate && !_confirmedDateItemIds.contains(itemUiId)) {
+    if (item.isFutureDate &&
+        (itemUiId == null || !_confirmedDateItemIds.contains(itemUiId))) {
       return true;
     }
     return false;
+  }
+
+  bool _needsNegationConfirmation(int? itemUiId, ParsedItem item) {
+    if (item.isNote) return false;
+    if (!item.requiresNegationConfirmation) return false;
+    if (itemUiId == null) return true;
+    return !_confirmedNegationItemIds.contains(itemUiId);
   }
 
   void _triggerParse() async {
@@ -314,6 +324,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       _parseReferenceOffsetMinutes = frozenOffsetMin;
       _parseReferenceTimezoneName = frozenTzName;
       _confirmedDateItemIds.clear();
+      _confirmedNegationItemIds.clear();
+      _expandedNegationConfirmItemIds.clear();
       _parsedResults = results;
       _itemUiIds = nextItemUiIds;
       _selectedWalletIds = resolvedWallets;
@@ -756,6 +768,20 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
         return;
       }
 
+      final int? itemUiId = i < _itemUiIds.length ? _itemUiIds[i] : null;
+      if (_needsNegationConfirmation(itemUiId, p)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              p.negationReason ??
+                  'Transaksi "${p.description}" terdeteksi dibatalkan atau belum terjadi. Hapus item batal atau konfirmasi "Tetap Simpan" terlebih dahulu.',
+            ),
+            backgroundColor: RinariColors.expense,
+          ),
+        );
+        return;
+      }
+
       if (p.hasDateAmbiguity || p.resolvedDate == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -769,8 +795,6 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
         return;
       }
 
-      final int itemUiId =
-          i < _itemUiIds.length ? _itemUiIds[i] : i;
       if (_needsDateConfirmation(itemUiId, p)) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -1169,6 +1193,23 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
               ),
               const SizedBox(height: 12),
 
+              if (_parsedResults.isEmpty)
+                Container(
+                  key: const ValueKey('qc_empty_after_remove'),
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: RinariColors.surfaceVariantOf(context),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: RinariColors.borderOf(context)),
+                  ),
+                  child: Text(
+                    'Semua item telah dihapus. Tekan "Ketik Ulang" untuk mencatat transaksi lain.',
+                    style: RinariTypography.bodyMediumOf(context)
+                        .copyWith(fontSize: 13),
+                  ),
+                ),
+
               ..._parsedResults.asMap().entries.map((entry) {
                 final index = entry.key;
                 final item = entry.value;
@@ -1215,6 +1256,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                         setState(() {
                           _isParsed = false;
                           _confirmedDateItemIds.clear();
+                          _confirmedNegationItemIds.clear();
+                          _expandedNegationConfirmItemIds.clear();
                         });
                       },
                       child: Text(l10n?.rewriteInput ?? 'Ketik Ulang'),
@@ -1225,6 +1268,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                     flex: 2,
                     child: ElevatedButton(
                       onPressed: (_isSaving ||
+                              _parsedResults.isEmpty ||
                               (!widget.state.hasDefaultWallet &&
                                   _parsedResults.any((p) => !p.isNote)))
                           ? null
@@ -1498,6 +1542,8 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       if (index < _itemUiIds.length) {
         final int removedId = _itemUiIds.removeAt(index);
         _confirmedDateItemIds.remove(removedId);
+        _confirmedNegationItemIds.remove(removedId);
+        _expandedNegationConfirmItemIds.remove(removedId);
       }
       if (index < _selectedWalletIds.length) {
         _selectedWalletIds.removeAt(index);
@@ -1794,6 +1840,252 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
     );
   }
 
+  static String _negationHeadline(NegationKind kind) {
+    switch (kind) {
+      case NegationKind.cancelledAction:
+        return 'Transaksi ini terdeteksi dibatalkan';
+      case NegationKind.notYetOccurred:
+        return 'Transaksi ini mungkin belum terjadi';
+      case NegationKind.actorDenial:
+        return 'Transaksi ini mungkin bukan milik Anda';
+      case NegationKind.none:
+        return 'Transaksi ini mungkin belum terjadi';
+    }
+  }
+
+  static String _negationGuidance(ParsedItem item) {
+    switch (item.negationKind) {
+      case NegationKind.cancelledAction:
+        return 'Kalimatmu untuk "${item.description}" menunjukkan transaksi dibatalkan. Periksa kembali sebelum menyimpan.';
+      case NegationKind.notYetOccurred:
+        return 'Kalimatmu untuk "${item.description}" menunjukkan transaksi dibatalkan atau belum dilakukan. Periksa kembali sebelum menyimpan.';
+      case NegationKind.actorDenial:
+        return 'Kalimatmu untuk "${item.description}" menyangkal Anda sebagai pelaku transaksi. Periksa kembali sebelum menyimpan.';
+      case NegationKind.none:
+        return 'Kalimatmu untuk "${item.description}" menunjukkan transaksi dibatalkan atau belum dilakukan. Periksa kembali sebelum menyimpan.';
+    }
+  }
+
+  Widget _buildNegationWarningCard({
+    required int index,
+    required int itemUiId,
+    required ParsedItem item,
+    required bool isDark,
+    required bool isConfirmedByUser,
+  }) {
+    if (isConfirmedByUser) {
+      return Container(
+        key: ValueKey('qc_negation_confirmed_badge_$itemUiId'),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        margin: const EdgeInsets.only(bottom: 10),
+        decoration: BoxDecoration(
+          color: isDark
+              ? RinariColors.income.withValues(alpha: 0.14)
+              : RinariColors.incomeLight,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: RinariColors.income.withValues(alpha: 0.45),
+          ),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.verified_outlined,
+                size: 16, color: RinariColors.income),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'Konfirmasi negasi disetujui untuk "${item.description}". Sinyal awal tetap tercatat sebelum disimpan.',
+                style: RinariTypography.labelSmallOf(context).copyWith(
+                  color: RinariColors.income,
+                  fontSize: 11,
+                ),
+              ),
+            ),
+            TextButton(
+              key: ValueKey('qc_negation_delete_$itemUiId'),
+              onPressed: () => _removeParsedItemAt(index),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                foregroundColor: RinariColors.expense,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text('Hapus Item Batal',
+                  style: TextStyle(fontSize: 11)),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final bool isStep2Expanded =
+        _expandedNegationConfirmItemIds.contains(itemUiId);
+
+    return Container(
+      key: ValueKey('qc_negation_warning_card_$itemUiId'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: isDark
+            ? RinariColors.warning.withValues(alpha: 0.15)
+            : const Color(0xFFFFF4E5),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: RinariColors.warning.withValues(alpha: 0.7),
+          width: 1.2,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.warning_amber_rounded,
+                  size: 18, color: RinariColors.warning),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _negationHeadline(item.negationKind),
+                      style: RinariTypography.labelSmallOf(context).copyWith(
+                        color: RinariColors.expense,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _negationGuidance(item),
+                      style: RinariTypography.bodyMediumOf(context).copyWith(
+                        fontSize: 11,
+                        color: RinariColors.textPrimaryOf(context),
+                      ),
+                    ),
+                    if (item.negationReason != null &&
+                        item.negationReason!.trim().isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        item.negationReason!,
+                        style: RinariTypography.labelSmallOf(context).copyWith(
+                          fontSize: 10,
+                          color: RinariColors.textSecondaryOf(context),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (!isStep2Expanded)
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                OutlinedButton.icon(
+                  key: ValueKey('qc_negation_delete_$itemUiId'),
+                  onPressed: () => _removeParsedItemAt(index),
+                  icon: const Icon(Icons.delete_outline, size: 14),
+                  label: const Text('Hapus Item Batal',
+                      style: TextStyle(fontSize: 11)),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: RinariColors.expense,
+                    side: const BorderSide(color: RinariColors.expense),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: ValueKey('qc_negation_keep_$itemUiId'),
+                  onPressed: () {
+                    setState(() {
+                      _expandedNegationConfirmItemIds.add(itemUiId);
+                    });
+                  },
+                  icon: const Icon(Icons.check_circle_outline, size: 14),
+                  label: const Text('Tetap Simpan',
+                      style: TextStyle(fontSize: 11)),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: RinariColors.textPrimaryOf(context),
+                  ),
+                ),
+              ],
+            )
+          else
+            Container(
+              key: ValueKey('qc_negation_consequence_$itemUiId'),
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? RinariColors.expense.withValues(alpha: 0.14)
+                    : RinariColors.expenseLight,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: RinariColors.expense.withValues(alpha: 0.4),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Konsekuensi: Item "${item.description}" akan tetap diproses sebagai transaksi dan memengaruhi saldo dompet meskipun sebelumnya terdeteksi dibatalkan atau belum terjadi.',
+                    style: RinariTypography.labelSmallOf(context).copyWith(
+                      color: RinariColors.expense,
+                      fontSize: 11,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      OutlinedButton(
+                        key: ValueKey('qc_negation_cancel_confirm_$itemUiId'),
+                        onPressed: () {
+                          setState(() {
+                            _expandedNegationConfirmItemIds.remove(itemUiId);
+                          });
+                        },
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child:
+                            const Text('Batal', style: TextStyle(fontSize: 11)),
+                      ),
+                      ElevatedButton.icon(
+                        key: ValueKey('qc_negation_confirm_final_$itemUiId'),
+                        onPressed: () {
+                          setState(() {
+                            _confirmedNegationItemIds.add(itemUiId);
+                            _expandedNegationConfirmItemIds.remove(itemUiId);
+                          });
+                        },
+                        icon: const Icon(Icons.verified_user_outlined, size: 14),
+                        label: const Text('Ya, Tetap Simpan',
+                            style: TextStyle(fontSize: 11)),
+                        style: ElevatedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          backgroundColor: RinariColors.expense,
+                          foregroundColor: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildParsedItemCard(int index, ParsedItem item) {
     final int itemUiId = index < _itemUiIds.length ? _itemUiIds[index] : index;
     final category = CategoryItem.getById(item.categoryId);
@@ -1817,6 +2109,10 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
                 : widget.state.currencyCode));
     final previewCurrency = effectivePreviewCurrency ?? '¥ / CN¥';
     final bool needsDirectionConfirm = item.requiresDirectionConfirmation;
+    final bool needsNegationConfirm = _needsNegationConfirmation(itemUiId, item);
+    final bool isNegationConfirmedByUser =
+        item.requiresNegationConfirmation &&
+            _confirmedNegationItemIds.contains(itemUiId);
     final bool needsDateConfirm = _needsDateConfirmation(itemUiId, item);
     final bool isDateConfirmedByUser = _confirmedDateItemIds.contains(itemUiId);
     final int? displayTzOffset =
@@ -1864,12 +2160,14 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: (needsDirectionConfirm ||
+                  needsNegationConfirm ||
                   needsAmountConfirm ||
                   needsDateConfirm ||
                   (!item.isNote && selectedWallet == null))
               ? RinariColors.expense
               : RinariColors.borderOf(context),
           width: (needsDirectionConfirm ||
+                  needsNegationConfirm ||
                   needsAmountConfirm ||
                   needsDateConfirm ||
                   (!item.isNote && selectedWallet == null))
@@ -1880,6 +2178,15 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (item.requiresNegationConfirmation)
+            _buildNegationWarningCard(
+              index: index,
+              itemUiId: itemUiId,
+              item: item,
+              isDark: isDark,
+              isConfirmedByUser: isNegationConfirmedByUser,
+            ),
+
           // Confidence Gate & Ambiguous Input Confirmation Banner
           if (needsDirectionConfirm) ...[
             Container(
