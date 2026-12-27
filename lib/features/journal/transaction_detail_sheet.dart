@@ -7,6 +7,7 @@ import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/monetary_input_validator.dart';
+import '../../core/utils/security_sanitizer.dart';
 import '../../l10n/app_localizations.dart';
 
 class TransactionDetailSheet extends StatefulWidget {
@@ -153,7 +154,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
       setState(() => _isSaving = false);
       messenger.showSnackBar(
         SnackBar(
-          content: Text('Gagal memperbarui transaksi: $e'),
+          content: Text('Gagal memperbarui transaksi: ${SecuritySanitizer.sanitizeUiError(e)}'),
           backgroundColor: RinariColors.expense,
           duration: const Duration(seconds: 3),
         ),
@@ -202,7 +203,7 @@ class _TransactionDetailSheetState extends State<TransactionDetailSheet> {
                 setState(() => _isSaving = false);
                 messenger.showSnackBar(
                   SnackBar(
-                    content: Text('Gagal menghapus transaksi: $e'),
+                    content: Text('Gagal menghapus transaksi: ${SecuritySanitizer.sanitizeUiError(e)}'),
                     backgroundColor: RinariColors.expense,
                     duration: const Duration(seconds: 3),
                   ),

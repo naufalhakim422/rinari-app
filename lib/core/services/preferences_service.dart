@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/reminder_item.dart';
+import '../utils/security_sanitizer.dart';
 
 class PreferencesService {
   static const String _keyThemeMode = 'rinari_pref_theme_mode';
@@ -190,7 +191,9 @@ class PreferencesService {
               .toList();
         }
       } catch (e) {
-        debugPrint('PreferencesService: failed to decode reminders list: $e');
+        SecuritySanitizer.logDebugOnly(
+          'PreferencesService: failed to decode reminders list (${e.runtimeType})',
+        );
       }
     }
 
@@ -249,7 +252,7 @@ class PreferencesService {
       final str = jsonEncode(jsonList);
       final success = await _prefs?.setString(_keyReminderList, str) ?? false;
       if (!success && _prefs != null) {
-        debugPrint('PreferencesService: failed to save reminders');
+        SecuritySanitizer.logDebugOnly('PreferencesService: failed to save reminders');
         return false;
       }
 
@@ -265,7 +268,9 @@ class PreferencesService {
       }
       return true;
     } catch (e) {
-      debugPrint('PreferencesService: failed to save reminders: $e');
+      SecuritySanitizer.logDebugOnly(
+        'PreferencesService: failed to save reminders (${e.runtimeType})',
+      );
       return false;
     }
   }

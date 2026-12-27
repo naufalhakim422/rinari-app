@@ -3,6 +3,7 @@ import '../../core/models/journal_context.dart';
 import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
+import '../../core/utils/security_sanitizer.dart';
 import '../../l10n/app_localizations.dart';
 
 class JournalManagementScreen extends StatefulWidget {
@@ -109,7 +110,7 @@ class _JournalManagementScreenState extends State<JournalManagementScreen> {
       messenger.showSnackBar(
         SnackBar(
           backgroundColor: RinariColors.expense,
-          content: Text('Gagal mengaktifkan kembali jurnal: $e'),
+          content: Text('Gagal mengaktifkan kembali jurnal: ${SecuritySanitizer.sanitizeUiError(e)}'),
         ),
       );
     } finally {
@@ -461,7 +462,7 @@ class _AddJournalDialogState extends State<_AddJournalDialog> {
       if (!mounted) return;
       setState(() {
         _isSaving = false;
-        _errorMessage = 'Gagal menyimpan jurnal: $e';
+        _errorMessage = 'Gagal menyimpan jurnal: ${SecuritySanitizer.sanitizeUiError(e)}';
       });
     }
   }
@@ -598,7 +599,7 @@ class _RenameJournalDialogState extends State<_RenameJournalDialog> {
       if (!mounted) return;
       setState(() {
         _isSaving = false;
-        _errorMessage = 'Gagal mengubah nama jurnal: $e';
+        _errorMessage = 'Gagal mengubah nama jurnal: ${SecuritySanitizer.sanitizeUiError(e)}';
       });
     }
   }
@@ -706,7 +707,7 @@ class _ArchiveJournalDialogState extends State<_ArchiveJournalDialog> {
       if (!mounted) return;
       setState(() {
         _isSaving = false;
-        _errorMessage = 'Gagal mengarsipkan jurnal: $e';
+        _errorMessage = 'Gagal mengarsipkan jurnal: ${SecuritySanitizer.sanitizeUiError(e)}';
       });
     }
   }

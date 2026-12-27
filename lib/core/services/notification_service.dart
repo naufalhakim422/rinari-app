@@ -7,6 +7,7 @@ import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 import '../models/reminder_item.dart';
+import '../utils/security_sanitizer.dart';
 
 /// Pemetaan nama singkatan hari ke konstanta weekday [DateTime].
 const Map<String, int> kDayKeyToWeekday = {
@@ -223,7 +224,7 @@ class LocalNotificationService implements NotificationService {
 
       _isInitialized = true;
     } catch (e) {
-      debugPrint('NotificationService: initialize error: $e');
+      SecuritySanitizer.logDebugOnly('NotificationService: initialize error (${e.runtimeType})');
     }
   }
 
@@ -238,7 +239,9 @@ class LocalNotificationService implements NotificationService {
       final String timeZoneName = tzInfo.identifier;
       tz.setLocalLocation(tz.getLocation(timeZoneName));
     } catch (e) {
-      debugPrint('NotificationService: local timezone setup fallback: $e');
+      SecuritySanitizer.logDebugOnly(
+        'NotificationService: local timezone setup fallback (${e.runtimeType})',
+      );
     }
   }
 
@@ -287,7 +290,9 @@ class LocalNotificationService implements NotificationService {
 
       return true;
     } catch (e) {
-      debugPrint('NotificationService: requestPermission error: $e');
+      SecuritySanitizer.logDebugOnly(
+        'NotificationService: requestPermission error (${e.runtimeType})',
+      );
       return false;
     }
   }
@@ -309,7 +314,9 @@ class LocalNotificationService implements NotificationService {
 
       return true;
     } catch (e) {
-      debugPrint('NotificationService: hasPermission check error: $e');
+      SecuritySanitizer.logDebugOnly(
+        'NotificationService: hasPermission check error (${e.runtimeType})',
+      );
       return false;
     }
   }
@@ -339,7 +346,9 @@ class LocalNotificationService implements NotificationService {
 
       return true;
     } catch (e) {
-      debugPrint('NotificationService: openNotificationSettings error: $e');
+      SecuritySanitizer.logDebugOnly(
+        'NotificationService: openNotificationSettings error (${e.runtimeType})',
+      );
       return false;
     }
   }
@@ -492,8 +501,9 @@ class LocalNotificationService implements NotificationService {
                 )
                 .timeout(_channelTimeout);
           } catch (e) {
-            debugPrint(
-                'NotificationService: zonedSchedule reminder ${reminder.id} weekday $weekday error: $e');
+            SecuritySanitizer.logDebugOnly(
+              'NotificationService: zonedSchedule weekday $weekday error (${e.runtimeType})',
+            );
           }
         }
       }
@@ -535,7 +545,9 @@ class LocalNotificationService implements NotificationService {
       try {
         await _notificationsPlugin.cancel(id: id).timeout(_channelTimeout);
       } catch (e) {
-        debugPrint('NotificationService: cancel reminder ID $id error: $e');
+        SecuritySanitizer.logDebugOnly(
+          'NotificationService: cancel reminder error (${e.runtimeType})',
+        );
       }
     }
   }
@@ -555,7 +567,9 @@ class LocalNotificationService implements NotificationService {
       try {
         await _notificationsPlugin.cancel(id: id).timeout(_channelTimeout);
       } catch (e) {
-        debugPrint('NotificationService: cancelLegacyReminder ID $id error: $e');
+        SecuritySanitizer.logDebugOnly(
+          'NotificationService: cancelLegacyReminder error (${e.runtimeType})',
+        );
       }
     }
   }
@@ -590,7 +604,9 @@ class LocalNotificationService implements NotificationService {
     try {
       await _notificationsPlugin.cancelAll().timeout(_channelTimeout);
     } catch (e) {
-      debugPrint('NotificationService: cancelAllReminders error: $e');
+      SecuritySanitizer.logDebugOnly(
+        'NotificationService: cancelAllReminders error (${e.runtimeType})',
+      );
     }
   }
 
@@ -606,7 +622,9 @@ class LocalNotificationService implements NotificationService {
           .timeout(_channelTimeout);
       return pending.map((r) => r.id).toList();
     } catch (e) {
-      debugPrint('NotificationService: getPendingNotificationIds error: $e');
+      SecuritySanitizer.logDebugOnly(
+        'NotificationService: getPendingNotificationIds error (${e.runtimeType})',
+      );
       return [];
     }
   }

@@ -1,13 +1,18 @@
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'core/state/rinari_state.dart';
 import 'core/theme/rinari_theme.dart';
+import 'core/utils/security_sanitizer.dart';
 import 'features/shell/main_navigation_shell.dart';
 import 'l10n/app_localizations.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kReleaseMode) {
+    debugPrint = (String? message, {int? wrapWidth}) {};
+  }
   await initializeDateFormatting('id_ID', null);
   await initializeDateFormatting('en_US', null);
 
@@ -137,9 +142,14 @@ class DatabaseInitErrorScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isEn = state.currentLocale.languageCode == 'en';
-    final rawError = state.errorMessage ??
-        state.initializationError?.toString() ??
-        (isEn ? 'Unknown database error' : 'Kesalahan basis data tidak diketahui');
+    final String rawError;
+    if (state.errorMessage != null) {
+      rawError = state.errorMessage!;
+    } else if (state.initializationError != null) {
+      rawError = SecuritySanitizer.sanitizeUiError(state.initializationError!);
+    } else {
+      rawError = isEn ? 'Unknown database error' : 'Kesalahan basis data tidak diketahui';
+    }
 
     return Scaffold(
       body: SafeArea(

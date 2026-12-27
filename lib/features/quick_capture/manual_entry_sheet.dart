@@ -6,6 +6,7 @@ import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/monetary_input_validator.dart';
+import '../../core/utils/security_sanitizer.dart';
 import '../../core/utils/transaction_calendar.dart';
 import '../../l10n/app_localizations.dart';
 
@@ -164,7 +165,7 @@ class _ManualEntrySheetState extends State<ManualEntrySheet> {
       setState(() => _isSaving = false);
       messenger.showSnackBar(
         SnackBar(
-          content: Text('Gagal menyimpan transaksi: $e'),
+          content: Text('Gagal menyimpan transaksi: ${SecuritySanitizer.sanitizeUiError(e)}'),
           backgroundColor: RinariColors.expense,
         ),
       );

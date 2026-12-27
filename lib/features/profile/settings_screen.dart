@@ -10,6 +10,7 @@ import '../../core/services/backup_restore_service.dart';
 import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
+import '../../core/utils/security_sanitizer.dart';
 import '../../core/widgets/rinari_avatar.dart';
 import '../../l10n/app_localizations.dart';
 import 'reminder_setting_sheet.dart';
@@ -19,6 +20,9 @@ class SettingsScreen extends StatefulWidget {
   final Future<File?> Function()? backupFilePicker;
   final Future<void> Function(File backupFile)? onShareBackupFile;
   final Future<Directory> Function()? backupTempDirProvider;
+  final Future<void> Function(File csvFile)? onShareCsvFile;
+  final Future<Directory> Function()? csvTempDirProvider;
+  final DateTime Function()? tempFileNowProvider;
 
   const SettingsScreen({
     super.key,
@@ -26,6 +30,9 @@ class SettingsScreen extends StatefulWidget {
     @visibleForTesting this.backupFilePicker,
     @visibleForTesting this.onShareBackupFile,
     @visibleForTesting this.backupTempDirProvider,
+    @visibleForTesting this.onShareCsvFile,
+    @visibleForTesting this.csvTempDirProvider,
+    @visibleForTesting this.tempFileNowProvider,
   });
 
   @override
@@ -586,15 +593,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   final fileName = 'rinari_${safeName}_$dateStr.csv';
                   final csvData = widget.state.exportTransactionsAsCsv(locale: l10n?.localeName);
 
-                  final tempDir = await getTemporaryDirectory();
+                  final tempDir = widget.csvTempDirProvider != null
+                      ? await widget.csvTempDirProvider!()
+                      : await getTemporaryDirectory();
                   final file = File('${tempDir.path}/$fileName');
+                  await SecuritySanitizer.cleanupStaleShareTempFiles(
+                    tempDir,
+                    now: widget.tempFileNowProvider?.call(),
+                    excludeFilePath: file.path,
+                  );
                   await file.writeAsString(csvData, flush: true);
 
-                  await Share.shareXFiles(
-                    [XFile(file.path, mimeType: 'text/csv', name: fileName)],
-                    subject: 'RINARI CSV Export - $journalName',
-                    text: 'RINARI CSV Export ($fileName)',
-                  );
+                  if (widget.onShareCsvFile != null) {
+                    await widget.onShareCsvFile!(file);
+                  } else {
+                    await SharePlus.instance.share(
+                      ShareParams(
+                        files: [XFile(file.path, mimeType: 'text/csv', name: fileName)],
+                        subject: 'RINARI CSV Export - $journalName',
+                        text: 'RINARI CSV Export ($fileName)',
+                      ),
+                    );
+                  }
 
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -607,9 +627,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   }
                 } catch (e) {
                   if (mounted) {
+                    final safeErr = SecuritySanitizer.sanitizeUiError(e);
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text(l10n?.csvExportFailed(e.toString()) ?? 'Gagal mengekspor file CSV: ${e.toString()}'),
+                        content: Text(l10n?.csvExportFailed(safeErr) ?? 'Gagal mengekspor file CSV: $safeErr'),
                         backgroundColor: RinariColors.expense,
                         duration: const Duration(seconds: 3),
                       ),
@@ -712,10 +733,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : () async {
                         final pass = passCtrl.text;
                         final confirm = confirmCtrl.text;
-                        if (pass.length < BackupRestoreService.kMinPassphraseLength) {
+                        final passError = BackupRestoreService.validatePassphraseError(pass);
+                        if (passError != null) {
                           setDialogState(() {
-                            inlineError =
-                                'Passphrase minimal ${BackupRestoreService.kMinPassphraseLength} karakter.';
+                            inlineError = passError;
                           });
                           return;
                         }
@@ -737,6 +758,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ? await widget.backupTempDirProvider!()
                               : await getTemporaryDirectory();
                           final outFile = File('${tempDir.path}/$fileName');
+                          await SecuritySanitizer.cleanupStaleShareTempFiles(
+                            tempDir,
+                            now: widget.tempFileNowProvider?.call(),
+                            excludeFilePath: outFile.path,
+                          );
 
                           final result = await widget.state.createEncryptedBackup(
                             outputFile: outFile,
@@ -777,7 +803,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           if (ctx.mounted) {
                             setDialogState(() {
                               isWorking = false;
-                              inlineError = 'Gagal membuat cadangan: $e';
+                              inlineError =
+                                  'Gagal membuat cadangan: ${SecuritySanitizer.sanitizeUiError(e)}';
                             });
                           }
                         }
@@ -828,7 +855,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (e) {
       messenger.showSnackBar(
         SnackBar(
-          content: Text('Gagal memilih file cadangan: $e'),
+          content: Text('Gagal memilih file cadangan: ${SecuritySanitizer.sanitizeUiError(e)}'),
           backgroundColor: RinariColors.expense,
         ),
       );
@@ -892,10 +919,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ? null
                     : () async {
                         final pass = passCtrl.text;
-                        if (pass.length < BackupRestoreService.kMinPassphraseLength) {
+                        final passError = BackupRestoreService.validatePassphraseError(pass);
+                        if (passError != null) {
                           setDialogState(() {
-                            inlineError =
-                                'Passphrase minimal ${BackupRestoreService.kMinPassphraseLength} karakter.';
+                            inlineError = passError;
                           });
                           return;
                         }
@@ -918,7 +945,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           if (ctx.mounted) {
                             setDialogState(() {
                               isInspecting = false;
-                              inlineError = 'Verifikasi cadangan gagal: $e';
+                              inlineError =
+                                  'Verifikasi cadangan gagal: ${SecuritySanitizer.sanitizeUiError(e)}';
                             });
                           }
                         }
@@ -1035,7 +1063,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             if (ctx.mounted) {
                               setDialogState(() {
                                 isRestoring = false;
-                                restoreError = 'Gagal memulihkan data: $e';
+                                restoreError =
+                                    'Gagal memulihkan data: ${SecuritySanitizer.sanitizeUiError(e)}';
                               });
                             }
                           }
