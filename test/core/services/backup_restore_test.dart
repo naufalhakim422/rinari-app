@@ -94,26 +94,35 @@ void main() {
       final outA = File(p.join(tempRoot.path, 'bk_a.rinari'));
       final outB = File(p.join(tempRoot.path, 'bk_b.rinari'));
 
-      // Boundary: 11-character passphrase MUST be rejected at creation and inspection
-      const pass11 = '12345678901';
-      expect(pass11.length, 11);
-      await expectLater(
-        () => state.createEncryptedBackup(
-          outputFile: outA,
-          passphrase: pass11,
-          workingRootDir: tempRoot,
-        ),
-        throwsA(
-          isA<BackupRestoreException>().having(
-            (e) => e.code,
-            'code',
-            BackupErrorCode.invalidPassphrase,
+      // Boundary: 11-character passphrase + weak whitespace/repeated passphrases MUST be rejected
+      const weakPassphrases = <String>[
+        '12345678901', // 11 chars
+        '            ', // 12 spaces
+        '\t\n \r\t\n \r\t\n  ', // 12 whitespace chars
+        'aaaaaaaaaaaa', // 12 identical letters
+        '111111111111', // 12 identical digits
+        ' Abcdef123456', // leading space
+        'Abcdef123456 ', // trailing space
+      ];
+      for (final badPass in weakPassphrases) {
+        await expectLater(
+          () => state.createEncryptedBackup(
+            outputFile: outA,
+            passphrase: badPass,
+            workingRootDir: tempRoot,
           ),
-        ),
-      );
-      expect(outA.existsSync(), isFalse);
+          throwsA(
+            isA<BackupRestoreException>().having(
+              (e) => e.code,
+              'code',
+              BackupErrorCode.invalidPassphrase,
+            ),
+          ),
+        );
+        expect(outA.existsSync(), isFalse);
+      }
 
-      // Boundary: exact 12-character passphrase MUST be accepted for backup & inspect
+      // Boundary: exact 12-character valid passphrase MUST be accepted for backup & inspect
       const pass12 = 'Abcdef123456';
       expect(pass12.length, 12);
       final res12 = await state.createEncryptedBackup(
@@ -123,20 +132,22 @@ void main() {
       );
       expect(res12.encryptedByteLength, greaterThan(0));
 
-      await expectLater(
-        () => state.inspectEncryptedBackup(
-          backupFile: outA,
-          passphrase: pass11,
-          workingRootDir: tempRoot,
-        ),
-        throwsA(
-          isA<BackupRestoreException>().having(
-            (e) => e.code,
-            'code',
-            BackupErrorCode.invalidPassphrase,
+      for (final badInspectPass in weakPassphrases) {
+        await expectLater(
+          () => state.inspectEncryptedBackup(
+            backupFile: outA,
+            passphrase: badInspectPass,
+            workingRootDir: tempRoot,
           ),
-        ),
-      );
+          throwsA(
+            isA<BackupRestoreException>().having(
+              (e) => e.code,
+              'code',
+              BackupErrorCode.invalidPassphrase,
+            ),
+          ),
+        );
+      }
 
       final inspect12 = await state.inspectEncryptedBackup(
         backupFile: outA,
@@ -607,12 +618,42 @@ void main() {
       await tester.tap(find.text('Cadangkan Data Terenkripsi'));
       await tester.pumpAndSettle();
 
-      // 11-char passphrase validation check in UI
+      // 11-char, whitespace-only, homogeneous, and leading/trailing-space passphrases rejected in UI
       await tester.enterText(find.byType(TextField).at(0), 'Short11Char');
       await tester.enterText(find.byType(TextField).at(1), 'Short11Char');
       await tester.tap(find.text('Buat Cadangan'));
       await tester.pumpAndSettle();
-      expect(find.text('Passphrase minimal 12 karakter.'), findsOneWidget);
+      expect(
+        find.text('Passphrase cadangan wajib diisi minimal 12 karakter.'),
+        findsOneWidget,
+      );
+
+      await tester.enterText(find.byType(TextField).at(0), '            ');
+      await tester.enterText(find.byType(TextField).at(1), '            ');
+      await tester.tap(find.text('Buat Cadangan'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Passphrase cadangan tidak boleh kosong atau hanya berisi spasi.'),
+        findsOneWidget,
+      );
+
+      await tester.enterText(find.byType(TextField).at(0), 'aaaaaaaaaaaa');
+      await tester.enterText(find.byType(TextField).at(1), 'aaaaaaaaaaaa');
+      await tester.tap(find.text('Buat Cadangan'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Passphrase cadangan terlalu lemah dan tidak boleh memakai satu karakter berulang.'),
+        findsOneWidget,
+      );
+
+      await tester.enterText(find.byType(TextField).at(0), ' Abcdef123456');
+      await tester.enterText(find.byType(TextField).at(1), ' Abcdef123456');
+      await tester.tap(find.text('Buat Cadangan'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Passphrase cadangan tidak boleh diawali atau diakhiri spasi.'),
+        findsOneWidget,
+      );
 
       // Mismatch validation check
       await tester.enterText(find.byType(TextField).at(0), 'StrongUiPass1!');

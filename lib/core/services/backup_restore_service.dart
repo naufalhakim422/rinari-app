@@ -434,11 +434,28 @@ class BackupRestoreService {
   BackupRestoreService({Random? secureRandom})
       : _secureRandom = secureRandom ?? Random.secure();
 
+  static String? validatePassphraseError(String passphrase) {
+    if (passphrase.isEmpty || passphrase.trim().isEmpty) {
+      return 'Passphrase cadangan tidak boleh kosong atau hanya berisi spasi.';
+    }
+    if (passphrase != passphrase.trim()) {
+      return 'Passphrase cadangan tidak boleh diawali atau diakhiri spasi.';
+    }
+    if (passphrase.length < kMinPassphraseLength) {
+      return 'Passphrase cadangan wajib diisi minimal $kMinPassphraseLength karakter.';
+    }
+    if (passphrase.runes.toSet().length < 2) {
+      return 'Passphrase cadangan terlalu lemah dan tidak boleh memakai satu karakter berulang.';
+    }
+    return null;
+  }
+
   static void validatePassphrase(String passphrase) {
-    if (passphrase.isEmpty || passphrase.length < kMinPassphraseLength) {
-      throw const BackupRestoreException(
+    final error = validatePassphraseError(passphrase);
+    if (error != null) {
+      throw BackupRestoreException(
         BackupErrorCode.invalidPassphrase,
-        'Passphrase cadangan wajib diisi minimal $kMinPassphraseLength karakter.',
+        error,
       );
     }
   }
@@ -830,8 +847,8 @@ class BackupRestoreService {
         preserveRecoveryArtifacts = true;
         throw BackupRestoreException(
           BackupErrorCode.restoreSwapFailed,
-          'Pemulihan gagal ($swapError) dan rollback juga mengalami kegagalan ($rollbackError).',
-          swapError,
+          'Pemulihan gagal dan proses rollback mengalami gangguan.',
+          (swapError: swapError, rollbackError: rollbackError),
         );
       }
       if (!touchedActiveDb && swapError is BackupRestoreException) {
@@ -839,7 +856,7 @@ class BackupRestoreService {
       }
       throw BackupRestoreException(
         BackupErrorCode.restoreSwapFailed,
-        'Pemulihan gagal dan basis data dikembalikan ke kondisi sebelum restore: $swapError',
+        'Pemulihan gagal dan basis data dikembalikan ke kondisi sebelum restore.',
         swapError,
       );
     } finally {
@@ -1458,7 +1475,7 @@ class BackupRestoreService {
     } catch (e) {
       throw BackupRestoreException(
         BackupErrorCode.invalidBackupFormat,
-        'Gagal membaca header cadangan: $e',
+        'Gagal membaca header cadangan karena format metadata tidak valid.',
         e,
       );
     }
@@ -1659,7 +1676,7 @@ class BackupRestoreService {
     } catch (e) {
       throw BackupRestoreException(
         BackupErrorCode.invalidSqlitePayload,
-        'Gagal membuka file basis data SQLite untuk validasi: $e',
+        'Gagal membuka file basis data SQLite untuk validasi integritas.',
         e,
       );
     }

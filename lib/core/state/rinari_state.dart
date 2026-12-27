@@ -12,6 +12,7 @@ import '../services/backup_restore_service.dart';
 import '../services/preferences_service.dart';
 import '../services/notification_service.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/security_sanitizer.dart';
 import '../utils/transaction_calendar.dart';
 
 enum StateStatus {
@@ -293,7 +294,7 @@ class RinariState extends ChangeNotifier {
           await _syncScheduledReminders();
         }
       } catch (e) {
-        debugPrint('RinariState: notification initialization error: $e');
+        SecuritySanitizer.logDebugOnly('RinariState: notification initialization error: ${e.runtimeType}');
       }
 
       notifyListeners();
@@ -326,8 +327,9 @@ class RinariState extends ChangeNotifier {
     if (_status == StateStatus.error ||
         _status != StateStatus.ready ||
         _repos == null) {
-      final errDetail =
-          _initializationError != null ? ' ($_initializationError)' : '';
+      final errDetail = _initializationError != null
+          ? ' (${SecuritySanitizer.sanitizeUiError(_initializationError!)})'
+          : '';
       throw StateError(
         'PERSISTENCE_UNAVAILABLE: Operasi $operation diblokir karena penyimpanan basis data belum siap atau gagal diinisialisasi$errDetail.',
       );
@@ -415,7 +417,9 @@ class RinariState extends ChangeNotifier {
   bool get isDisposed => _isDisposed;
   bool get isPersistenceMode => _persistenceRequired;
   Object? get initializationError => _initializationError;
-  String? get errorMessage => _initializationError?.toString();
+  String? get errorMessage => _initializationError == null
+      ? null
+      : SecuritySanitizer.sanitizeUiError(_initializationError!);
   RinariRepositories? get repositories => _repos;
 
   // ================= GETTERS =================
@@ -1029,7 +1033,7 @@ class RinariState extends ChangeNotifier {
       try {
         await _syncScheduledReminders();
       } catch (e) {
-        debugPrint('RinariState: notification sync after setLanguage failed: $e');
+        SecuritySanitizer.logDebugOnly('RinariState: notification sync after setLanguage failed: ${e.runtimeType}');
       }
     }
   }
@@ -1153,7 +1157,7 @@ class RinariState extends ChangeNotifier {
       _reminders = updatedList;
       notifyListeners();
     } else {
-      debugPrint('RinariState: warning: gagal menyimpan hasil migrasi reminder');
+      SecuritySanitizer.logDebugOnly('RinariState: warning: gagal menyimpan hasil migrasi reminder');
     }
   }
 
@@ -2079,9 +2083,9 @@ class RinariState extends ChangeNotifier {
 
     final exportList = activeJournalOnly ? activeJournalTransactions : _transactions;
     for (final tx in exportList) {
-      final category = getCategoryName(tx.categoryId).replaceAll('"', '""');
-      final wallet = getWalletName(tx.walletId).replaceAll('"', '""');
-      final journal = getJournalName(tx.journalId).replaceAll('"', '""');
+      final categoryCell = SecuritySanitizer.sanitizeCsvCell(getCategoryName(tx.categoryId));
+      final walletCell = SecuritySanitizer.sanitizeCsvCell(getWalletName(tx.walletId));
+      final journalCell = SecuritySanitizer.sanitizeCsvCell(getJournalName(tx.journalId));
       final txCal = effectiveWallClockDateTime(tx);
       final dateStr = DateFormat('yyyy-MM-dd').format(txCal);
       final timeStr = DateFormat('HH:mm:ss').format(txCal);
@@ -2090,7 +2094,7 @@ class RinariState extends ChangeNotifier {
           : (tx.type == TransactionType.expense
               ? (isEn ? 'Expense' : 'Pengeluaran')
               : (isEn ? 'Income' : 'Pemasukan'));
-      final descEscaped = '"${tx.description.replaceAll('"', '""')}"';
+      final descCell = SecuritySanitizer.sanitizeCsvCell(tx.description);
       final noteFlag = tx.isNote ? (isEn ? 'Yes' : 'Ya') : (isEn ? 'No' : 'Tidak');
       final currency = tx.isNote ? '' : getWalletCurrency(tx.walletId);
       final nominalStr = tx.isNote
@@ -2101,7 +2105,7 @@ class RinariState extends ChangeNotifier {
                   ? tx.amount.round().toString()
                   : tx.amount.toStringAsFixed(2)));
 
-      buffer.writeln('${tx.id},$dateStr,$timeStr,$typeStr,$descEscaped,"$category",$nominalStr,"$wallet","$journal",$noteFlag,$currency');
+      buffer.writeln('${tx.id},$dateStr,$timeStr,$typeStr,$descCell,$categoryCell,$nominalStr,$walletCell,$journalCell,$noteFlag,$currency');
     }
     return buffer.toString();
   }

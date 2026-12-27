@@ -10,6 +10,7 @@ import '../../core/state/rinari_state.dart';
 import '../../core/theme/rinari_colors.dart';
 import '../../core/theme/rinari_typography.dart';
 import '../../core/utils/currency_formatter.dart';
+import '../../core/utils/security_sanitizer.dart';
 import '../../core/utils/transaction_calendar.dart';
 import '../../l10n/app_localizations.dart';
 import 'manual_entry_sheet.dart';
@@ -993,7 +994,7 @@ class _QuickCaptureSheetState extends State<QuickCaptureSheet> {
       setState(() => _isSaving = false);
       messenger.showSnackBar(
         SnackBar(
-          content: Text('Gagal menyimpan transaksi: $e'),
+          content: Text('Gagal menyimpan transaksi: ${SecuritySanitizer.sanitizeUiError(e)}'),
           backgroundColor: RinariColors.expense,
           duration: const Duration(seconds: 3),
         ),
